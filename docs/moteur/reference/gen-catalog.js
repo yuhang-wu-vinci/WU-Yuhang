@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const P = require('./engine.js');
 const OUT = process.argv[2] || path.join(__dirname, '..', 'blocs-et-templates.md');
-const E = { squat: 170, bench: 115, deadlift: 180 };
+const E = { squat: 170, bench: 115, deadlift: 175 };
 const PH = 'maintenance';
 const opt = { inc: 2.5, buffer: 0.02, delta: 1 };
 
@@ -188,13 +188,24 @@ function validationExample() {
   const wk = { block: 'ACC', k: 1, L: 4 };
   const lines = P.loadingSlot('squat', 'heavy', wk, PH, E, opt);
   const top = lines[0], bo = lines[1];
-  const rows = [['as_planned', '✓ Comme prévu'], ['easier', '↑ Plus facile'], ['harder', '↓ Plus dur'], ['failed', '✗ Raté (4 reps)']].map(([st, lab]) => {
-    const o = P.observeTopSet(top, st, 4);
+  const cases = [
+    ['as_planned', null, '✓ Comme prévu'],
+    ['easier', 1, '↑ Plus facile · 1 rep de plus en réserve (par défaut)'],
+    ['easier', 2, '↑ Plus facile · 2 reps de plus'],
+    ['easier', 3, '↑ Plus facile · 3 ou plus'],
+    ['harder', 1, '↓ Plus dur · 1 rep de moins en réserve (par défaut)'],
+    ['harder', 2, '↓ Plus dur · à la limite'],
+    ['failed', null, '✗ Raté (4 reps)'],
+  ];
+  const rows = cases.map(([st, gap, lab]) => {
+    const o = P.observeTopSet(top, st, 4, gap);
     const b = P.backoffAfter(top, bo, o, opt);
-    const u = P.updateE1rm(E.squat, o.e1rm, st, 'standard');
+    const u = P.updateE1rm(E.squat, o.e1rm, st, 'standard', null, { explicit: o.gap >= 2 });
     const boTxt = b.rule === 5 ? `arrêt, ou ${b.n} × ${b.reps} à −10 % (${fr(b.load)} kg)`
+      : b.rule === 3 ? `${b.n} × ${b.reps} à −10 % (${fr(b.load)} kg)`
       : `${b.n} × ${b.reps} à ${fr(b.load)} kg` + (b.rule === 2 ? ' (une back-off de moins)' : b.rule === 4 ? ' (plus lourdes, jamais de série en plus)' : '');
-    const eTxt = st === 'as_planned' ? '170 (prédiction confirmée)' : `${fr1(u.value)} (α = ${fr(u.alpha)}${st === 'failed' ? ', écart > 8 % : confirmation demandée' : ''})`;
+    const eTxt = st === 'as_planned' ? '170 (prédiction confirmée)'
+      : `${fr1(u.value)} (α = ${fr(u.alpha)}${Math.abs(u.deviation) > P.OUTLIER ? (o.gap >= 2 ? ', écart > 8 % confirmé par ta réponse' : ', écart > 8 % : confirmation demandée') : ''})`;
     return `| ${lab} | ${fr(o.rpe)} | ${fr1(o.e1rm)} | ${boTxt} | ${eTxt} |`;
   });
   return { top, bo, table: '| Validation du top set | RPE retenu | e1RM du jour | Back-offs | e1RM après la séance |\n|---|---|---|---|---|\n' + rows.join('\n') + '\n' };
@@ -235,11 +246,11 @@ const calibTable = (() => {
   return s;
 })();
 
-const md = `# Blocs et templates prêts à l'emploi (exemple : S 170 / B 115 / D 180)
+const md = `# Blocs et templates prêts à l'emploi (exemple : S 170 / B 115 / D 175)
 
-> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.4), sans retouche à la main.
+> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.5), sans retouche à la main. Les mêmes blocs, assemblés en cycles complets avec ton lift prioritaire, sont dans [cycles.md](./cycles.md).
 >
-> **Hypothèses** : e1RM squat 170, bench 115, deadlift 180 · phase **maintien** (les différences en déficit et en surplus sont au §6) · niveau intermédiaire · disques de 1,25 kg, donc sauts de 2,5 kg · e1RM supposés constants pour la lisibilité (en vrai, ils bougent à chaque validation, §8).
+> **Hypothèses** : e1RM squat 170, bench 115, deadlift 175 · phase **maintien** (les différences en déficit et en surplus sont au §6) · niveau intermédiaire · disques de 1,25 kg, donc sauts de 2,5 kg · e1RM supposés constants pour la lisibilité (en vrai, ils bougent à chaque validation, §8).
 
 ---
 
@@ -268,12 +279,12 @@ La charge n'est **jamais figée à l'avance** : le moteur la recalcule à chaque
 | Squat pausé 2 s | 0,87 | ${ex('squat_paused')} |
 | Bench compétition | 1 | **115** |
 | Bench 2ct (pause 2 s) | 0,95 | ${ex('bench_2ct')} |
-| Deadlift compétition (conventionnel) | 1 | **180** |
+| Deadlift compétition (conventionnel) | 1 | **175** |
 | Deadlift pausé (sous les genoux) | 0,83 | ${ex('dl_paused')} |
 | Deadlift en déficit (variante de rotation) | 0,92 | ${ex('dl_deficit')} |
 
-- Les ratios ne servent qu'au début : dès la première ou deuxième séance d'une variante, c'est sa propre donnée qui pilote (§11.4 de la spec).
-- **Pas de lift prioritaire** : D/S = 180 / 170 = 1,06 et B/S = 115 / 170 = 0,68 sont dans les plages de référence (1,05–1,25 et 0,60–0,75). Avec un deadlift à 175, le moteur proposait le deadlift en prioritaire (D/S = 1,03).
+- Les ratios sont des points de départ. Chaque top set de variante validé « plus facile », « plus dur » ou « raté » corrige l'e1RM du lift (50 % de l'écart) et, si le mouvement de compétition a une donnée de moins de 14 jours, le ratio lui-même (un quart de l'écart), sans sortir de sa plage (§11.4 de la spec, v0.5).
+- **Lift prioritaire proposé : le deadlift.** D/S = 175 / 170 = 1,03, sous la plage de référence (1,05–1,25) ; B/S = 115 / 170 = 0,68 est dans la sienne (0,60–0,75). La priorité ajoute 1 série par semaine sur le premier créneau du deadlift qui n'est pas déjà à 4 séries (Lourd, puis Volume, Modéré, Technique), et 1 série sur le leg curl. Pour rester génériques, les tableaux de ce document sont **sans** lift prioritaire ; tes cycles avec la priorité sont dans [cycles.md](./cycles.md).
 
 ## 3. Les templates prêts à l'emploi
 
@@ -435,7 +446,7 @@ ${planTable()}
 
 ### Ce que fait l'athlète
 
-Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète tape **✓** quand c'est fait. Sur le top set, quatre boutons, sans choix présélectionné : **comme prévu**, **plus facile**, **plus dur**, **raté**. C'est un seul geste, et c'est lui qui permet au moteur de suivre et d'apprendre ta progression. On ne demande pas de RPE chiffré : estimer ses répétitions en réserve est plus fiable près de l'échec et sur les charges lourdes, donc sur le top set, pas sur les back-offs. Après ${P.NUDGE_STREAK} top sets de suite « comme prévu » sur un lift, l'app rappelle à quoi servent les autres boutons.
+Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète tape **✓** quand c'est fait. Sur le top set, quatre boutons, sans choix présélectionné : **comme prévu**, **plus facile**, **plus dur**, **raté**. C'est un seul geste, et c'est lui qui permet au moteur de suivre et d'apprendre ta progression. Après « plus facile » ou « plus dur », l'app propose **« de combien ? »** (facultatif, v0.5) : 1, 2, 3 reps ou plus en réserve de plus, ou 1 de moins / à la limite. Sans réponse, l'écart compte pour 1. Plus l'écart est grand, plus l'e1RM se recale vite : c'est le levier principal quand c'est trop simple. On ne demande pas de RPE chiffré : estimer ses répétitions en réserve est plus fiable près de l'échec et sur les charges lourdes, donc sur le top set, pas sur les back-offs. Après ${P.NUDGE_STREAK} top sets de suite « comme prévu » sur un lift, l'app rappelle à quoi servent les autres boutons.
 
 **Exemple** : squat du samedi, accumulation S1, top set ${val.top.reps} @ ${fr(val.top.rpe)} à **${fr(val.top.load)} kg**, puis ${val.bo.n} back-offs prévues à ${fr(val.bo.load)} kg.
 
@@ -450,8 +461,8 @@ ${val.table}
 | Après le top set | Back-offs recalculées depuis le top set validé |
 | Fin de séance | e1RM mis à jour ; double progression du renforcement |
 | Fin de semaine | Signaux de fatigue analysés : RPE allégé, séries retirées ou deload avancé |
-| Fin de bloc | Deload repoussé ou avancé |
-| Fin de cycle | Bilan d'un single de contrôle au suivant : vitesse de progression apprise, volume adaptatif (±1 série), rotation des variantes, proposition de diet break ou de changement de phase |
+| Fin de bloc | Deload repoussé d'une semaine si tout va bien (une fois par cycle, v0.5), ou avancé si la fatigue monte |
+| Fin de cycle | Bilan d'un single de contrôle au suivant : vitesse de progression apprise (pas au premier bilan), volume adaptatif (±1 série), rotation des variantes, proposition de diet break ou de changement de phase |
 | Compétition | Plan à rebours, ouvertures, 2e et 3e essais recalculés en direct |
 
 **Progression prévue.** Chaque semaine de charge, l'app prévoit une petite progression : **+${pctTxt(P.DRIFT.intermediate.maintenance)} au maintien** pour un intermédiaire (+${pctTxt(P.DRIFT.intermediate.surplus)} en surplus, +${pctTxt(P.DRIFT.intermediate.deficit)} en sèche, 0 en déficit agressif). Les boutons « plus facile », « plus dur » et « raté » corrigent cette prévision chaque semaine, et le bilan de cycle apprend ta vraie vitesse, lift par lift (facteur de 0 à 2) : si tu progresses vite, tes charges montent plus vite. Vitesses réalistes, projections et simulations : [progression.md](./progression.md).

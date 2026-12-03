@@ -26,10 +26,9 @@ const LIFT = { squat: 'Squat', bench: 'Bench', deadlift: 'Deadlift' };
 const PHASES = ['deficit', 'maintenance', 'surplus'];
 
 // ---------- Athlète
-const E = { squat: 170, bench: 115, deadlift: 180 };
+const E = { squat: 170, bench: 115, deadlift: 175 };
 const BW = 82.3;
 const TOTAL = E.squat + E.bench + E.deadlift;
-const DL_PROGRAMME = 175;   // deadlift du programme en cours (programme-actuel.md)
 // Coefficient DOTS (hommes)
 function dots(total, bw) {
   const a = -0.000001093, b = 0.0007391293, c = -0.1918759221, d = 24.0900756, e = -307.75076;
@@ -75,7 +74,7 @@ const w = (s = '') => L.push(s);
 
 w('# Progression : à quelle vitesse, et comment le moteur te fait progresser');
 w();
-w('> Généré par [`reference/gen-progression.js`](./reference/gen-progression.js) avec le [moteur de référence](./reference/README.md) (spécification v0.4). Chaque chiffre sort du moteur, de son [audit](./reference/audit.js) ou de ses [simulations](./reference/simulate.js). Pour le mettre à jour : `node gen-progression.js`.');
+w('> Généré par [`reference/gen-progression.js`](./reference/gen-progression.js) avec le [moteur de référence](./reference/README.md) (spécification v0.5). Chaque chiffre sort du moteur, de son [audit](./reference/audit.js) ou de ses [simulations](./reference/simulate.js). Pour le mettre à jour : `node gen-progression.js`.');
 w();
 w('---');
 w();
@@ -86,8 +85,8 @@ w();
 w(`- **En sèche, tu ne peux pas aller beaucoup plus vite.** Le déficit freine la construction musculaire. Un intermédiaire peut encore gagner un peu de force : le moteur prévoit **${spc(perCycle.deficit)} par cycle de ${shape.deficit.weeks} semaines**, soit environ ${pc(perYear.deficit, 0)} par an. C'est la physiologie, pas le programme.`);
 w(`- **Au maintien, tu vas ${num(perYear.maintenance / perYear.deficit, 1)} fois plus vite** : **${spc(perCycle.maintenance)} par cycle de ${shape.maintenance.weeks} semaines**, soit ${pc(perYear.maintenance)} par an. Pour toi, cela fait **${sg(TOTAL * perCycle.maintenance, 0)} kg de total par cycle** et ${sg(TOTAL * perYear.maintenance, 0)} kg par an. En surplus : ${spc(perCycle.surplus)} par cycle de ${shape.surplus.weeks} semaines, soit ${pc(perYear.surplus)} par an.`);
 w('- **Les « 10 kg par bloc »** viennent presque toujours du total plutôt que d\'un seul lift, d\'un pic (force révélée, pas construite), d\'un début de carrière, d\'une prise de poids, de critères plus souples, d\'un jour exceptionnel ou du dopage (§4).');
-w('- **Ces vitesses sont un point de départ, pas un plafond.** Chaque semaine, tes validations recalent les charges sur ta force réelle. À chaque fin de cycle, le moteur mesure ta vitesse et l\'apprend : si tu progresses 2 fois plus vite que prévu, la vitesse prévue passe à 1,5 fois au premier bilan, puis s\'approche de 2 fois cycle après cycle (§5).');
-w(`- **Ce qui dépend de toi : valider honnêtement.** Dans les simulations, un athlète qui progresse de 16 % par an mais tape toujours « comme prévu » finit l'année avec un e1RM sous-estimé de ${pc(-simBy.B1.v04.endErr)} et s'entraîne ${num(-simBy.B1.v04.effortGap, 1)} RPE en dessous du prévu (§7).`);
+w('- **Ces vitesses sont un point de départ, pas un plafond.** Chaque semaine, tes validations recalent les charges sur ta force réelle. À chaque fin de cycle, le moteur mesure ta vitesse et l\'apprend : si tu progresses 2 fois plus vite que prévu, la vitesse prévue passe à 1,5 fois au deuxième bilan (le premier sert à recaler ton e1RM de départ), puis s\'approche de 2 fois cycle après cycle (§5).');
+w(`- **Ce qui dépend de toi : valider honnêtement, et dire de combien.** Dans les simulations, un athlète qui progresse de 16 % par an mais tape toujours « comme prévu » finit l'année avec un e1RM sous-estimé de ${pc(-simBy.B1.v05.endErr)} et passe ${num(simBy.B1.v05.tooEasy, 0)} semaines sur ${simBy.B1.weeks} à s'entraîner trop facilement (§7). Quand c'est trop simple, « plus facile » avec « de combien ? » recale tes charges en ${simBy.T2.v05.convergedMedian} semaines au lieu de ${simBy.T2.v04.convergedMedian} en v0.4 (§7).`);
 w();
 w('---');
 w();
@@ -97,12 +96,12 @@ w('## 2. Où tu en es');
 w();
 w('| Élément | Valeur |');
 w('|---|---|');
-w(`| e1RM | Squat ${E.squat} · Bench ${E.bench} · Deadlift ${E.deadlift} kg (${DL_PROGRAMME} au deadlift dans ton [programme en cours](./programme-actuel.md)) |`);
+w(`| e1RM | Squat ${E.squat} · Bench ${E.bench} · Deadlift ${E.deadlift} kg, comme dans ton [programme en cours](./programme-actuel.md) |`);
 w(`| Total | ${TOTAL} kg à ${num(BW, 1)} kg de poids de corps (catégorie −83 kg) |`);
 w(`| DOTS | ${num(dots(TOTAL, BW), 0)} points |`);
-w(`| Ratios | Deadlift / squat = ${num(E.deadlift / E.squat, 2)} · Bench / squat = ${num(E.bench / E.squat, 2)} |`);
+w(`| Ratios | Deadlift / squat = ${num(E.deadlift / E.squat, 2)}, sous la plage habituelle (1,05 à 1,25) : le moteur met le deadlift en lift prioritaire · Bench / squat = ${num(E.bench / E.squat, 2)}, dans la plage (0,60 à 0,75) |`);
 w(`| Niveau pour le moteur | Intermédiaire |`);
-w(`| Phase | Sèche, sans compétition : cycles de ${shape.deficit.weeks} semaines (ACC3, deload, INT3, deload) |`);
+w(`| Phase | Sèche, sans compétition : cycles de ${shape.deficit.weeks} semaines (ACC3, deload, INT3, deload). Tous les cycles, selon la phase : [cycles.md](./cycles.md) |`);
 w();
 w('---');
 w();
@@ -177,6 +176,8 @@ w('À chaque fin de cycle, le **bilan** compare ton e1RM à deux singles de cont
 w();
 w(`- **Facteur personnel m**, par lift, entre ${num(P.LEARN.min, 0)} et ${num(P.LEARN.max, 0)}. La vitesse mesurée le corrige à ${pc(P.LEARN.weight, 0)} à chaque cycle. Il faut au moins ${P.LEARN.minLoadingWeeks} semaines de charge et au moins ${P.LEARN.minSignals} « plus facile » ou « plus dur » sur le lift pendant le cycle : sans ton ressenti, seuls les échecs feraient bouger l'e1RM, et le moteur ne pourrait que ralentir.`);
 w(`- **Effet sur ta vitesse au maintien** : m = 0,5 → ${pc(P.expectedPerYear(LEVEL, 'maintenance', { multiplier: 0.5 }))} par an · m = 1 → ${pc(perYear.maintenance)} · m = 1,5 → ${pc(P.expectedPerYear(LEVEL, 'maintenance', { multiplier: 1.5 }))} · m = 2 → ${pc(P.expectedPerYear(LEVEL, 'maintenance', { multiplier: 2 }))}.`);
+w(`- **Le premier bilan n'apprend rien** (v0.5). Le premier cycle sert à recaler ton e1RM de départ : s'il était sous-estimé de 8 %, l'e1RM monte vite et la v0.4 en concluait une vitesse 2 fois plus rapide (m = 2) ; s'il était surestimé, une vitesse nulle (m = 0). Dans les simulations, la v0.5 garde m = 1 au premier bilan et apprend à partir du deuxième.`);
+w(`- **« De combien ? »** (v0.5) : après « plus facile » ou « plus dur », tu peux préciser l'écart (1, 2, 3 reps ou plus en réserve de plus ; 1 de moins ou « à la limite »). Sans réponse, l'écart compte pour 1. Un écart de 2 ou plus confirme aussi un écart de plus de 8 % : l'e1RM le prend en compte à α = ${num(P.ALPHA.outlierConfirmed, 1)} au lieu de ${num(P.ALPHA.outlier, 2)}.`);
 w(`- **Tendance** : deux validations de suite dans le même sens sur un lift (« plus facile » puis « plus facile », ou « plus dur » puis « raté ») indiquent un écart systématique, pas du bruit. Le lissage passe de α = ${num(P.ALPHA.standard, 1)} à α = ${num(P.ALPHA.trend, 1)} : l'e1RM rattrape ta vraie force en 2 ou 3 séances au lieu de 5 ou 6.`);
 w(`- **Rappel** : après ${P.NUDGE_STREAK} top sets de suite « comme prévu » sur un lift, l'app rappelle à quoi servent les boutons. Aucun bouton n'est choisi par défaut sur un top set : il faut un geste.`);
 w();
@@ -198,7 +199,7 @@ w('---');
 w();
 
 // 6. Projections
-w('## 6. Projections pour toi (S 170 / B 115 / D 180)');
+w('## 6. Projections pour toi (S 170 / B 115 / D 175)');
 w();
 w('e1RM attendu en kg, avec entre parenthèses la fourchette d\'un athlète qui progresse 2 fois moins vite ou 1,5 fois plus vite que la vitesse par défaut. Ce sont des repères, pas des promesses : le moteur suit ta progression réelle, quelle qu\'elle soit.');
 w();
@@ -223,43 +224,65 @@ w('---');
 w();
 
 // 7. Simulations
-const fmtSim = (v) => ({
-  gt: spc(v.gainTrue), ge: spc(v.gainEngine), err: pc(v.absTrackErr), eff: sg(v.effortGap, 2),
-  fail: pc(v.failed), m: num(v.m, 2),
-});
+// « 15 (deficit) », « 23 (deficit) » → « 15, 23 et 31 semaines en sèche »
+function weeksList(items) {
+  const by = {};
+  items.forEach((x) => { const m = /^(\d+) \((\w+)\)$/.exec(x); if (m) (by[m[2]] = by[m[2]] || []).push(m[1]); });
+  const PHS = { deficit: 'en sèche', maintenance: 'au maintien', surplus: 'en surplus' };
+  return Object.keys(by).map((ph) => { const v = by[ph]; return `${v.length > 1 ? v.slice(0, -1).join(', ') + ' et ' + v[v.length - 1] : v[0]} semaines ${PHS[ph]}`; }).join(' ; ') || 'aucune durée';
+}
+const SC = {}; SIM.SCENARIOS.forEach((sc) => { SC[sc.id] = sc; });
 w('## 7. Le moteur suit-il ta vraie progression ? Simulations');
 w();
-w(`Pour vérifier le moteur, on le fait tourner face à des **athlètes virtuels** dont on connaît la vraie force. Chaque scénario est simulé ${N_SIM} fois (une année chacun), puis on fait la moyenne.`);
+w(`Pour vérifier le moteur, on le fait tourner face à des **athlètes virtuels** dont on connaît la vraie force. Chaque scénario est simulé ${N_SIM} fois (une année chacun), avec la v0.5 et avec la v0.4 du moteur sur **les mêmes athlètes** (mêmes tirages au sort), puis on fait la moyenne.`);
 w();
-w('- **Le plan** : cycles off-season au maintien (5 cycles de 11 semaines), template 5 jours, intermédiaire, départ à S 170 / B 115 / D 180.');
-w('- **La force réelle** progresse à vitesse constante, de 0 à +16 % par an selon le scénario.');
+w(`- **Le plan** : cycles off-season au maintien (5 cycles de 11 semaines), ou **ton cas** (2 cycles de sèche puis 3 cycles au maintien, 49 semaines). Template 5 jours, intermédiaire, départ à S ${E.squat} / B ${E.bench} / D ${E.deadlift}.`);
+w('- **La force réelle** progresse à vitesse constante, de 0 à +16 % par an selon le scénario (ton cas : +3 %/an en sèche, +8 %/an au maintien).');
 w('- **La fatigue** masque 0,4 % de force par semaine de charge consécutive. Le deload l\'efface.');
 w('- **La forme du jour** varie de ±1,5 % (écart type). L\'athlète perçoit le RPE de son top set à ±0,5 près.');
-w('- **Un athlète honnête** tape « plus facile » ou « plus dur » dès que son ressenti s\'écarte d\'au moins 0,75 du RPE prévu, et « raté » s\'il n\'a pas fait ses reps. **Un athlète pressé** tape toujours « comme prévu », sauf en cas d\'échec.');
+w('- **Un athlète honnête** tape « plus facile » ou « plus dur » dès que son ressenti s\'écarte d\'au moins 0,75 du RPE prévu, et « raté » s\'il n\'a pas fait ses reps. En v0.5, il répond à « de combien ? » avec l\'écart le plus proche de son ressenti. **Un athlète pressé** tape toujours « comme prévu », sauf en cas d\'échec.');
+w(`- **« Trop simple »** (T1 à T3) : ta vraie force est 8 ou 12 % au-dessus de l'e1RM de départ. **Variantes** (V1) : tes vrais ratios diffèrent de ceux du moteur (${Object.keys(SIM.OFF_RATIOS).map((id) => `${P.EXERCISES[id].name.toLowerCase()} ${num(SIM.OFF_RATIOS[id], 2)} au lieu de ${num(P.EXERCISES[id].ratio, 2)}`).join(', ')}).`);
 w();
 w('**Lecture des colonnes** :');
 w();
-w('- **Écart de suivi** : écart moyen entre l\'e1RM du moteur et la force du moment, fatigue comprise.');
-w('- **Effort** : RPE réellement atteint moins RPE prévu, en moyenne. Positif : plus dur que prévu.');
-w('- **Facteur appris** : moyenne des 3 lifts en fin d\'année. 1 correspond à la vitesse par défaut.');
+w('- **Écart de suivi** : écart moyen entre l\'e1RM du moteur et ta force du moment, fatigue comprise.');
+w('- **Effort** : RPE réellement atteint moins RPE prévu, en moyenne. Négatif : plus facile que prévu.');
+w(`- **Semaines trop faciles** : semaines de charge où le RPE réel moyen des top sets est au moins 1 sous le prévu (stimulus perdu).`);
+w('- **Variantes** : écart moyen entre l\'e1RM d\'une variante vu par le moteur et ta vraie force sur cette variante, mesuré sur les variantes en top set (squat high-bar, bench 2ct du mardi). Les variantes en séries droites (squat pausé, deadlift pausé, bench 2ct du jeudi) ne demandent pas de ressenti : le moteur ne peut pas apprendre leur ratio (spécification §11.4).');
+w('- **Recalage** : médiane de la première semaine où l\'e1RM du moteur est à ±2 % de ta force sur les 3 lifts.');
+w('- **Facteur appris** : moyenne des 3 lifts, au premier bilan puis en fin d\'année. 1 correspond à la vitesse par défaut.');
 w();
-w('| Scénario | Vraie progression | Vue par le moteur | Écart de suivi | Effort (RPE) | Séries ratées | Facteur appris |');
-w('|---|---|---|---|---|---|---|');
+w('### 7.1 Moteur v0.5, tous les scénarios');
+w();
+w('| Scénario | Vraie progression | Vue par le moteur | Écart de suivi | Effort (RPE) | Semaines trop faciles | Variantes | Séries ratées | Recalage | Facteur appris (1er bilan → fin) |');
+w('|---|---|---|---|---|---|---|---|---|---|');
 sims.forEach((s) => {
-  const v = fmtSim(s.v04);
-  w(`| ${s.id} · ${s.label} | ${v.gt} | ${v.ge} | ${v.err} | ${v.eff} | ${v.fail} | ${v.m} |`);
+  const v = s.v05;
+  w(`| ${s.id} · ${s.label} | ${spc(v.gainTrue)} | ${spc(v.gainEngine)} | ${pc(v.absTrackErr)} | ${sg(v.effortGap, 2)} | ${num(v.tooEasy, 1)} sur ${s.weeks} | ${pc(v.varErr)} | ${pc(v.failed)} | S${v.convergedMedian} | ${num(v.mFirst, 2)} → ${num(v.m, 2)} |`);
+});
+w();
+w('### 7.2 Ce que la v0.5 change par rapport à la v0.4');
+w();
+w('| Scénario | Recalage | Effort des 6 premières semaines de charge | Semaines trop faciles | Variantes | Séries ratées | Facteur appris au 1er bilan |');
+w('|---|---|---|---|---|---|---|');
+const arrow = (a, b, f) => `${f(a)} → **${f(b)}**`;
+['A1', 'T1', 'T2', 'T3', 'D1', 'D2', 'V1', 'E1', 'E2'].forEach((id) => {
+  const s = simBy[id], a = s.v04, b = s.v05;
+  const rec = s.v05.reconvergedMedian != null ? `${a.reconvergedMedian} → **${b.reconvergedMedian}** sem. après le changement` : `S${a.convergedMedian} → **S${b.convergedMedian}**`;
+  w(`| ${id} · ${s.label} | ${rec} | ${arrow(a.earlyGap, b.earlyGap, (x) => sg(x, 2))} | ${arrow(a.tooEasy, b.tooEasy, (x) => num(x, 1))} | ${arrow(a.varErr, b.varErr, (x) => pc(x))} | ${arrow(a.failed, b.failed, (x) => pc(x))} | ${arrow(a.mFirst, b.mFirst, (x) => num(x, 2))} |`);
 });
 w();
 w('**Ce qu\'on en retient**');
 w();
-const A = ['A1', 'A2', 'A3', 'A4'].map((id) => simBy[id].v04);
-w(`- **Avec une validation honnête, le moteur suit n'importe quelle vitesse.** De 0 à +16 % par an, son e1RM reste en moyenne à ${range(Math.min(...A.map((v) => v.absTrackErr)), Math.max(...A.map((v) => v.absTrackErr)), (x) => pc(x))} de ta force du moment, et l'effort moyen reste entre ${sg(Math.min(...A.map((v) => v.effortGap)), 2)} et ${sg(Math.max(...A.map((v) => v.effortGap)), 2)} RPE du prévu. Le facteur appris va de ${num(simBy.A4.v04.m, 2)} (stagnation) à ${num(simBy.A2.v04.m, 2)} (+16 % par an).`);
-w(`- **Le moteur suit ta force du moment, fatigue comprise.** Il finit l'année environ ${pc(-simBy.A1.v04.endErr, 0)} sous ta force reposée, ce qui est voulu : les charges se choisissent avec la fatigue que tu as vraiment. Ta force reposée s'exprime après un affûtage.`);
-w(`- **Valider « comme prévu » par réflexe coûte cher quand tu progresses vite** (B1) : le moteur ne voit que ${spc(simBy.B1.v04.gainEngine)} sur les ${spc(simBy.B1.v04.gainTrue)} réels, l'écart de suivi monte à ${pc(simBy.B1.v04.absTrackErr)} et tu t'entraînes ${num(-simBy.B1.v04.effortGap, 2)} RPE sous le prévu. Si tu stagnes (B3), c'est l'inverse : ${sg(simBy.B3.v04.effortGap, 2)} RPE au-dessus du prévu et ${pc(simBy.B3.v04.failed)} de séries ratées. Seuls les échecs corrigent alors le moteur.`);
-w(`- **Un e1RM de départ trop optimiste** (6 % au-dessus de ta vraie force, D1 et D2) est rattrapé en ${simBy.D1.v04.convergedMedian} semaines (médiane), avec ou sans mode calibration.`);
-w(`- **Un saut de forme** (+5 % d'un coup, E1) est rattrapé en ${simBy.E1.v04.reconvergedMedian} semaines, **une baisse** (−5 %, E2) en ${simBy.E2.v04.reconvergedMedian} semaines.`);
-const effDiff = ['A2', 'A3', 'A4'].map((id) => [id, simBy[id].v03.effortGap, simBy[id].v04.effortGap]);
-w(`- **Par rapport à la v0.3**, l'apprentissage et la tendance réduisent l'écart d'effort quand ta vitesse s'éloigne de la vitesse par défaut : ${effDiff.map(([id, a, b]) => `${id} ${sg(a, 2)} → ${sg(b, 2)} RPE`).join(' · ')}. Au rythme par défaut (A1), les deux versions font jeu égal.`);
+const A = ['A1', 'A2', 'A3', 'A4'].map((id) => simBy[id].v05);
+w(`- **Avec une validation honnête, le moteur suit n'importe quelle vitesse.** De 0 à +16 % par an, son e1RM reste en moyenne à ${range(Math.min(...A.map((v) => v.absTrackErr)), Math.max(...A.map((v) => v.absTrackErr)), (x) => pc(x))} de ta force du moment, et l'effort moyen reste entre ${sg(Math.min(...A.map((v) => v.effortGap)), 2)} et ${sg(Math.max(...A.map((v) => v.effortGap)), 2)} RPE du prévu. Le facteur appris va de ${num(simBy.A4.v05.m, 2)} (stagnation) à ${num(simBy.A2.v05.m, 2)} (+16 % par an).`);
+w(`- **Quand c'est trop simple, la v0.5 recale plus vite.** Avec une force réelle 12 % au-dessus de l'e1RM de départ (T2), le moteur est recalé en S${simBy.T2.v05.convergedMedian} au lieu de S${simBy.T2.v04.convergedMedian}, l'effort des 6 premières semaines passe de ${sg(simBy.T2.v04.earlyGap, 2)} à ${sg(simBy.T2.v05.earlyGap, 2)} RPE, et les semaines trop faciles de ${num(simBy.T2.v04.tooEasy, 1)} à ${num(simBy.T2.v05.tooEasy, 1)}. C'est l'effet du « de combien ? ».`);
+w(`- **Un départ faux ne fausse plus la vitesse apprise.** La v0.4 apprenait au premier bilan la vitesse du recalage : m = ${num(simBy.T1.v04.mFirst, 2)} avec un départ sous-estimé (T1), m = ${num(simBy.D1.v04.mFirst, 2)} avec un départ surestimé (D1), donc une progression prévue nulle pendant tout le cycle suivant. La v0.5 garde m = 1 au premier bilan.`);
+w(`- **Des ratios de variantes faux ne contaminent plus le lift** (V1) : l'erreur sur les variantes passe de ${pc(simBy.V1.v04.varErr)} à ${pc(simBy.V1.v05.varErr)} et les séries ratées de ${pc(simBy.V1.v04.failed)} à ${pc(simBy.V1.v05.failed)}.`);
+w(`- **Le prix à payer est faible** : au rythme par défaut (A1), écart de suivi ${pc(simBy.A1.v04.absTrackErr)} en v0.4 et ${pc(simBy.A1.v05.absTrackErr)} en v0.5, séries ratées ${pc(simBy.A1.v04.failed)} et ${pc(simBy.A1.v05.failed)}. Un « de combien ? » donné au hasard (bruit de perception) fait un peu plus bouger l'e1RM.`);
+w(`- **Valider « comme prévu » par réflexe reste le vrai problème** (B1) : le moteur ne voit que ${spc(simBy.B1.v05.gainEngine)} sur les ${spc(simBy.B1.v05.gainTrue)} réels, et ${num(simBy.B1.v05.tooEasy, 0)} semaines de charge sur ${simBy.B1.weeks} sont trop faciles. Aucune version du moteur ne peut corriger ce qu'elle ne voit pas. Si tu stagnes (B3), c'est l'inverse : ${sg(simBy.B3.v05.effortGap, 2)} RPE au-dessus du prévu et ${pc(simBy.B3.v05.failed)} de séries ratées.`);
+w(`- **Un saut de forme** (+5 % d'un coup, E1) est rattrapé en ${simBy.E1.v05.reconvergedMedian} semaines, **une baisse** (−5 %, E2) en ${simBy.E2.v05.reconvergedMedian} semaines.`);
+w('- **Limite de ces simulations** : la force de l\'athlète virtuel progresse à vitesse fixe, quoi que fasse le moteur. Elles mesurent si le moteur **suit** ta force et dose bien l\'effort, pas si un meilleur dosage te rend plus fort. Ce lien existe (un top set trop facile stimule moins), mais il n\'est pas modélisé.');
 w();
 w('---');
 w();
@@ -301,18 +324,20 @@ w();
 const dw = Object.keys(audit.defaultWarnings), aw = Object.keys(audit.warnings);
 w(`**Règles souples** : ${dw.length ? dw.map((id) => `${id} × ${audit.defaultWarnings[id].count}`).join(', ') : 'aucun avertissement'} sur les plans sans modulateur, ${aw.length ? aw.map((id) => `${id} × ${audit.warnings[id].count}`).join(', ') : 'aucun'} sur toutes les combinaisons. Les plages de séries hebdomadaires (§8.1) ne sont vérifiées que sur le volume de base : le volume adaptatif et le déficit agressif les déplacent volontairement.`);
 w();
-w('### Ce que l\'audit a trouvé dans la v0.3, et qui est corrigé');
+w('### Ce que l\'audit et les simulations ont trouvé dans la v0.4, et qui est corrigé en v0.5');
 w();
-w('| Problème | Correction en v0.4 |');
+w('| Problème | Correction en v0.5 |');
 w('|---|---|');
-w('| 60 charges sur 204 en semaine de compétition dépassaient 85 % de l\'ouverture (INV-10), à cause de l\'arrondi au plus proche | Les charges soumises à un plafond sont **arrondies vers le bas** (§9.5) |');
-w('| La semaine d\'introduction allongeait le plan : 6 semaines de charge d\'affilée au maintien et 7 en surplus (INV-08), prépa de 17 semaines | Elle **remplace** la 1re semaine du 1er bloc de charge (§7.2) |');
-w('| Trois définitions de la progression attendue (§7.8, §8.1, §11.3), incompatibles entre elles | **Une seule vitesse g** par niveau et par phase (§11.3) |');
-w('| Aucune progression prévue en sèche, contrairement à Murphy et Koehler | **+0,1 %** par semaine de charge pour un intermédiaire (0 en déficit agressif) |');
-w('| Volume ajusté bloc par bloc, alors que la fatigue du bloc masque la progression | **Bilan de cycle**, d\'un single de contrôle au suivant (§12.3) |');
-w('| Le volume adaptatif n\'atteignait pas le deadlift, qui n\'a pas de créneau Volume ou Modéré | Il passe par ses **créneaux Technique** (§7.4) |');
-w('| Deload annoncé à −55 à −65 % de volume, alors que le moteur produit −40 à −67 % selon la phase et le bloc | Plage corrigée à **−40 à −70 %** (§7.7) |');
-w('| L\'apprentissage ralentissait un athlète qui valide tout « comme prévu » : seuls ses échecs comptaient | Apprentissage **seulement avec ton ressenti** : au moins 2 « plus facile » ou « plus dur » par lift et par cycle |');
+w(`| Lift prioritaire : +1 série sur le Lourd seulement. Déjà à 4 séries au maintien et en surplus, il restait sans effet sur les principaux dans ${audit.priorityV04Void.void} cas sur ${audit.priorityV04Void.n} | La série va sur le premier créneau du lift qui n'est pas à 4 (Lourd, Volume, Modéré, Technique). Elle s'ajoute après les autres modulateurs : un volume adaptatif à −1 ne l'annule pas |`);
+w(`| Variantes : ratio fixe. Un ratio faux tirait l'e1RM du lift à chaque séance (erreur ${pc(simBy.V1.v04.varErr)} sur les variantes, ${pc(simBy.V1.v04.failed)} de séries ratées) | 50 % de l'écart va au lift, un quart corrige le ratio si le mouvement de compétition a une donnée de moins de 14 jours (${pc(simBy.V1.v05.varErr)}, ${pc(simBy.V1.v05.failed)}). Tout mettre sur le ratio a été écarté : le lift perdait 2 top sets sur 3 et était moins bien suivi |`);
+w(`| Premier bilan : la vitesse apprise venait du recalage de l'e1RM de départ (m = ${num(simBy.T1.v04.mFirst, 0)} ou m = ${num(simBy.D1.v04.mFirst, 0)} selon le sens de l'erreur), et même bien estimé (m = ${num(simBy.A1.v04.mFirst, 2)}) : il comparait un e1RM de départ reposé à un single pris avec la fatigue du cycle | Le premier bilan n'apprend rien et ne retire une série que si la fatigue est haute |`);
+w(`| « Plus facile » valait toujours 1 RPE, même quand c'était beaucoup trop facile | « De combien ? » : 1, 2, 3 ou plus ; 1 ou « à la limite ». Recalage S${simBy.T2.v04.convergedMedian} → S${simBy.T2.v05.convergedMedian} avec un départ sous-estimé de 12 % |`);
+w('| « Comme prévu » avec une charge changée (série témoin, +2,5 kg) : ignoré | Compté comme une observation à la charge réellement faite |');
+w(`| Planificateur : la table de la spécification violait INV-08 en prépa courte (9 semaines en sèche, 10 au maintien), et la répartition de la v0.4 échouait pour ${weeksList(audit.plannerV04Fail)} (jusqu'à 10 semaines de calibration ajoutées) | Répartition bornée, exception d'une semaine pour la dernière suite de charge des prépas de 10 semaines ou moins, 1 semaine de calibration au plus. Vérifié de 2 à 60 semaines |`);
+w('| Ligne W = 24 de la table : calculée avec les cycles d\'un avancé | Cycles off-season du niveau de l\'athlète |');
+w(`| Signaux de fatigue de la semaine (F1 à F6) et deload repoussé : spécifiés, pas implémentés | Implémentés et audités : deload repoussé possible à ${audit.pushStats.pushable} fins de bloc sur ${audit.pushStats.n}, les autres refusées par INV-08 |`);
+w();
+w('Le détail, avec ce qui reste à faire, est dans l\'[audit v0.5](./audit-v05.md).');
 w();
 w('---');
 w();
@@ -322,9 +347,10 @@ w('## 9. Mon avis de coach pour toi');
 w();
 w('1. **Ne cherche pas à aller plus vite pendant la sèche.** Plus de séries ou plus de RPE en déficit, c\'est surtout plus de fatigue. Le moteur garde le volume qui entretient ta force et prévoit une petite progression.');
 w(`2. **Tu es déjà sous la limite de la −83.** Continuer la sèche sert à perdre du gras, pas à faire la catégorie. Décide au bilan de S8 (fin janvier) : finis la sèche au plus tard au bilan de S16, puis passe au maintien vers 82–83 kg. Ta vitesse attendue passe alors de ${pc(perYear.deficit, 0)} à ${pc(perYear.maintenance)} par an, et le moteur passe à des cycles de ${shape.maintenance.weeks} semaines, avec plus de volume et des RPE jusqu'à 9.`);
-w('3. **Valide honnêtement chaque top set.** C\'est ce qui permet au moteur d\'apprendre ta vitesse. Si tu progresses plus vite que prévu, il le verra en 2 ou 3 séances et l\'apprendra au bilan du cycle.');
-w(`4. **Garde le deadlift en lift prioritaire, par choix.** Deadlift / squat = ${num(E.deadlift / E.squat, 2)} avec un deadlift à ${E.deadlift} (${num(DL_PROGRAMME / E.squat, 2)} à ${DL_PROGRAMME}), en bas de la plage habituelle (1,05 à 1,25). Ton programme en cours, calculé à ${DL_PROGRAMME}, le met déjà en priorité. À ${E.deadlift}, le moteur ne le propose plus de lui-même ([spécification §6.4](./specification.md#64-lift-prioritaire)), mais tu peux le choisir : une back-off de plus le mercredi et une série de leg curl en plus, pour un coût en fatigue faible.`);
+w(`3. **Valide honnêtement chaque top set, et dis de combien quand c'est nettement plus facile.** C'est ce qui permet au moteur de suivre et d'apprendre ta progression. Avec « de combien ? », un e1RM de départ trop bas de 12 % est rattrapé en ${simBy.T2.v05.convergedMedian} semaines au lieu de ${simBy.T2.v04.convergedMedian}.`);
+w(`4. **Le deadlift est ton lift prioritaire** : deadlift / squat = ${num(E.deadlift / E.squat, 2)}, sous la plage habituelle (1,05 à 1,25), donc le moteur le propose de lui-même ([spécification §6.4](./specification.md#64-lift-prioritaire)). En sèche, il a 4 séries le mercredi ; au maintien et en surplus, où le Lourd est déjà à 4, la série en plus va sur le deadlift pausé du samedi. Le leg curl passe à 3 séries. Coût en fatigue faible.`);
 w('5. **Pour voir ta vraie progression**, fais une compétition ou un test de max après un mini-pic, de préférence hors sèche. Le moteur suit ta force du moment, fatigue comprise ; affûtée, elle est un peu plus haute.');
+w('6. **Quand c\'est trop simple**, les leviers sont dans l\'ordre : « plus facile » avec « de combien ? », la tendance (2 validations de suite dans le même sens), la vitesse apprise au bilan, le volume ou le RPE ajoutés au bilan, et le deload repoussé quand tout va bien. Le détail et les limites sont dans l\'[audit v0.5](./audit-v05.md).');
 w();
 w('---');
 w();

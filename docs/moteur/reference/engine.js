@@ -1,15 +1,18 @@
-// Moteur de référence de la spécification v0.4 (docs/moteur/specification.md).
+// Moteur de référence de la spécification v0.5 (docs/moteur/specification.md).
 // Fonctions pures, sans dépendance : utilisable dans Node (require) et dans le navigateur (window.PLEngine).
 //
 // Implémenté : table RPE et arrondis (§9.1, §9.5), templates 3, 4 et 5 jours (§6.5), vagues RPE et séries
 // (§7.3, §7.4) avec leurs modulateurs (lift prioritaire §6.4, déficit agressif §8.2, volume adaptatif §12.3),
-// top set et back-offs (§9.2, §9.3), deload (§7.7), single de contrôle (§7.6), semaines de pic (§13.1),
-// tentatives (§13.3), renforcement par bloc (§9.7), plans types (§7.5 pour W = 16, §7.6),
-// validation en un geste (§10.3, §10.5), prédiction, lissage et tendance de l'e1RM (§11.3),
-// vitesse de progression attendue, apprise par lift, et projections (§11.7), bilan de cycle (§12.3),
-// validateur d'invariants (§2).
-// Pas encore implémenté : planificateur générique (§7.5), readiness (§10.1), signaux de fatigue de la semaine
-// (§12.2), rotation des variantes (§5.6).
+// top set et back-offs (§9.2, §9.3), deload planifié et repoussé (§7.7), single de contrôle (§7.6),
+// planificateur avec compétition pour toute durée (§7.5), cycles off-season (§7.6), semaines de pic (§13.1),
+// tentatives (§13.3), renforcement par bloc (§9.7), validation en un geste avec « de combien » (§10.3, §10.5),
+// prédiction, lissage et tendance de l'e1RM (§11.3), ratios des variantes appris (§11.4),
+// vitesse de progression attendue, apprise par lift, et projections (§11.7), signaux et score de fatigue
+// (§12.1, §12.2), bilan de cycle (§12.3), validateur d'invariants (§2).
+// Pas encore implémenté : readiness et proposition de la série témoin (§10.1, §10.2 ; une charge changée est bien
+// comptée, §11.3), actions de la décision hebdomadaire et deload réactif (§12.2), rotation des variantes (§5.6),
+// échauffements (§9.6), buffer de fatigue appris (§9.3), tentatives en direct (§13.3), double progression du
+// renforcement (§9.7), incrément par lift.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PLEngine = factory();
@@ -48,17 +51,21 @@
   const PHASE_LABEL = { deficit: 'Déficit', maintenance: 'Maintien', surplus: 'Surplus' };
   const ROLE_LABEL = { heavy: 'Lourd', volume: 'Volume', medium: 'Modéré', technique: 'Technique' };
 
-  // ---------- Exercices principaux et ratios a priori (§5.3)
+  // ---------- Exercices principaux, ratios a priori et leur plage (§5.3)
   const EXERCISES = {
     squat: { name: 'Squat compétition', lift: 'squat', ratio: 1 },
-    squat_hb: { name: 'Squat high-bar', lift: 'squat', ratio: 0.92 },
-    squat_paused: { name: 'Squat pausé 2 s', lift: 'squat', ratio: 0.87 },
+    squat_hb: { name: 'Squat high-bar', lift: 'squat', ratio: 0.92, range: [0.88, 0.96] },
+    squat_paused: { name: 'Squat pausé 2 s', lift: 'squat', ratio: 0.87, range: [0.82, 0.90] },
     bench: { name: 'Bench compétition', lift: 'bench', ratio: 1 },
-    bench_2ct: { name: 'Bench 2ct (pause 2 s)', lift: 'bench', ratio: 0.95 },
+    bench_2ct: { name: 'Bench 2ct (pause 2 s)', lift: 'bench', ratio: 0.95, range: [0.92, 0.97] },
     deadlift: { name: 'Deadlift compétition', lift: 'deadlift', ratio: 1 },
-    dl_paused: { name: 'Deadlift pausé (sous les genoux)', lift: 'deadlift', ratio: 0.83 },
-    dl_deficit: { name: 'Deadlift en déficit', lift: 'deadlift', ratio: 0.92 },
+    dl_paused: { name: 'Deadlift pausé (sous les genoux)', lift: 'deadlift', ratio: 0.83, range: [0.78, 0.87] },
+    dl_deficit: { name: 'Deadlift en déficit', lift: 'deadlift', ratio: 0.92, range: [0.88, 0.95] },
   };
+  // Ratio en vigueur d'un exercice : appris (§11.4) s'il existe, sinon a priori
+  function ratioOf(exId, ratios) {
+    return ratios && ratios[exId] != null ? ratios[exId] : EXERCISES[exId].ratio;
+  }
 
   // ---------- Renforcement (§9.7, §8.1). assoc : renforcement associé au lift prioritaire (§6.4)
   const ACCESSORIES = {
@@ -157,6 +164,7 @@
     mods = mods || {};
     return {
       priority: mods.priorityLift === lift,
+      priorityRole: mods.priorityRole || 'heavy',
       aggressive: !!mods.aggressive,
       offset: (mods.volumeOffset && mods.volumeOffset[lift]) || 0,
       offsetRoles: mods.offsetRoles ? mods.offsetRoles[lift] : ['volume', 'medium'],
@@ -164,6 +172,21 @@
     };
   }
   function isModulated(block) { return block === 'ACC' || block === 'TRANS' || block === 'INT'; }
+  // Lift prioritaire (§6.4) : la série en plus va sur le Lourd du lift. S'il est déjà à 4 séries (maintien et surplus),
+  // elle va sur son premier créneau Volume, Modéré ou Technique qui n'est pas à 4. Sans ce report, la priorité
+  // n'avait aucun effet sur les principaux en ACC et TRANS au maintien, ni nulle part en surplus.
+  const PRIORITY_ORDER = ['heavy', 'volume', 'medium', 'technique'];
+  function priorityRoleFor(tplId, block, phase, mods) {
+    if (!mods || !mods.priorityLift || !isModulated(block)) return null;
+    const lift = mods.priorityLift, has = {};
+    TEMPLATES[tplId].days.forEach(function (d) { d.slots.forEach(function (sl) { if (EXERCISES[sl[0]].lift === lift) has[sl[1]] = true; }); });
+    const m = liftMods(Object.assign({}, mods, { priorityLift: null, offsetRoles: adaptiveRoles(tplId) }), lift);
+    for (let i = 0; i < PRIORITY_ORDER.length; i++) {
+      const r = PRIORITY_ORDER[i];
+      if (has[r] && setsFor(block, r, phase, m) < 4) return r;
+    }
+    return null;
+  }
 
   // ---------- Vague RPE (§7.3)
   function rpeMaxFor(block, wavePhase, m) {
@@ -180,18 +203,21 @@
     if (role === 'volume' || role === 'medium') return heavy - 0.5;
     return b.tech + (k <= Math.floor(L / 2) ? 0 : 0.5);
   }
+  // La série du lift prioritaire s'ajoute après les autres modulateurs, une fois ceux-ci bornés à 2–4 : sinon, avec
+  // un volume adaptatif à −1, elle disparaissait dans le plancher de 2 séries.
   function setsFor(block, role, phase, m) {
     let n = SETS[block][role][PI[phase]];
     if (m && isModulated(block)) {
-      if (role === 'heavy' && m.priority) n += 1;
       if (m.offset && (m.offsetRoles || ['volume', 'medium']).indexOf(role) >= 0) n += m.offset;
       if (m.aggressive && (role === 'volume' || role === 'medium')) n -= 1;
+      n = Math.min(4, Math.max(2, n));
+      if (m.priority && role === (m.priorityRole || 'heavy')) n += 1;
     }
     return Math.min(4, Math.max(2, n));              // INV-01
   }
-  function e1rmOf(exId, E) {
-    const ex = EXERCISES[exId];
-    return E[ex.lift] * ex.ratio;
+  // e1RM d'un exercice = e1RM du lift × ratio (appris si ratios est fourni, §11.4)
+  function e1rmOf(exId, E, ratios) {
+    return E[EXERCISES[exId].lift] * ratioOf(exId, ratios);
   }
 
   // Top set + back-offs (§9.2, §9.3) ; back-off = e1RM du jour × %(reps, RPE − Δ) × (1 − b)
@@ -214,7 +240,7 @@
   function loadingSlot(exId, role, wk, phase, E, opt, mods) {
     const block = wk.block;
     const m = liftMods(mods, EXERCISES[exId].lift);
-    const e = e1rmOf(exId, E);
+    const e = e1rmOf(exId, E, opt.ratios);
     const reps = BLOCKS[block].reps[role];
     const rpe = rpeFor(role, block, wk.k, wk.L, wk.wavePhase || phase, m);
     const n = setsFor(block, role, phase, m);
@@ -234,7 +260,7 @@
     const m = liftMods(mods, EXERCISES[exId].lift);
     const prevReps = BLOCKS[wk.prevBlock].reps[role];
     const prevRpe = rpeFor(role, wk.prevBlock, wk.prevL, wk.prevL, wk.wavePhase || phase, m);
-    const planned = roundLoad(e1rmOf(exId, E) * pct(prevReps, prevRpe), opt.inc);
+    const planned = roundLoad(e1rmOf(exId, E, opt.ratios) * pct(prevReps, prevRpe), opt.inc);
     return [{ kind: 'deload', n: 2, reps: Math.max(2, prevReps - 2), load: roundLoad(0.9 * planned, opt.inc), planned: planned }];
   }
 
@@ -282,7 +308,7 @@
 
   function peakSlot(entry, peak, phase, E, opt) {
     const exId = entry[0], role = entry[1], type = entry[2];
-    const e = e1rmOf(exId, E);
+    const e = e1rmOf(exId, E, opt.ratios);
     const lift = EXERCISES[exId].lift;
     const att = attempts(E, phase, opt)[lift];
     let lines, note = null;
@@ -299,7 +325,105 @@
   }
   function singleKind(l) { return l.kind === 'top' ? Object.assign({}, l, { kind: 'single' }) : l; }
 
-  // ---------- Plans (§7.5 pour W = 16, §7.6 pour les cycles off-season)
+  // ---------- Planificateur avec compétition (§7.5)
+  const PLANNER = {
+    weights: { deficit: { ACC: 30, TRANS: 35, INT: 35 }, maintenance: { ACC: 40, TRANS: 30, INT: 30 }, surplus: { ACC: 50, TRANS: 30, INT: 20 } },
+    preferred: { deficit: { ACC: 3, TRANS: 3, INT: 3 }, maintenance: { ACC: 4, TRANS: 3, INT: 3 }, surplus: { ACC: 5, TRANS: 4, INT: 3 } },
+    bounds: { ACC: [3, 6], TRANS: [2, 5], INT: [2, 4] },
+    sequences: [['INT'], ['TRANS', 'INT'], ['ACC', 'TRANS', 'INT'], ['ACC', 'ACC', 'TRANS', 'INT']],
+    shortPrep: 10, longPrep: 20, minPrep: 12,
+  };
+  function sumOf(a) { return a.reduce(function (x, y) { return x + y; }, 0); }
+  // Plus forts restes, calculés en entiers ; à égalité de reste, le premier bloc de la séquence
+  function largestRemainder(total, weights) {
+    const W = sumOf(weights);
+    const out = weights.map(function (w) { return Math.floor(total * w / W); });
+    const rest = weights.map(function (w, i) { return { i: i, r: (total * w) % W }; });
+    rest.sort(function (a, b) { return b.r - a.r || a.i - b.i; });
+    const left = total - sumOf(out);
+    for (let j = 0; j < left; j++) out[rest[j].i]++;
+    return out;
+  }
+  // Répartition de L semaines de charge entre les blocs d'une séquence, selon les poids de la phase.
+  // 'bounded' (v0.5) : un bloc dont la part tombe sous son minimum, ou dépasse son maximum, y est fixé, et le reste
+  // est réparti entre les autres. 'proportional' (v0.4) : répartition, puis bornes, et rejet si la somme change ;
+  // cette version-là ne trouve aucun plan pour certaines durées (W = 15 en déficit, par exemple).
+  function distributeWeeks(total, seq, phase, mode) {
+    const w = seq.map(function (b) { return PLANNER.weights[phase][b]; });
+    const lo = seq.map(function (b) { return PLANNER.bounds[b][0]; }), hi = seq.map(function (b) { return PLANNER.bounds[b][1]; });
+    if (mode === 'proportional') {
+      const b = largestRemainder(total, w).map(function (x, i) { return Math.min(hi[i], Math.max(lo[i], x)); });
+      return sumOf(b) === total ? b : null;
+    }
+    if (sumOf(lo) > total || sumOf(hi) < total) return null;
+    const fixed = seq.map(function () { return null; });
+    for (;;) {
+      const free = seq.map(function (x, i) { return i; }).filter(function (i) { return fixed[i] == null; });
+      const rem = total - sumOf(fixed.filter(function (x) { return x != null; }));
+      if (!free.length) return rem === 0 ? fixed : null;
+      const wf = sumOf(free.map(function (i) { return w[i]; }));
+      const ideal = function (i) { return rem * w[i] / wf; };
+      const low = free.filter(function (i) { return ideal(i) < lo[i] - 1e-9; });
+      if (low.length) { low.forEach(function (i) { fixed[i] = lo[i]; }); continue; }
+      const high = free.filter(function (i) { return ideal(i) > hi[i] + 1e-9; });
+      if (high.length) { high.forEach(function (i) { fixed[i] = hi[i]; }); continue; }
+      const lr = largestRemainder(rem, free.map(function (i) { return w[i]; }));
+      free.forEach(function (i, j) { fixed[i] = lr[j]; });
+      return fixed;
+    }
+  }
+  function combinations(n, k) {
+    const out = [];
+    (function rec(start, acc) {
+      if (acc.length === k) { out.push(acc.slice()); return; }
+      for (let i = start; i < n; i++) { acc.push(i); rec(i + 1, acc); acc.pop(); }
+    })(0, []);
+    return out;
+  }
+  // Milieu d'une prépa (§7.5, étape 2) : M semaines de blocs de charge et de deloads aux frontières de blocs.
+  // head : semaines de charge juste avant (semaine CALIB ajoutée en tête), comptées dans la première suite (INV-08).
+  function solveMiddle(M, phase, short, head, mode) {
+    if (M === 0) return { seq: [], lens: [], deloads: [], score: 0, longest: head };
+    const max = MAX_LOADING_STREAK[phase];
+    let best = null;
+    PLANNER.sequences.forEach(function (seq) {
+      const nb = seq.length;
+      for (let d = 0; d < nb; d++) {
+        const lens = distributeWeeks(M - d, seq, phase, mode);
+        if (!lens) continue;
+        combinations(nb - 1, d).forEach(function (pos) {
+          const runs = []; let cur = head;
+          for (let i = 0; i < nb; i++) { cur += lens[i]; if (pos.indexOf(i) >= 0 || i === nb - 1) { runs.push(cur); cur = 0; } }
+          // Faisable si chaque suite respecte INV-08 ; la dernière, avant RÉAL, a droit à +1 pour une prépa courte
+          if (!runs.every(function (r, j) { return r <= max + (short && j === runs.length - 1 ? 1 : 0); })) return;
+          let score = 0.5 * d;
+          seq.forEach(function (b, i) { score += Math.abs(lens[i] - PLANNER.preferred[phase][b]); });
+          const hasAcc = seq.indexOf('ACC') >= 0;
+          if (phase === 'surplus' && !hasAcc) score += 2;
+          if (phase !== 'deficit' && hasAcc) score -= 0.25;
+          const c = { seq: seq, lens: lens, deloads: pos, score: score, longest: Math.max.apply(null, runs) };
+          // Score le plus bas ; à égalité, le moins de blocs, puis la plus courte suite sans deload, puis le premier trouvé
+          if (!best || c.score < best.score - 1e-9 || (Math.abs(c.score - best.score) < 1e-9 &&
+            (c.seq.length < best.seq.length || (c.seq.length === best.seq.length && c.longest < best.longest)))) best = c;
+        });
+      }
+    });
+    return best;
+  }
+  // Étapes 1 et 2 : la fin (RÉAL, Affûtage, Compét) puis le milieu. Sans solution : une semaine CALIB en tête, et W − 1,
+  // une seule fois. Avec la répartition bornée, ce cas n'arrive pour aucune durée de 2 à 60 semaines (audit) ; avec la
+  // répartition de la v0.4, il arrivait à 15, 23, 31 et 39 semaines en déficit, et la reprise ajoutait 10 semaines CALIB.
+  function planPrep(W, phase, mode, head) {
+    const R = W <= 2 ? 0 : W <= 5 ? W - 2 : W < 12 ? 2 : 3;
+    const mid = solveMiddle(W - R - Math.min(W, 2), phase, W <= PLANNER.shortPrep, head, mode);
+    if (mid) return { W: W, R: R, mid: mid, added: head };
+    if (W > 2 && head === 0) return planPrep(W - 1, phase, mode, 1);
+    if (mode === 'proportional' && W > 2) return planPrep(W - 1, phase, mode, head + 1);   // comportement de la v0.4, pour l'audit
+    throw new Error('Planificateur : aucun plan pour W = ' + W + ' en ' + phase);
+  }
+
+  // ---------- Plans : avec compétition (§7.5) et cycles off-season (§7.6)
+  // o : { goal: 'offseason' | 'comp' | 'comp16', weeks (W, compétition comprise), phase, level, calib, newAthlete, plannerMode }
   function buildPlan(o) {
     const weeks = [];
     function push(block, L, extra) { for (let k = 1; k <= L; k++) weeks.push(Object.assign({ block: block, k: k, L: L }, extra || {}, { control: !!(extra && extra.controlLast && k === L) })); }
@@ -310,15 +434,25 @@
       push('ACC', accL); deload('ACC', accL);
       push('INT', intL, { controlLast: true }); deload('INT', intL, { cycleReview: true });
     } else {
-      if (o.phase === 'surplus') { push('ACC', 5); deload('ACC', 5); push('TRANS', 3); push('INT', 2); }
-      else { push('ACC', 3); deload('ACC', 3); push('TRANS', 3); deload('TRANS', 3); push('INT', 3); }
-      ['R1', 'R2', 'R3'].forEach(function (p, i) { weeks.push({ block: 'REAL', k: i + 1, L: 3, peak: p }); });
-      weeks.push({ block: 'TAPER', k: 1, L: 1, peak: 'TAPER' });
+      let W = o.goal === 'comp16' ? 16 : o.weeks;
+      // Étape 3 : prépa longue (W > 20) → cycles off-season complets avant la prépa
+      if (W > PLANNER.longPrep) {
+        const cyc = buildPlan({ goal: 'offseason', phase: o.phase, level: o.level });
+        let k = Math.ceil((W - PLANNER.longPrep) / cyc.length);
+        if (W - k * cyc.length < PLANNER.minPrep) k -= 1;
+        for (let c = 0; c < k; c++) cyc.forEach(function (x) { weeks.push(Object.assign({}, x, { cycle: c + 1 })); });
+        W -= k * cyc.length;
+      }
+      const p = planPrep(W, o.phase, o.plannerMode || 'bounded', 0);
+      for (let i = 0; i < p.added; i++) weeks.push({ block: 'CALIB', k: 1, L: 1, added: true });
+      p.mid.seq.forEach(function (b, i) { push(b, p.mid.lens[i]); if (p.mid.deloads.indexOf(i) >= 0) deload(b, p.mid.lens[i]); });
+      ['R1', 'R2', 'R3'].slice(3 - p.R).forEach(function (pk, i) { weeks.push({ block: 'REAL', k: i + 1, L: p.R, peak: pk }); });
+      if (p.W >= 2) weeks.push({ block: 'TAPER', k: 1, L: 1, peak: 'TAPER' });
       weeks.push({ block: 'COMP', k: 1, L: 1, peak: 'COMP' });
     }
     // Semaine d'introduction (§7.2) : elle remplace la 1re semaine du 1er bloc de charge, sans allonger le plan.
     // La vague du bloc ne change pas : il reprend à sa semaine 2.
-    if (o.calib) {
+    if (o.calib && !weeks.some(function (w) { return w.block === 'CALIB'; })) {
       const i = weeks.findIndex(isLoadingWeek);
       weeks[i] = { block: 'CALIB', k: 1, L: 1, replaces: weeks[i].block };
     }
@@ -350,11 +484,13 @@
   }
 
   // ---------- Génération d'une semaine
+  // o : { plan, w, tpl, phase, E, opt, mods, ratios (ratios appris des variantes, §11.4) }
   function weekSessions(o) {
-    const opt = Object.assign({ inc: 2.5, buffer: 0.02, delta: 1 }, o.opt || {});
+    const opt = Object.assign({ inc: 2.5, buffer: 0.02, delta: 1 }, o.opt || {}, o.ratios ? { ratios: o.ratios } : {});
     const wk = o.plan[o.w];
     const tpl = TEMPLATES[o.tpl];
     const mods = Object.assign({}, o.mods || {}, { offsetRoles: adaptiveRoles(o.tpl) });
+    mods.priorityRole = priorityRoleFor(o.tpl, wk.block, o.phase, mods);
     if (wk.peak) {
       const sched = PEAK[o.tpl][wk.peak];
       const weeksBefore = PEAK_WEEKS_BEFORE[wk.peak];
@@ -392,16 +528,20 @@
 
   // ---------- Validation en un geste (§10.5) et mise à jour de l'e1RM (§11.3)
   // status : 'as_planned' | 'easier' | 'harder' | 'failed'
-  function implicitRpe(status, target) {
-    if (status === 'easier') return Math.max(5, target - 1);
-    if (status === 'harder') return Math.min(10, target + 1);
+  // gap (facultatif, « de combien ? ») : reps en réserve de plus (plus facile : 1, 2 ou 3 pour « 3 ou plus ») ou de moins
+  // (plus dur : 1, ou 2 pour « à la limite »). Sans réponse : 1.
+  const GAP = { easier: [1, 2, 3], harder: [1, 2] };
+  function implicitRpe(status, target, gap) {
+    const g = gap == null ? 1 : gap;
+    if (status === 'easier') return Math.max(4, target - g);
+    if (status === 'harder') return Math.min(10, target + g);
     if (status === 'failed') return 10;
     return target;
   }
-  function observeTopSet(line, status, repsDone) {
+  function observeTopSet(line, status, repsDone, gap) {
     const reps = status === 'failed' ? Math.max(1, repsDone == null ? line.reps - 1 : repsDone) : line.reps;
-    const rpe = implicitRpe(status, line.rpe);
-    return { status: status, reps: reps, rpe: rpe, e1rm: line.load / pct(reps, rpe) };
+    const rpe = implicitRpe(status, line.rpe, gap);
+    return { status: status, reps: reps, rpe: rpe, gap: status === 'easier' || status === 'harder' ? (gap == null ? 1 : gap) : 0, e1rm: line.load / pct(reps, rpe) };
   }
   // Back-offs recalculées depuis le top set réel (§9.3), avec les règles du §10.3
   function backoffAfter(topLine, boLine, obs, opt) {
@@ -417,19 +557,64 @@
     return Object.assign({}, boLine, { n: fewer ? Math.max(1, boLine.n - 1) : boLine.n, load: load, rule: fewer ? 2 : obs.rpe <= topLine.rpe - 1 ? 4 : 1 });
   }
 
-  // Lissage (§11.3). « Comme prévu » confirme la prédiction : l'e1RM ne bouge pas.
+  // Lissage (§11.3). « Comme prévu » confirme la prédiction : l'e1RM ne bouge pas, sauf si la charge faite n'est pas
+  // la charge prescrite (série témoin +2,5 %, charge modifiée) : c'est alors une vraie mesure.
   // Tendance : deux validations de suite dans le même sens sur un lift → α = 0,6 (un écart systématique, pas du bruit).
   const ALPHA = { standard: 0.4, trend: 0.6, control: 0.6, calib: 0.6, heavySingle: 0.8, outlier: 0.15, outlierConfirmed: 0.4 };
+  const OUTLIER = 0.08;
   function direction(status) { return status === 'easier' ? 1 : status === 'harder' || status === 'failed' ? -1 : 0; }
-  function updateE1rm(current, obsE1rm, status, kind, prevStatus) {
-    if (status === 'as_planned') return { value: current, alpha: 0, deviation: 0, trend: false };
+  // extra : { explicit : écart donné avec « de combien » (2 reps ou plus), loadChanged : charge faite ≠ charge prescrite,
+  //          legacyOutlier : règle de la v0.4 pour un écart confirmé (α = 0,4), pour les simulations }
+  function updateE1rm(current, obsE1rm, status, kind, prevStatus, extra) {
+    extra = extra || {};
+    if (status === 'as_planned' && !extra.loadChanged) return { value: current, alpha: 0, deviation: 0, trend: false };
     let a = kind === 'heavySingle' ? ALPHA.heavySingle : kind === 'control' ? ALPHA.control : kind === 'calib' ? ALPHA.calib : ALPHA.standard;
     const trend = prevStatus != null && direction(prevStatus) !== 0 && direction(prevStatus) === direction(status);
     if (trend) a = Math.max(a, ALPHA.trend);
     const dev = (obsE1rm - current) / current;
-    // Écart > 8 % : confirmation demandée (erreur de saisie ?). Confirmé par la validation précédente → 0,4
-    if (Math.abs(dev) > 0.08) a = trend ? ALPHA.outlierConfirmed : ALPHA.outlier;
+    // Écart > 8 % : confirmation demandée (erreur de saisie ?), α = 0,15. Confirmé par la validation précédente (tendance)
+    // ou par un écart donné explicitement (« 2 reps de plus », « 3 ou plus », « à la limite »), c'est une mesure normale :
+    // il garde l'α du cas (0,4 ; 0,6 en tendance, en calibration ou sur un single de contrôle). Avant la v0.5, un écart
+    // confirmé repassait à 0,4 (legacyOutlier, gardé pour les simulations de la v0.4) : avec une tendance, « 3 ou plus »
+    // pouvait alors faire moins bouger l'e1RM que « 2 », justement quand c'était beaucoup trop facile.
+    if (Math.abs(dev) > OUTLIER) {
+      if (!(trend || extra.explicit)) a = ALPHA.outlier;
+      else if (extra.legacyOutlier) a = ALPHA.outlierConfirmed;
+    }
     return { value: current + a * (obsE1rm - current), alpha: a, deviation: dev, trend: trend };
+  }
+  // Mise à jour de l'état après un top set ou un single validé (§10.5, §11.3, §11.4).
+  // Le mouvement de compétition met à jour l'e1RM du lift. Une variante transfère 50 % de son écart (déjà lissé) vers
+  // l'e1RM du lift, comme en v0.4 ; si le mouvement de compétition a une donnée de moins de 14 jours, un quart de cet
+  // écart corrige aussi le ratio de la variante, dans sa plage du §5.3. Les simulations (§11.8) ont départagé :
+  // tout mettre sur le ratio privait l'e1RM du lift de 2 top sets sur 3 et le suivait moins bien ; ne rien mettre sur
+  // le ratio (v0.4) laissait un ratio faux tirer l'e1RM du lift à chaque séance.
+  // st : { E: { lift }, ratios: { exId }, prev: { lift: dernier statut }, lastComp: { lift: jour } }
+  // v : { exId, line, status, repsDone, gap, kind: 'standard' | 'control' | 'calib', day, loadChanged, legacyOutlier }
+  // mode : 'lift' (mouvement de compétition), 'transfer+ratio' (variante, lift récent), 'transfer' (variante seule)
+  const RATIO_WINDOW_DAYS = 14, TRANSFER = 0.5, RATIO_SHARE = 0.25;
+  function applyTopSet(st, v) {
+    const lift = EXERCISES[v.exId].lift;
+    const E = Object.assign({}, st.E), ratios = Object.assign({}, st.ratios), prev = Object.assign({}, st.prev), lastComp = Object.assign({}, st.lastComp);
+    const r = ratioOf(v.exId, ratios);
+    const obs = observeTopSet(v.line, v.status, v.repsDone, v.gap);
+    const eEx = E[lift] * r;
+    const u = updateE1rm(eEx, obs.e1rm, v.status, v.kind || 'standard', prev[lift], { explicit: obs.gap >= 2, loadChanged: !!v.loadChanged, legacyOutlier: !!v.legacyOutlier });
+    let mode;
+    // Jour inconnu (v.day absent) : la donnée est considérée comme récente
+    const recent = Object.prototype.hasOwnProperty.call(lastComp, lift) &&
+      (v.day == null || lastComp[lift] == null || v.day - lastComp[lift] <= RATIO_WINDOW_DAYS);
+    if (v.exId === lift) { E[lift] = u.value; lastComp[lift] = v.day == null ? null : v.day; mode = 'lift'; }
+    else {
+      const dV = u.value - eEx, e0 = E[lift];
+      E[lift] = e0 + TRANSFER * dV / r;
+      if (recent) {
+        const rg = EXERCISES[v.exId].range;
+        ratios[v.exId] = Math.min(rg[1], Math.max(rg[0], r + RATIO_SHARE * dV / e0)); mode = 'transfer+ratio';
+      } else mode = 'transfer';
+    }
+    prev[lift] = v.status;
+    return { st: { E: E, ratios: ratios, prev: prev, lastComp: lastComp }, obs: obs, update: u, mode: mode };
   }
   // Rappel (§10.5) : 6 top sets de suite « comme prévu » sur un lift → l'app rappelle à quoi servent les boutons
   const NUDGE_STREAK = 6;
@@ -501,7 +686,12 @@
   // o : { E0, E1 (e1RM au single de contrôle précédent, ou de départ, et à celui de ce cycle),
   //       loadingWeeks (prédictions appliquées entre les deux), level, phase, aggressive,
   //       fatigueIndex (nombre ou { lift }), signals ({ lift : nombre de « plus facile » et « plus dur » du cycle }),
+  //       first : E0 n'est pas un single de contrôle (premier cycle, reprise après une absence),
   //       state : { multiplier, volumeOffset, rpeBonus } }
+  // Premier bilan : ΔE mélange la progression et l'erreur de l'e1RM de départ (déclaré, ou un vieux max). Avec un
+  // départ sous-estimé de 8 %, la v0.4 croyait à une progression 4 fois plus rapide que prévu et doublait la vitesse
+  // prévue ; surestimé, elle la coupait et ajoutait une série. Au premier bilan, le moteur n'apprend donc pas la vitesse
+  // et ne juge pas la progression : seule une fatigue élevée retire une série.
   function cycleReview(o) {
     const st = o.state || {};
     const out = { multiplier: {}, volumeOffset: {}, rpeBonus: {}, lifts: {} };
@@ -509,13 +699,15 @@
       const gDefault = driftFor(o.level, o.phase, { aggressive: o.aggressive });
       const expected = Math.pow(1 + gDefault, o.loadingWeeks) - 1;
       const dE = o.E1[l] / o.E0[l] - 1;
-      const below = dE < reviewThreshold(expected);
+      const below = !o.first && dE < reviewThreshold(expected);
       const fi = typeof o.fatigueIndex === 'number' ? o.fatigueIndex : (o.fatigueIndex && o.fatigueIndex[l]) || 0;
       const high = fi >= REVIEW.fatigueHigh;
       let off = (st.volumeOffset && st.volumeOffset[l]) || 0;
       let bonus = o.phase === 'deficit' ? (st.rpeBonus && st.rpeBonus[l]) || 0 : 0;
       let decision = 'keep';
-      if (!below) {
+      if (o.first) {
+        if (high) { off = Math.max(-1, off - 1); bonus = 0; decision = 'remove_set'; }
+      } else if (!below) {
         if (!high && o.phase === 'surplus' && off < 1) { off += 1; decision = 'add_set'; }
       } else if (high) { off = Math.max(-1, off - 1); bonus = 0; decision = 'remove_set'; }
       else if (o.phase === 'deficit') { if (bonus < 0.5) { bonus = 0.5; decision = 'rpe_bonus'; } }
@@ -525,13 +717,86 @@
       // bouger l'e1RM, et l'apprentissage ne pourrait que ralentir.
       let m = st.multiplier && st.multiplier[l] != null ? st.multiplier[l] : 1, mObs = null;
       const informed = !o.signals || (o.signals[l] || 0) >= LEARN.minSignals;
-      if (gDefault > 0 && o.loadingWeeks >= LEARN.minLoadingWeeks && informed) {
+      if (!o.first && gDefault > 0 && o.loadingWeeks >= LEARN.minLoadingWeeks && informed) {
         mObs = (Math.pow(o.E1[l] / o.E0[l], 1 / o.loadingWeeks) - 1) / gDefault;
         m = Math.min(LEARN.max, Math.max(LEARN.min, LEARN.weight * mObs + (1 - LEARN.weight) * m));
       }
       out.multiplier[l] = m; out.volumeOffset[l] = off; out.rpeBonus[l] = bonus;
       out.lifts[l] = { dE: dE, expected: expected, threshold: reviewThreshold(expected), below: below, fatigueHigh: high, decision: decision, mObs: mObs };
     });
+    return out;
+  }
+
+  // ---------- Signaux de fatigue de la semaine (§12.1) et score (§12.2)
+  // F1 : baisse de l'e1RM lissé sur 14 jours, d'au moins le seuil du niveau (§7.8) sur 2 lifts, ou de 4 % sur un seul.
+  const F1_DROP = { intermediate: 0.03, advanced: 0.025, elite: 0.02 }, F1_DROP_ONE = 0.04;
+  // o : { tops: [{ target, rpe, failed }] (top sets et singles de la semaine, RPE implicite ou saisi),
+  //       e1rmChange14: { lift: ΔE / E sur 14 jours }, misses (autres séries manquées), readiness7 (moyenne de R sur 7 j),
+  //       weightSignal (F4, calculé depuis la courbe de poids, §8.3), pain (F6) }
+  function fatigueSignals(o, level) {
+    const tops = o.tops || [];
+    const drift = tops.length ? sumOf(tops.map(function (t) { return t.rpe - t.target; })) / tops.length : 0;
+    const drops = LIFTS.map(function (l) { return o.e1rmChange14 && o.e1rmChange14[l] != null ? -o.e1rmChange14[l] : 0; });
+    const thr = F1_DROP[level || 'intermediate'];
+    return {
+      F1: drops.filter(function (d) { return d >= thr - 1e-12; }).length >= 2 || drops.some(function (d) { return d >= F1_DROP_ONE - 1e-12; }),
+      F2: drift >= 0.75 - 1e-12,
+      F3: o.readiness7 != null && o.readiness7 <= -0.75 + 1e-12,
+      F4: !!o.weightSignal,
+      F5: tops.filter(function (t) { return t.failed; }).length + (o.misses || 0) >= 2,
+      F6: !!o.pain,
+      drift: drift,
+    };
+  }
+  // Score : nombre de signaux de la semaine ; en déficit, F1 (performance) et F4 (poids) comptent double
+  function fatigueScore(sig, phase) {
+    const dbl = phase === 'deficit' ? 2 : 1;
+    return (sig.F1 ? dbl : 0) + (sig.F2 ? 1 : 0) + (sig.F3 ? 1 : 0) + (sig.F4 ? dbl : 0) + (sig.F5 ? 1 : 0) + (sig.F6 ? 1 : 0);
+  }
+
+  // ---------- Deload repoussé (§7.7)
+  // Quand tout va bien sur un bloc, la semaine au plafond du bloc est refaite une fois, au même RPE, avant le deload.
+  // ACC (ou TRANS) : décision à la fin du bloc. INT : décision à l'avant-dernière semaine, et la semaine répétée passe
+  // avant celle du single de contrôle, qui reste la dernière du cycle (les bilans comparent des singles pris au même moment).
+  function pushTarget(plan, w) {
+    const wk = plan[w], nx = plan[w + 1];
+    if (!wk || !nx || !isLoadingWeek(wk) || wk.control) return null;
+    if (nx.block === 'DELOAD') return { insertAt: w + 1, copy: wk, end: w };
+    if (nx.control && nx.block === wk.block && plan[w + 2] && plan[w + 2].block === 'DELOAD') return { insertAt: w + 1, copy: nx, end: w + 1 };
+    return null;
+  }
+  // Semaines de charge consécutives qui se terminent à la semaine i (comptées comme pour INV-08)
+  function loadingStreakAt(plan, i) {
+    let n = 0;
+    for (let j = i; j >= 0; j--) {
+      if (isLoadingWeek(plan[j]) || plan[j].block === 'CALIB') n++;
+      else if (plan[j].block !== 'REAL') break;
+    }
+    return n;
+  }
+  // o : { plan, w (dernière semaine faite), phase, aggressive, scores (score de fatigue de chaque semaine faite du bloc),
+  //       drift (dérive moyenne du RPE des top sets du bloc), readiness (moyenne du bloc ; 0 sans check-in),
+  //       e1rmDrop (un e1RM a baissé depuis le début du bloc) }
+  function canPushDeload(o) {
+    const plan = o.plan, t = pushTarget(plan, o.w);
+    function no(reason) { return { ok: false, reason: reason }; }
+    if (!t) return no('pas de deload juste après ce bloc');
+    if (plan.some(function (x) { return !!x.peak; })) return no('préparation de compétition : la date ne bouge pas');
+    if (o.aggressive) return no('déficit agressif');
+    let s = o.w; while (s > 0 && !plan[s - 1].cycleReview) s--;
+    let e = o.w; while (e < plan.length - 1 && !plan[e].cycleReview) e++;
+    for (let i = s; i <= e; i++) if (plan[i].pushed) return no('deload déjà repoussé dans ce cycle');
+    if (loadingStreakAt(plan, t.end) + 1 > MAX_LOADING_STREAK[o.phase]) return no('INV-08 : ' + MAX_LOADING_STREAK[o.phase] + ' semaines de charge au plus');
+    if (!o.scores || !o.scores.length || o.scores.some(function (x) { return x > 0; })) return no('signal de fatigue sur le bloc');
+    if (o.drift > 1e-9) return no('top sets plus durs que prévu en moyenne');
+    if ((o.readiness || 0) < 0) return no('readiness moyenne négative');
+    if (o.e1rmDrop) return no('e1RM en baisse');
+    return { ok: true, reason: 'aucun signal de fatigue, top sets comme prévu ou plus faciles, aucun e1RM en baisse' };
+  }
+  function pushDeload(plan, w) {
+    const t = pushTarget(plan, w);
+    const out = plan.slice();
+    out.splice(t.insertAt, 0, Object.assign({}, t.copy, { control: false, pushed: true }));
     return out;
   }
 
@@ -563,13 +828,20 @@
     const baseVolume = !(o.mods && (o.mods.aggressive || LIFTS.some(function (l) { return o.mods.volumeOffset && o.mods.volumeOffset[l]; })));
     let streak = 0;
     const exposures = { squat: [], bench: [], deadlift: [] }, heavyDays = { squat: [], bench: [], deadlift: [] };
+    // Prépa de 10 semaines ou moins : la dernière suite de semaines de charge avant RÉAL a droit à une semaine de plus
+    // (§7.5). La v0.4 l'autorisait dans le planificateur, mais pas dans INV-08 : sa propre table violait INV-08.
+    const firstReal = plan.findIndex(function (x) { return x.block === 'REAL'; });
+    let lastRunStart = firstReal;
+    while (lastRunStart > 0 && (isLoadingWeek(plan[lastRunStart - 1]) || plan[lastRunStart - 1].block === 'CALIB')) lastRunStart--;
+    const shortPrep = comp && plan.length <= PLANNER.shortPrep;
 
     weeks.forEach(function (sessions, w) {
       const wk = plan[w];
       // INV-08 : semaines de charge consécutives (la Réalisation compte 0, deload et affûtage remettent à zéro)
       if (isLoadingWeek(wk) || wk.block === 'CALIB') {
         streak++;
-        if (streak > MAX_LOADING_STREAK[o.phase]) err('INV-08', w, streak + ' semaines de charge sans deload');
+        const max = MAX_LOADING_STREAK[o.phase] + (shortPrep && w >= lastRunStart && w < firstReal ? 1 : 0);
+        if (streak > max) err('INV-08', w, streak + ' semaines de charge sans deload');
       } else if (wk.block !== 'REAL') streak = 0;
 
       sessions.forEach(function (s) {
@@ -611,11 +883,13 @@
 
       // Règles souples : séries hebdomadaires par lift (ACC, TRANS ; INT avec un bas de plage abaissé de 2).
       // La plage vérifie le volume de base d'un template : le volume adaptatif et le déficit agressif la déplacent volontairement.
+      // Le lift prioritaire a droit à une série de plus que le haut de la plage (§6.4).
       if (isLoadingWeek(wk) && baseVolume) {
         const v = weeklySets(sessions);
         LIFTS.forEach(function (l) {
           const r = WEEKLY_SETS_RANGE[o.phase][l], lo = wk.block === 'INT' ? r[0] - 2 : r[0];
-          if (v[l] < lo || v[l] > r[1]) warn('SERIES-HEBDO', w, wk.block + ' ' + l + ' : ' + v[l] + ' séries (plage ' + lo + '–' + r[1] + ')');
+          const hi = r[1] + (o.mods && o.mods.priorityLift === l ? 1 : 0);
+          if (v[l] < lo || v[l] > hi) warn('SERIES-HEBDO', w, wk.block + ' ' + l + ' : ' + v[l] + ' séries (plage ' + lo + '–' + hi + ')');
         });
       }
       // Deload : −40 à −70 % de volume par rapport à la dernière semaine de charge (§7.7)
@@ -692,7 +966,7 @@
       const real = weeks.filter(function (s, w) { return plan[w].block === 'REAL'; }).map(volumeOf);
       const compW = weeks.filter(function (s, w) { return plan[w].block === 'COMP'; }).map(volumeOf)[0];
       const avg = real.reduce(function (a, b) { return a + b; }, 0) / real.length;
-      if (compW > 0.5 * avg + 1e-9) err('INV-12', plan.length - 1, 'semaine de compétition à ' + Math.round(100 * compW / avg) + ' % de la Réalisation');
+      if (real.length && compW > 0.5 * avg + 1e-9) err('INV-12', plan.length - 1, 'semaine de compétition à ' + Math.round(100 * compW / avg) + ' % de la Réalisation');
     }
     return { errors: errors, warnings: warnings };
   }
@@ -701,13 +975,18 @@
     LIFTS: LIFTS, RPE_TABLE: RPE_TABLE, pct: pct, roundLoad: roundLoad, roundDown: roundDown,
     PHASE_LABEL: PHASE_LABEL, ROLE_LABEL: ROLE_LABEL, EXERCISES: EXERCISES, ACCESSORIES: ACCESSORIES,
     BLOCKS: BLOCKS, SETS: SETS, TEMPLATES: TEMPLATES, ACC_REPS: ACC_REPS, ACC_SETS: ACC_SETS, DAY_INDEX: DAY_INDEX,
-    adaptiveRoles: adaptiveRoles, liftMods: liftMods, rpeMaxFor: rpeMaxFor, rpeFor: rpeFor, setsFor: setsFor, e1rmOf: e1rmOf, attempts: attempts,
+    adaptiveRoles: adaptiveRoles, liftMods: liftMods, priorityRoleFor: priorityRoleFor, rpeMaxFor: rpeMaxFor, rpeFor: rpeFor, setsFor: setsFor,
+    ratioOf: ratioOf, e1rmOf: e1rmOf, attempts: attempts,
+    PLANNER: PLANNER, distributeWeeks: distributeWeeks, planPrep: planPrep,
     buildPlan: buildPlan, weekSessions: weekSessions, weeklySets: weeklySets, loadingSlot: loadingSlot, deloadSlot: deloadSlot,
-    accessoryFor: accessoryFor, implicitRpe: implicitRpe, observeTopSet: observeTopSet, backoffAfter: backoffAfter,
-    ALPHA: ALPHA, direction: direction, updateE1rm: updateE1rm, NUDGE_STREAK: NUDGE_STREAK, needsFeedbackNudge: needsFeedbackNudge,
+    accessoryFor: accessoryFor, GAP: GAP, implicitRpe: implicitRpe, observeTopSet: observeTopSet, backoffAfter: backoffAfter,
+    ALPHA: ALPHA, OUTLIER: OUTLIER, direction: direction, updateE1rm: updateE1rm, RATIO_WINDOW_DAYS: RATIO_WINDOW_DAYS, TRANSFER: TRANSFER, RATIO_SHARE: RATIO_SHARE, applyTopSet: applyTopSet,
+    NUDGE_STREAK: NUDGE_STREAK, needsFeedbackNudge: needsFeedbackNudge,
     DRIFT: DRIFT, driftFor: driftFor, isLoadingWeek: isLoadingWeek, predictNextWeek: predictNextWeek,
     cycleShape: cycleShape, expectedGain: expectedGain, expectedPerYear: expectedPerYear, BAND: BAND, projection: projection,
     LEARN: LEARN, REVIEW: REVIEW, reviewThreshold: reviewThreshold, cycleReview: cycleReview,
+    F1_DROP: F1_DROP, fatigueSignals: fatigueSignals, fatigueScore: fatigueScore,
+    pushTarget: pushTarget, loadingStreakAt: loadingStreakAt, canPushDeload: canPushDeload, pushDeload: pushDeload,
     MAX_LOADING_STREAK: MAX_LOADING_STREAK, WEEKLY_SETS_RANGE: WEEKLY_SETS_RANGE, volumeOf: volumeOf, validatePlan: validatePlan,
   };
 });

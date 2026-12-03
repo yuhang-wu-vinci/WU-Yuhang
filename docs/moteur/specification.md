@@ -1,4 +1,4 @@
-# Moteur de programmation powerlifting — Spécification v0.4
+# Moteur de programmation powerlifting — Spécification v0.5
 
 > **Statut** : conception, avant implémentation. Ce document décrit *la logique* du moteur : règles, formules, tables, algorithmes et invariants. Il est volontairement indépendant du langage et du framework.
 >
@@ -6,12 +6,16 @@
 >
 > **Programmes calculés avec ces règles** :
 >
-> - [`blocs-et-templates.md`](./blocs-et-templates.md) : tous les blocs et les templates 3, 4 et 5 jours, avec leurs charges pour S 170 / B 115 / D 180 ;
-> - [`programme-actuel.md`](./programme-actuel.md) : le programme en cours, en sèche et sans compétition (base S 170 / B 115 / D 175) ;
+> - [`blocs-et-templates.md`](./blocs-et-templates.md) : tous les blocs et les templates 3, 4 et 5 jours, avec leurs charges pour S 170 / B 115 / D 175 ;
+> - [`cycles.md`](./cycles.md) : tous les cycles, en sèche, au maintien et en surplus, semaine par semaine (même base) ;
+> - [`programme-actuel.md`](./programme-actuel.md) : le programme en cours, en sèche et sans compétition (même base) ;
 > - [`exemple-competition.md`](./exemple-competition.md) : une préparation de compétition sur 16 semaines (même base) ;
-> - [`progression.md`](./progression.md) : vitesses de progression réalistes, projections, simulations et audit du moteur.
+> - [`progression.md`](./progression.md) : vitesses de progression réalistes, projections, simulations et audit du moteur ;
+> - [`audit-v05.md`](./audit-v05.md) : audit complet du moteur v0.5, ce qui a été corrigé et ce qui reste.
 >
-> **Moteur de référence** : [`reference/engine.js`](./reference/engine.js) implémente en JavaScript les règles de prescription, de planification, de progression et de validation (fonctions pures, sans dépendance). [`reference/test.js`](./reference/test.js) vérifie les tableaux publiés et les cas de test du §16 ; [`reference/audit.js`](./reference/audit.js) vérifie les invariants sur toutes les combinaisons de plans ; [`reference/simulate.js`](./reference/simulate.js) simule des athlètes virtuels ; [`reference/gen-catalog.js`](./reference/gen-catalog.js) et [`reference/gen-progression.js`](./reference/gen-progression.js) régénèrent le catalogue des blocs et le document de progression.
+> **Moteur de référence** : [`reference/engine.js`](./reference/engine.js) implémente en JavaScript les règles de prescription, de planification, de progression et de validation (fonctions pures, sans dépendance). [`reference/test.js`](./reference/test.js) vérifie les tableaux publiés et les cas de test du §16 ; [`reference/audit.js`](./reference/audit.js) vérifie les invariants sur toutes les combinaisons de plans ; [`reference/simulate.js`](./reference/simulate.js) simule des athlètes virtuels ; [`reference/gen-catalog.js`](./reference/gen-catalog.js), [`reference/gen-cycles.js`](./reference/gen-cycles.js) et [`reference/gen-progression.js`](./reference/gen-progression.js) régénèrent le catalogue des blocs, les cycles et le document de progression.
+>
+> **Nouveautés de la v0.5** : « de combien ? » après « plus facile » ou « plus dur », et écart confirmé lissé avec l'α normal (§10.5, §11.3) ; « comme prévu » à une charge modifiée compté comme une mesure (§10.2, §11.3) ; premier bilan sans apprentissage de la vitesse (§11.3, §12.3) ; ratios des variantes appris (§11.4) ; série du lift prioritaire reportée sur un créneau qui n'est pas à 4 (§6.4, §7.4) ; planificateur à répartition bornée et exception d'INV-08 pour les prépas courtes (§2, §7.5) ; signaux et score de fatigue, deload repoussé, dans le moteur de référence (§7.7, §12.1, §12.2) ; seuils de F1 unifiés (§12.1) ; tests T37 à T43 (§16) ; décisions de la v0.5 (§18.4).
 >
 > **Nouveautés de la v0.4** : une seule vitesse de progression `g`, positive aussi en sèche, apprise pour chaque athlète et chaque lift, avec détection de tendance (§11.3) ; projections (§11.7) et simulations (§11.8) ; bilan de cycle d'un single de contrôle au suivant (§12.3) ; volume adaptatif étendu au deadlift (§7.4) ; semaine d'introduction qui remplace la 1re semaine au lieu de s'ajouter (§7.2) ; arrondi vers le bas des charges plafonnées (§9.5) ; deload à −40 à −70 % de volume (§7.7) ; pas de bouton présélectionné sur les top sets (§10.5) ; validateur d'invariants et audit de toutes les combinaisons de plans (§2, §16) ; décisions de la v0.4 (§18.3).
 >
@@ -104,7 +108,7 @@ Le **validateur** vérifie ces règles avant de publier une séance ou un plan. 
 | **INV-05** | Charge d'un back-off < charge du top set réalisé. | Cohérence |
 | **INV-06** | Toutes les charges sont arrondies aux incréments disponibles (§9.5). | Pratique |
 | **INV-07** | Une même séance ne contient jamais deux créneaux Lourd sur le même lift parent, ni un Lourd squat et un Lourd deadlift. Seuls le mock meet et le jour J font exception. | Récupération |
-| **INV-08** | Pas plus de N semaines de charge consécutives sans deload : N = 4 en déficit, 5 en maintien, 6 en surplus. La semaine d'introduction (CALIB) compte comme une semaine de charge, la Réalisation compte 0, l'Affûtage remet le compteur à zéro. | Fatigue |
+| **INV-08** | Pas plus de N semaines de charge consécutives sans deload : N = 4 en déficit, 5 en maintien, 6 en surplus. La semaine d'introduction (CALIB) compte comme une semaine de charge, la Réalisation compte 0, l'Affûtage remet le compteur à zéro. **Exception** : dans une prépa de 10 semaines ou moins, la dernière suite de semaines de charge avant la Réalisation peut en compter une de plus (§7.5). | Fatigue |
 | **INV-09** | Le RPE prescrit d'un même créneau augmente de **+0,5 maximum** d'une semaine à l'autre. Le changement de bloc fait exception. | Progressivité |
 | **INV-10** | Avec compétition : rien au-dessus de l'ouverture après J-14 (squat, bench) et après J-17 (deadlift). Ouvertures au plus tard J-7 (squat, bench) et J-10 (deadlift). À partir de J-6, rien au-dessus de 85 % de l'ouverture. Dernière séance à J-2 ou J-3. | Affûtage |
 | **INV-11** | Avec compétition : aucun renforcement des membres inférieurs dans les 10 derniers jours, aucun renforcement du tout dans les 6 derniers jours. | Affûtage |
@@ -196,8 +200,8 @@ L'athlète n'intervient que pour valider ses séries. Il *peut* en faire plus (s
 ### 4.2 Performances de départ
 
 - Soit un 1RM testé (avec sa date), soit des séries récentes `charge × reps @ RPE`, converties en e1RM (§11.1).
-- Pour les variantes sans donnée : ratio *a priori* (§5.3), remplacé par la mesure dès 1 ou 2 séances.
-- **Exemple** : S 170 / B 115 / D 175, en déficit. Le moteur prend ces valeurs comme e1RM de compétition. En v0.3, l'athlète annonce un deadlift à 180 : c'est la base du [catalogue des blocs](./blocs-et-templates.md).
+- Pour les variantes sans donnée : ratio *a priori* (§5.3), corrigé ensuite à chaque séance par les données (§11.4).
+- **Exemple** : S 170 / B 115 / D 175, en déficit. Le moteur prend ces valeurs comme e1RM de compétition. En v0.3, l'athlète avait annoncé un deadlift à 180 ; en v0.5, il garde 175. C'est la base de tous les documents ([catalogue des blocs](./blocs-et-templates.md), [cycles](./cycles.md), [progression](./progression.md)).
 
 ### 4.3 Timeline nutritionnelle
 
@@ -235,7 +239,7 @@ Coût de fatigue indicatif, par série dure : deadlift 1,5 · squat 1,3 · varia
 
 ### 5.3 Ratios a priori des variantes
 
-Ces ratios ne servent qu'à la première séance de chaque variante. Ensuite, ce sont les données qui pilotent (§11.4).
+Ces ratios servent à la première séance de chaque variante. Ensuite, chaque top set de la variante corrige son ratio, dans la plage du tableau (§11.4).
 
 | Variante | Ratio / lift de compét. | Plage | Spécificité |
 |---|---|---|---|
@@ -391,11 +395,19 @@ Ordre du mercredi : le deadlift passe d'abord, car c'est la priorité du jour. S
 
 **Effets** :
 
-- +1 back-off sur le créneau Lourd du lift (dans la limite de 4) ;
+- **+1 série par semaine sur le lift**, en ACC, TRANS et INT : sur son créneau Lourd (une back-off de plus) ; si le Lourd est déjà à 4 séries, sur le premier de ses créneaux Volume, Modéré puis Technique qui n'est pas à 4. La série s'ajoute après les autres modulateurs (§7.4) : un volume adaptatif à −1 ne l'annule pas. Si tous les créneaux du lift sont à 4, la priorité ne change rien aux principaux ;
 - +1 série sur son renforcement associé (dans la limite de 3) : pour le deadlift, l'extension lombaire si elle est activée, sinon le leg curl ; pour le bench, les triceps ; pour le squat, rien dans la structure de base ;
 - variante orientée point faible sur son créneau Technique ou Modéré, et +1 point dans le score de rotation (§5.6).
 
-**Exemple** : D/S = 175 / 170 = **1,03** → le deadlift est proposé comme lift prioritaire. Avec un deadlift à 180 (annoncé en v0.3), D/S = 1,06 : le moteur ne le propose plus, mais l'athlète peut toujours le choisir.
+En v0.4, la série n'allait que sur le Lourd. Au maintien et en surplus, où le Lourd est souvent déjà à 4, la priorité n'avait alors aucun effet sur les principaux (270 cas sur 648 dans l'audit).
+
+| Deadlift prioritaire, template 5 jours : séries Lourd / DL pausé | ACC | INT |
+|---|---|---|
+| Sèche | 3 / 2 → **4** / 2 | 3 / 2 → **4** / 2 |
+| Maintien | 4 / 3 → 4 / **4** | 3 / 2 → **4** / 2 |
+| Surplus | 4 / 3 → 4 / **4** | 4 / 2 → 4 / **3** |
+
+**Exemple** : D/S = 175 / 170 = **1,03** → le deadlift est proposé comme lift prioritaire. L'athlète a gardé 175 (v0.5) : le deadlift est prioritaire dans tous les documents. À 180, D/S vaudrait 1,06 et le moteur ne le proposerait plus, mais l'athlète pourrait toujours le choisir.
 
 ### 6.5 Templates 3, 4 et 5 jours
 
@@ -486,15 +498,19 @@ Exemple : bloc ACC de 3 semaines en déficit → Lourd 7,5 / 8 / 8,5, Volume et 
 **Formule finale** :
 
 ```
-séries = clamp( base(bloc, rôle, phase_de_la_semaine)
-              + 1  si créneau Lourd du lift prioritaire
+n      = clamp( base(bloc, rôle, phase_de_la_semaine)
               − 1  si déficit agressif et rôle ∈ {Volume, Modéré}
               + offset_adaptatif(lift) ∈ {−1, 0, +1}   (rôles Volume/Modéré ; Technique si le lift n'en a pas, §12.3)
+              , 2, 4 )
+séries = clamp( n
+              + 1  si c'est le créneau prioritaire du lift prioritaire (§6.4)
               − ajustement_readiness                    (§10.1)
               , 2, 4 )                                  ← INV-01
+créneau prioritaire = le Lourd du lift ; s'il est à 4, son premier créneau Volume, Modéré puis Technique avec n < 4
 ```
 
 - Les modulateurs (lift prioritaire, déficit agressif, offset adaptatif) ne s'appliquent qu'en ACC, TRANS et INT.
+- La série du lift prioritaire s'ajoute **après** le premier clamp : sinon, avec un offset de −1 sur un créneau au plancher (2 − 1 + 1 = 2), elle disparaîtrait.
 - Le deadlift n'a de créneau Volume ou Modéré dans aucun template : son offset adaptatif passe par ses créneaux Technique (deadlift pausé, puis en déficit). Sans cette règle, le volume adaptatif n'aurait jamais agi sur le deadlift. Le Lourd ne reçoit jamais l'offset.
 
 Séries par semaine qui en résultent avec la structure de base (S / B / D, sans lift prioritaire) :
@@ -519,8 +535,10 @@ W est le nombre de semaines jusqu'à la compétition, semaine de compétition co
 **Étape 2 — le milieu** (M semaines restantes), résolu comme une petite optimisation discrète :
 
 1. Séquences candidates : `[INT]`, `[TRANS, INT]`, `[ACC, TRANS, INT]`, `[ACC, ACC, TRANS, INT]`.
-2. Pour chaque nombre de deloads possible, les semaines de charge sont réparties entre les blocs selon des poids par phase (méthode des plus forts restes), puis bornées.
+2. Pour chaque nombre de deloads possible, les semaines de charge sont réparties entre les blocs selon des poids par phase, **dans les bornes de longueur** : un bloc dont la part tombe sous son minimum, ou dépasse son maximum, y est fixé, et le reste est réparti entre les autres blocs (méthode des plus forts restes, en entiers ; à égalité, le premier bloc de la séquence).
 3. Les deloads ne se placent qu'aux frontières de blocs.
+
+En v0.4, la répartition était proportionnelle, puis bornée, et rejetée si la somme changeait. Elle ne trouvait aucun plan pour 15, 23, 31, 39, 47 et 55 semaines en déficit, et la reprise ajoutait jusqu'à 10 semaines CALIB. La répartition bornée donne les mêmes plans partout ailleurs, sauf quand la prépa (après les cycles off-season d'une prépa longue) fait 19 semaines en déficit ou 21 en surplus : elle trouve alors un plan plus proche des longueurs préférées (score 2,5 au lieu de 4 en déficit, 2,75 au lieu de 3,75 en surplus). Voir T43.
 
 | Paramètre | Déficit | Maintien | Surplus |
 |---|---|---|---|
@@ -529,9 +547,9 @@ W est le nombre de semaines jusqu'à la compétition, semaine de compétition co
 | Bornes de longueur | ACC 3–6, TRANS 2–5, INT 2–4 | idem | idem |
 | Semaines de charge max sans deload (INV-08) | 4 | 5 | 6 |
 
-- **Faisable** si chaque suite de semaines de charge respecte le maximum. Pour une prépa de 10 semaines ou moins, la dernière suite avant RÉAL a droite à +1.
-- **Score** = Σ |L − L_préférée| + 0,5 × nb_deloads, + 2 s'il n'y a pas d'ACC en surplus, − 0,25 s'il y a un ACC hors déficit. Le score le plus bas gagne ; en cas d'égalité, le moins de blocs.
-- **Aucune solution** : 1 semaine CALIB est ajoutée en tête et on recommence avec W − 1.
+- **Faisable** si chaque suite de semaines de charge respecte le maximum. Pour une prépa de 10 semaines ou moins, la dernière suite avant RÉAL a droit à +1 : c'est l'exception d'INV-08 (§2). En v0.4, le planificateur l'autorisait mais pas INV-08, si bien que la table ci-dessous violait INV-08 à 9 semaines en déficit et à 10 au maintien.
+- **Score** = Σ |L − L_préférée| + 0,5 × nb_deloads, + 2 s'il n'y a pas d'ACC en surplus, − 0,25 s'il y a un ACC hors déficit. Le score le plus bas gagne ; en cas d'égalité, le moins de blocs, puis la plus courte suite de semaines de charge.
+- **Aucune solution** : 1 semaine CALIB est ajoutée en tête (elle compte dans la première suite, INV-08) et on recommence avec W − 1, **une seule fois**. Avec la répartition bornée, ce cas n'arrive pour aucune durée de 2 à 60 semaines.
 
 **Étape 3 — prépa longue (W > 20).** Le moteur insère k = ⌈(W − 20) / L_cycle⌉ cycles off-season complets (§7.6) avant la prépa. Si la prépa restante ferait moins de 12 semaines, il en insère k − 1.
 
@@ -541,7 +559,7 @@ W est le nombre de semaines jusqu'à la compétition, semaine de compétition co
 - Le diet break est aligné sur un deload.
 - Les semaines spéciales sont taguées : mock meet, ouvertures.
 
-**Résultats de l'algorithme** :
+**Résultats de l'algorithme** (identiques pour tous les niveaux jusqu'à 20 semaines ; au-delà, les cycles off-season insérés sont ceux du niveau de l'athlète, §7.6) :
 
 | W | Déficit | Maintien | Surplus |
 |---|---|---|---|
@@ -555,9 +573,10 @@ W est le nombre de semaines jusqu'à la compétition, semaine de compétition co
 | **16** | **ACC3 → Deload → TRANS3 → Deload → INT3 → RÉAL3 → Affût. → Compét** | idem déficit | **ACC5 → Deload → TRANS3 → INT2 → RÉAL3 → Affût. → Compét** |
 | 18 | ACC3 → Deload → TRANS4 → Deload → INT4 → RÉAL3 → … | ACC5 → Deload → TRANS3 → Deload → INT3 → RÉAL3 → … | ACC6 → Deload → TRANS4 → INT2 → RÉAL3 → … |
 | 20 | ACC3 → Deload → ACC3 → Deload → TRANS3 → Deload → INT3 → RÉAL3 → … | idem déficit | ACC6 → Deload → TRANS4 → Deload → INT3 → RÉAL3 → … |
-| 24 | [ACC3 → Deload → INT3 → Deload] + prépa de 16 | [ACC4 → Deload → INT4 → Deload] + prépa de 14 | [ACC5 → Deload → INT4 → Deload] + prépa de 13 |
+| 24, intermédiaire | [ACC3 → Deload → INT3 → Deload] + prépa de 16 | [ACC5 → Deload → INT4 → Deload] + prépa de 13 | [ACC6 → Deload → INT4 → Deload] + prépa de 12 |
+| 24, avancé ou élite | idem | [ACC4 → Deload → INT4 → Deload] + prépa de 14 | [ACC5 → Deload → INT4 → Deload] + prépa de 13 |
 
-La phase utilisée pour dimensionner les blocs est la phase **dominante** sur la partie milieu.
+La v0.4 publiait la ligne « avancé » pour tous les niveaux. La phase utilisée pour dimensionner les blocs est la phase **dominante** sur la partie milieu.
 
 ### 7.6 Sans compétition : cycles off-season
 
@@ -580,7 +599,7 @@ Les meilleurs programmes procèdent de la même façon : RTS et Barbell Medicine
 
 1. **Single de contrôle.** La dernière semaine d'INT, sur les créneaux Lourd, le top set devient `1 × 1 @ 8`. Il est suivi des back-offs prévues : reps du bloc @ RPE prévu − Δ, calculées sur l'e1RM du jour (§9.3). Le nombre de séries ne change pas. Un single @ 8 coûte moins qu'un triple @ 8,5, et il donne l'e1RM le plus fiable du cycle : la charge est la plus proche du max, donc l'estimation dépend moins de la table RPE. Le moteur lui donne plus de poids dans le lissage (α = 0,6, §11.3).
 2. **Deload de fin de cycle et bilan.** Le cycle se termine par un vrai deload (§7.7). Pendant ce deload, le moteur fait le bilan du cycle (`cycleReview`, §15) :
-   - progression de l'e1RM d'un single de contrôle au suivant, comparée à la progression attendue, et apprentissage de la vitesse de l'athlète (§11.3) ;
+   - progression de l'e1RM d'un single de contrôle au suivant, comparée à la progression attendue, et apprentissage de la vitesse de l'athlète (§11.3), à partir du 2e bilan : le premier n'a pas de single de contrôle précédent ;
    - indice de fatigue et volume adaptatif (§12.3) ;
    - poids moyen, vitesse de perte et écart à la catégorie visée (§8.4) ;
    - rotation des variantes (§5.6) ;
@@ -603,7 +622,10 @@ Les meilleurs programmes procèdent de la même façon : RTS et Barbell Medicine
 
 - **Renforcement** : 1 série en déficit, 2 sinon, à RIR 3–4.
 - **Même fréquence, mêmes exercices** : toutes les séances restent, elles sont juste plus courtes. Le geste reste entretenu.
-- **Deload repoussé** : le moteur propose de repousser le deload d'une semaine si, sur tout le bloc, le score de fatigue est resté à 0, la dérive du RPE des top sets est ≤ 0, la readiness moyenne est ≥ 0 et aucun e1RM n'a baissé. On ne compare pas l'e1RM à l'attendu à l'intérieur d'un bloc : la fatigue accumulée masque la progression (§12.3). La dernière semaine est alors répétée, au même RPE. C'est possible une fois par cycle au maximum, jamais pendant une préparation de compétition, jamais en déficit agressif, et toujours dans la limite d'INV-08.
+- **Deload repoussé** : le moteur propose de repousser le deload d'une semaine si, sur tout le bloc, le score de fatigue est resté à 0, la dérive du RPE des top sets est ≤ 0, la readiness moyenne est ≥ 0 (0 sans check-in) et aucun e1RM n'a baissé. On ne compare pas l'e1RM à l'attendu à l'intérieur d'un bloc : la fatigue accumulée masque la progression (§12.3). La semaine au plafond du bloc est alors refaite une fois, au même RPE. C'est possible une fois par cycle au maximum, jamais pendant une préparation de compétition, jamais en déficit agressif, et toujours dans la limite d'INV-08.
+  - **ACC ou TRANS** : décision à la fin du bloc ; la dernière semaine est répétée.
+  - **INT** : décision à l'avant-dernière semaine ; la semaine répétée passe avant celle du single de contrôle, qui reste la dernière du cycle, pour que les bilans comparent toujours des singles pris au même moment.
+  - **Avec les cycles d'un intermédiaire** : après ACC3 ou INT3 en sèche (ACC4, INT4) ; après INT4 seulement au maintien et en surplus (INT5), car ACC5 et ACC6 sont déjà au maximum d'INV-08. Dans l'audit, 192 fins de bloc sur 219 le permettent ; les 27 autres sont refusées par INV-08 (T20, `canPushDeload`, `pushDeload`).
 - **Deload avancé** : si la fatigue monte, un deload réactif arrive plus tôt (§12.2).
 - Le diet break (§8.5) est aligné sur un deload chaque fois que possible.
 
@@ -809,6 +831,7 @@ Après le dernier palier d'échauffement (environ 90 % du top set, 1 rep), l'ath
 
 - **Plus dur** → effets Orange.
 - **Plus facile** → +2,5 % autorisé sur le top set, sous le plafond RPE du bloc.
+- Si l'athlète a fait le top set à une autre charge que la charge prescrite (série témoin, ou charge changée à la main) et le valide « comme prévu », le moteur le compte à la charge réellement faite : c'est une vraie mesure, pas une confirmation de la prédiction (§11.3, T39). En v0.4, cette séance plus lourde était perdue.
 
 ### 10.3 Après le top set (recalcul en direct)
 
@@ -833,8 +856,8 @@ L'app est conçue pour que l'athlète **n'ait rien d'autre à faire que valider 
 |---|---|---|
 | Échauffement, back-off, série droite, renforcement | **✓ Fait**, ou ✗ si la série n'a pas été faite | Enregistrement ; double progression du renforcement (§9.7) |
 | Top set ou single | **Comme prévu** | RPE réalisé = RPE prévu : l'e1RM prédit est confirmé (§11.3) |
-| | **Plus facile** | RPE réalisé = prévu − 1 (au moins 5) |
-| | **Plus dur** | RPE réalisé = prévu + 1 (au plus 10) |
+| | **Plus facile**, puis « de combien ? » (facultatif) : **1 rep** de plus en réserve, **2**, ou **3 ou plus** | RPE réalisé = prévu − écart (au moins 4). Sans réponse : écart de 1 |
+| | **Plus dur**, puis « de combien ? » (facultatif) : **1 rep** de moins, ou **à la limite** | RPE réalisé = prévu + 1, ou + 2 à la limite (au plus 10). Sans réponse : + 1 |
 | | **Raté**, avec le nombre de reps réussies | `reps réussies @ RPE 10` |
 | Toute série | **Détail** (optionnel) | Charge, reps et RPE saisis : ils remplacent les valeurs implicites |
 
@@ -842,7 +865,8 @@ L'app est conçue pour que l'athlète **n'ait rien d'autre à faire que valider 
 - **Aucun bouton présélectionné sur les top sets et les singles** : l'athlète tape l'un des quatre, c'est toujours un seul geste. Un « comme prévu » par défaut pousserait à valider par réflexe, et le moteur ne verrait plus la progression : dans les simulations, un athlète qui progresse de 16 % par an mais valide tout « comme prévu » finit l'année avec un e1RM sous-estimé de 7 % et s'entraîne 0,8 RPE sous le prévu (§11.8).
 - **Le ressenti pèse plus** dans le **mode calibration** (les 2 premières semaines de charge d'un nouvel athlète) et sur les singles de contrôle (§7.6) : α = 0,6.
 - **Rappel** : après 6 top sets de suite validés « comme prévu » sur un même lift, l'app rappelle à quoi servent « plus facile » et « plus dur ». Sans eux, le moteur ne peut pas apprendre la vitesse de l'athlète (§11.3).
-- **Les quatre boutons suffisent.** Un écart de 1 RPE vaut environ 3 % d'e1RM, et l'erreur moyenne d'estimation des répétitions en réserve est de l'ordre d'une répétition (Halperin et al., 2022). Une échelle plus fine donnerait une précision illusoire. L'athlète qui veut plus de précision saisit le détail.
+- **Les quatre boutons suffisent** pour l'écart courant. Un écart de 1 RPE vaut environ 3 % d'e1RM, et l'erreur moyenne d'estimation des répétitions en réserve est de l'ordre d'une répétition (Halperin et al., 2022). Une échelle plus fine donnerait une précision illusoire. L'athlète qui veut plus de précision saisit le détail.
+- **« De combien ? »** (v0.5) n'affine pas l'échelle : il distingue « un peu » de « beaucoup », ce que l'athlète sait dire même quand son estimation exacte est imprécise. En v0.4, « plus facile » valait toujours 1 RPE : quand les charges étaient beaucoup trop légères, chaque « plus facile » ne faisait monter l'e1RM que de 1 à 2 % (3 % observés × α de 0,4 ou 0,6). Dans les simulations, avec une force réelle 12 % au-dessus de l'e1RM de départ, le moteur est recalé en 3 semaines au lieu de 6, et les semaines trop faciles passent de 3,1 à 1,4 sur l'année (§11.8). Les puces s'affichent sous le bouton tapé, sans rien présélectionner ; ne pas répondre garde l'écart de 1. Un écart de 2 ou plus, donné ainsi, confirme aussi un écart de plus de 8 % (§11.3).
 - **Le RPE affiché doit toujours correspondre à la charge**, sinon les boutons perdent leur sens. Une charge minorée en cachette sous un RPE prévu de 8 ferait *baisser* l'e1RM chaque fois que l'athlète répond « plus facile ». C'est pourquoi la semaine d'introduction baisse le RPE cible au lieu de minorer la charge (§7.2). Le test T25 vérifie cette propriété sur tous les créneaux.
 
 **Exemple** : squat Lourd en ACC S1, maintien, E = 170. Le moteur prévoit un top set de 5 @ 7 à 132,5 kg, puis 3 × 5 @ 6 à 125 kg.
@@ -851,7 +875,10 @@ L'app est conçue pour que l'athlète **n'ait rien d'autre à faire que valider 
 |---|---|---|---|---|
 | Comme prévu | 7 | 168,6 | 3 × 5 à 125 kg | 170 (prédiction confirmée) |
 | Plus facile | 6 | 173,9 | 3 × 5 à 130 kg (règle 4) | 171,6 (α = 0,4) |
+| Plus facile, de 2 reps | 5 | 179,3 | 3 × 5 à 130 kg (règle 4, sous le top set : INV-05) | 173,7 (α = 0,4) |
+| Plus facile, de 3 ou plus | 4 | 187,4 | 3 × 5 à 130 kg (idem) | 177,0 (écart de +10,2 %, confirmé par « 3 ou plus » : α = 0,4) |
 | Plus dur | 8 | 163,4 | 2 × 5 à 122,5 kg (règle 2) | 167,4 (α = 0,4) |
+| Plus dur, à la limite | 9 | 158,3 | 2 × 5 à 117,5 kg (règle 2) | 165,3 (α = 0,4) |
 | Raté, 4 reps | 10 | 148,5 | arrêt, ou 1 × 5 à 120 kg (règle 5) | 166,8 (écart de −12,6 % : α = 0,15 et confirmation demandée) |
 
 ---
@@ -891,18 +918,19 @@ E ← E + α × (e1RM_séance − E)      correction, après chaque séance     
 En déficit agressif (§8.2), g = 0. Pour un intermédiaire en cycles off-season (§7.6) validés « comme prévu », cela donne +0,6 % par cycle de 8 semaines en déficit (≈ 4 %/an), +1,8 % par cycle de 11 semaines au maintien (≈ 8,9 %/an) et +2,5 % par cycle de 12 semaines en surplus (≈ 11,4 %/an).
 
 - **D'où viennent ces valeurs.** Les données de compétition montrent +7,5 à 12,5 % la première année, puis un net ralentissement : ≈ 20 % au bout de 10 ans (van den Hoek et al., 2024). La moyenne cache une forte dispersion, et les plus forts progressent le plus lentement (Latella et al., 2020). En déficit, les gains de force sont bien moins touchés que ceux de masse maigre (Murphy & Koehler, 2022) : g reste positif, mais 2 fois plus petit qu'au maintien. Ce sont des points de départ : la vitesse de chaque athlète est apprise.
-- **« Comme prévu » confirme la prédiction** : E ne bouge pas. Sans cette règle, l'arrondi à 2,5 kg ferait dériver l'e1RM à chaque séance : 132,5 kg pour 5 @ 7 donne 168,6, pas 170.
+- **« Comme prévu » confirme la prédiction** : E ne bouge pas. Sans cette règle, l'arrondi à 2,5 kg ferait dériver l'e1RM à chaque séance : 132,5 kg pour 5 @ 7 donne 168,6, pas 170. **Sauf si la charge faite n'est pas la charge prescrite** (série témoin, §10.2) : la série est alors une vraie mesure, lissée avec α = 0,4. 135 kg au lieu de 132,5 pour 5 @ 7 « comme prévu » donne un e1RM du jour de 171,8, et E passe de 170 à 170,7 (T39).
 - **Pourquoi une progression prévue.** Sans elle, un athlète qui ne fait que valider « comme prévu » ne progresserait jamais. Avec elle, l'app fait monter les charges toute seule, et chaque « plus dur » ou « raté » ramène la prédiction à la réalité. Pas de progression en deload, en Réalisation ni en Affûtage.
-- **Apprentissage de la vitesse** (au bilan de cycle, §12.3). La progression se mesure d'un single de contrôle au suivant (ou depuis l'e1RM de départ pour le premier cycle) : deux points pris au même moment du cycle, donc avec la même fatigue.
+- **Apprentissage de la vitesse** (au bilan de cycle, §12.3). La progression se mesure d'un single de contrôle au suivant : deux points pris au même moment du cycle, donc avec la même fatigue.
 
   ```
   m_obs = ( (E1 / E0)^(1/n) − 1 ) / g        n = prédictions appliquées entre les deux singles
   m     ← clamp( 0,5 × m_obs + 0,5 × m ; 0 ; 2 )
   ```
 
-  Conditions : g > 0, n ≥ 4, et au moins 2 « plus facile » ou « plus dur » sur le lift pendant le cycle. Sans ce ressenti, seuls les échecs feraient bouger l'e1RM, et l'apprentissage ne pourrait que ralentir l'athlète.
+  Conditions : g > 0, n ≥ 4, au moins 2 « plus facile » ou « plus dur » sur le lift pendant le cycle, et **pas au premier bilan**. Sans ressenti, seuls les échecs feraient bouger l'e1RM, et l'apprentissage ne pourrait que ralentir l'athlète. Avec m = 2, un intermédiaire au maintien est prévu à +18,5 % par an au lieu de 8,9 %.
+- **Pas d'apprentissage au premier bilan** (premier cycle, ou reprise après une absence, §14). Son point de départ n'est pas un single de contrôle mais l'e1RM déclaré, ou un vieux max : ΔE mélange la progression et l'erreur de départ. En v0.4, un départ sous-estimé de 8 % faisait croire à une vitesse 4 fois plus rapide que prévu (m = 2 dès le premier bilan), un départ surestimé de 6 % à une vitesse nulle (m = 0 : aucune progression prévue pendant tout le cycle suivant), et même un départ juste donnait m = 0,72, parce qu'il comparait un e1RM reposé à un single pris avec la fatigue du cycle (T41, §11.8).
 - **Tendance** : deux validations de suite dans le même sens sur un lift (« plus facile » puis « plus facile » ; « plus dur » ou « raté », deux fois) signalent un écart systématique, pas du bruit → α = 0,6. L'e1RM rattrape alors la vraie force en 2 ou 3 séances au lieu de 5 ou 6.
-- Écart > 8 % → α = 0,15, et l'application demande une confirmation (erreur de saisie ?). Si la validation précédente allait dans le même sens, l'écart est confirmé → α = 0,4.
+- Écart > 8 % → α = 0,15, et l'application demande une confirmation (erreur de saisie ?). Si la validation précédente allait dans le même sens, ou si l'athlète a répondu « 2 », « 3 ou plus » ou « à la limite » à « de combien ? » (§10.5), l'écart est confirmé : c'est une mesure normale, qui garde l'α du cas (0,4 ; 0,6 en tendance, en calibration ou sur un single de contrôle). La v0.4 ramenait tout écart confirmé à 0,4 : en tendance, « 3 ou plus » pouvait alors faire moins bouger l'e1RM que « 2 » (deadlift 5 @ 8 à 142,5 kg : 182,1 contre 182,2), justement quand c'était beaucoup trop facile (T38).
 - Single à RPE ≥ 9, ou essai validé en compétition → α = 0,8.
 - Single de contrôle @ 8 (§7.6) et mode calibration (§10.5) → α = 0,6.
 - Plus de 14 jours sans donnée → E × 0,98, et semaine de reprise (§14).
@@ -911,8 +939,22 @@ En déficit agressif (§8.2), g = 0. Pour un intermédiaire en cycles off-season
 
 ### 11.4 Ratios des variantes
 
-- `ratio = E_variante / E_compét`, mis à jour (α = 0,3) quand les deux ont des données de moins de 14 jours.
-- Si seule la variante a des données récentes, transfert partiel : `E_compét ← E_compét × (1 + 0,5 × ΔE_variante / E_variante)`.
+`E_variante = E_compét × ratio`. Après le top set d'une variante, le moteur lisse son e1RM comme au §11.3 : `ΔE_variante = E_variante lissé − E_variante`. Puis :
+
+```
+E_compét ← E_compét + 0,5 × ΔE_variante / ratio                                   toujours
+ratio    ← clamp( ratio + 0,25 × ΔE_variante / E_compét ; plage du §5.3 )          si le mouvement de compét. a une donnée de moins de 14 jours
+```
+
+- Le **mouvement de compétition** met à jour E_compét (§11.3) et date sa dernière donnée.
+- **La moitié de l'écart va toujours au lift**, comme en v0.4 : une variante qui progresse fait progresser son lift.
+- **Un quart corrige le ratio** quand le mouvement de compétition a été mesuré récemment : l'écart qui reste vient alors en partie de la variante elle-même. Le ratio reste dans sa plage du §5.3.
+- **Pourquoi ce partage.** Les simulations (§11.8) ont départagé trois règles, avec des ratios réels différents de ceux du moteur (high-bar 0,96 au lieu de 0,92, bench 2ct 0,92 au lieu de 0,95) :
+  - **ratio fixe (v0.4)** : un ratio faux tirait l'e1RM du lift à chaque séance (erreur sur les variantes 3,0 %, séries ratées 1,1 %) ;
+  - **tout sur le ratio** (première version de la v0.5) : le squat ne recevait plus qu'un top set sur trois et son suivi se dégradait (écart de suivi de 1,0 à 1,1 %, séries ratées de 0,3 à 0,4 % dans nos essais) ;
+  - **partage 50 % lift, 25 % ratio** (retenu) : erreur sur les variantes 1,6 %, séries ratées 0,4 %, sans coût sur le suivi du lift.
+- **Exemple** (T40) : squat high-bar en ACC S1, sèche, 115 kg. « Plus facile » avec un squat mesuré 2 jours plus tôt : E squat passe de 170 à 171,4 et le ratio de 0,92 à 0,924. À la même semaine du bloc, le high-bar passerait de 115 à 117,5 kg.
+- **Limite** : les variantes tenues en séries droites (créneaux Technique : squat pausé, deadlift pausé, bench 2ct du jeudi) ne demandent pas de ressenti (§10.5). Leur ratio ne bouge que si l'athlète saisit le détail d'une série (§11.2, poids × 0,5), ce que le moteur de référence n'implémente pas encore. Un ratio faux de 3 % y décale le RPE réel d'environ 1, sans risque à RPE 6 à 7.
 
 ### 11.5 Calibration individuelle de la table RPE (avancé)
 
@@ -934,15 +976,19 @@ Une caméra de smartphone ou un capteur peut mesurer la vitesse moyenne concentr
 
 ### 11.7 Projections
 
-`projection(E, niveau, phase, semaines, m)` donne l'e1RM attendu après N semaines de cycles off-season dans une phase, avec la fourchette d'un athlète qui progresse 0,5 à 1,5 fois la vitesse attendue. L'app l'affiche au bilan de cycle et quand l'athlète envisage un changement de phase, pour montrer ce que coûte une sèche ou ce que rapporte un surplus. Tableaux pour S 170 / B 115 / D 180 : [progression.md](./progression.md#6-projections-pour-toi-s-170--b-115--d-180).
+`projection(E, niveau, phase, semaines, m)` donne l'e1RM attendu après N semaines de cycles off-season dans une phase, avec la fourchette d'un athlète qui progresse 0,5 à 1,5 fois la vitesse attendue. L'app l'affiche au bilan de cycle et quand l'athlète envisage un changement de phase, pour montrer ce que coûte une sèche ou ce que rapporte un surplus. Tableaux pour S 170 / B 115 / D 175 : [progression.md](./progression.md#6-projections-pour-toi-s-170--b-115--d-175).
 
 ### 11.8 Simulations
 
-[`reference/simulate.js`](./reference/simulate.js) fait valider leurs top sets, pendant un an, à des athlètes virtuels dont on connaît la vraie force : progression de 0 à +16 % par an, fatigue (0,4 % de force masquée par semaine de charge consécutive), forme du jour (±1,5 %), ressenti bruité (±0,5 RPE), validation honnête ou « tout comme prévu ». Résultats sur 200 années simulées par scénario ([progression.md](./progression.md#7-le-moteur-suit-il-ta-vraie-progression--simulations)) :
+[`reference/simulate.js`](./reference/simulate.js) fait valider leurs top sets, pendant un an, à des athlètes virtuels dont on connaît la vraie force : progression de 0 à +16 % par an, fatigue (0,4 % de force masquée par semaine de charge consécutive), forme du jour (±1,5 %), ressenti bruité (±0,5 RPE), validation honnête (avec « de combien ? ») ou « tout comme prévu ». Résultats sur 200 années simulées par scénario, avec la v0.5 et la v0.4 sur les mêmes athlètes ([progression.md](./progression.md#7-le-moteur-suit-il-ta-vraie-progression--simulations)) :
 
-- **Validation honnête** : l'e1RM du moteur reste en moyenne à 1 % de la force du moment, quelle que soit la vitesse, et l'effort moyen à moins de 0,1 RPE du prévu. Le facteur appris va de 0,26 (stagnation) à 1,64 (+16 % par an).
-- **Validation « tout comme prévu »** : un athlète rapide finit l'année avec un e1RM sous-estimé de 7 % et s'entraîne 0,8 RPE sous le prévu ; un athlète qui stagne s'entraîne 0,6 RPE au-dessus, et seuls ses échecs corrigent le moteur.
-- **Erreurs et ruptures** : un e1RM de départ surestimé de 6 % est rattrapé en 5 semaines ; un saut de forme de +5 % en 3 semaines, une baisse de 5 % en 4.
+- **Validation honnête** : l'e1RM du moteur reste en moyenne à 1,0 ou 1,1 % de la force du moment, quelle que soit la vitesse, et l'effort moyen à moins de 0,1 RPE du prévu. Le facteur appris va de 0,27 (stagnation) à 1,59 (+16 % par an).
+- **« Trop simple »** (force réelle 8 ou 12 % au-dessus de l'e1RM de départ) : recalage en 3 semaines (5 ou 6 en v0.4), 2 avec le mode calibration ; effort des 6 premières semaines de charge à −0,43 ou −0,63 RPE du prévu (−0,69 ou −1,23 en v0.4).
+- **Validation « tout comme prévu »** : un athlète rapide finit l'année avec un e1RM sous-estimé de 6,7 %, s'entraîne 0,85 RPE sous le prévu et passe 19 semaines de charge sur 55 trop faciles. Un athlète qui stagne s'entraîne 0,55 RPE au-dessus, et seuls ses échecs (3,7 % des séries) corrigent le moteur. Aucune version ne corrige ce qu'elle ne voit pas.
+- **Erreurs et ruptures** : un e1RM de départ surestimé de 6 % est rattrapé en 3 semaines (5 en v0.4) ; un saut de forme de +5 % en 2 semaines (3), une baisse de 5 % en 3 (4).
+- **Ratios des variantes faux** : erreur sur les variantes en top set 1,6 % (3,0 % en v0.4), séries ratées 0,4 % (1,1 %).
+- **Coût de la v0.5 au rythme normal** : écart de suivi inchangé (1,0 %), séries ratées 0,3 % dans les deux versions.
+- **Limite** : la force de l'athlète virtuel progresse à vitesse fixe, quoi que fasse le moteur. Les simulations mesurent si le moteur suit la force et dose bien l'effort, pas si un meilleur dosage rend plus fort.
 
 ---
 
@@ -954,7 +1000,7 @@ Les signaux sont évalués chaque semaine, et en continu pour F6.
 
 | ID | Signal | Seuil par défaut |
 |---|---|---|
-| **F1** | Performance | e1RM lissé à −2,5 % sur 14 j sur au moins 2 lifts, ou −4 % sur un seul (seuil ajusté par niveau, §7.8) |
+| **F1** | Performance | e1RM lissé en baisse sur 14 j d'au moins 3 % (intermédiaire), 2,5 % (avancé) ou 2 % (élite) sur au moins 2 lifts, ou de 4 % sur un seul (§7.8). La v0.4 donnait ici 2,5 % pour tous les niveaux, en contradiction avec le §7.8 |
 | **F2** | Dérive du RPE | Moyenne (RPE réalisé − cible) des top sets de la semaine ≥ +0,75 |
 | **F3** | Readiness | Moyenne sur 7 j ≤ −0,75 |
 | **F4** | Poids | Perte > 1 %/sem. pendant 2 semaines, ou > 1,5 % en 1 semaine |
@@ -974,6 +1020,9 @@ Les signaux sont évalués chaque semaine, et en continu pour F6.
 | ≥ 3 | Deload réactif la semaine suivante. En déficit, le moteur propose aussi d'aligner un diet break sur ce deload |
 | F6 (quel que soit le score) | Substitution du mouvement douloureux (§12.4) et −1 série sur le pattern |
 
+- **Retour sur la vague après un RPE −0,5** : le RPE d'un créneau remonte de +0,5 au plus par semaine (INV-09). Comme la vague monte elle aussi de 0,5 par semaine, le créneau reste en général 0,5 sous la vague jusqu'à la fin du bloc ; le bloc suivant repart normalement. La v0.4 ne le précisait pas, et un retour direct sur la vague aurait fait +1 RPE en une semaine.
+- **Dans le moteur de référence** : les signaux et le score (`fatigueSignals`, `fatigueScore`, T42) et le deload repoussé (`canPushDeload`, `pushDeload`, T20). Les actions des scores 1 à 3 et le deload réactif ne le sont pas encore.
+
 **Insertion d'un deload réactif :**
 
 - **Sans compétition** : le bloc est prolongé d'une semaine (les semaines restantes glissent).
@@ -981,7 +1030,7 @@ Les signaux sont évalués chaque semaine, et en continu pour F6.
 
 ### 12.3 Bilan de cycle et volume adaptatif
 
-La progression se juge **d'un cycle à l'autre**, au bilan de fin de cycle (§7.6), pas d'un bloc à l'autre : à l'intérieur d'un bloc, la fatigue accumulée masque la progression, et une décision prise en fin d'accumulation pénaliserait justement les blocs les plus productifs. Pour chaque lift, le moteur compare deux singles de contrôle successifs (ou l'e1RM de départ pour le premier cycle), pris au même moment du cycle :
+La progression se juge **d'un cycle à l'autre**, au bilan de fin de cycle (§7.6), pas d'un bloc à l'autre : à l'intérieur d'un bloc, la fatigue accumulée masque la progression, et une décision prise en fin d'accumulation pénaliserait justement les blocs les plus productifs. Pour chaque lift, le moteur compare deux singles de contrôle successifs, pris au même moment du cycle :
 
 ```
 ΔE       = E(single de contrôle de ce cycle) / E(précédent) − 1
@@ -998,6 +1047,8 @@ FI       = part des semaines de charge du cycle avec au moins un signal de fatig
 - Le résultat est stocké par lift : `offset_adaptatif` ∈ {−1, 0, +1}, appliqué dans la formule du §7.4 (Volume et Modéré, ou Technique pour le deadlift, jamais le Lourd), et `bonus_rpe` ∈ {0 ; 0,5}, en déficit seulement, remis à 0 en sortant du déficit.
 - **Le seuil laisse une marge** d'au moins 0,5 % : un single de contrôle varie d'un jour à l'autre, et un seul mauvais jour ne doit pas ajouter une série.
 - **Le même bilan apprend la vitesse** de l'athlète pour chaque lift (§11.3) : un athlète qui progresse plus vite que prévu voit ses charges monter plus vite dès le cycle suivant, sans changer son volume.
+- **Premier bilan** (premier cycle, ou reprise après une absence, §14) : il n'y a pas de single de contrôle précédent, seulement l'e1RM de départ. Le moteur ne juge donc pas la progression et n'apprend pas la vitesse : seule une fatigue élevée (FI ≥ 1/3) retire une série (T41). En v0.4, il comparait ce cycle à l'e1RM de départ, et l'erreur de départ décidait du volume et de la vitesse du cycle suivant.
+- **Avec la règle des 4 séries** (INV-01), « +1 série » est sans effet là où les créneaux Volume et Modéré sont déjà à 4 (ACC en surplus), et « −1 série » là où ils sont au plancher de 2 (INT en déficit). Le levier passe alors par la charge, qui suit les validations, et par la vitesse apprise. Les options pour aller au-delà sont dans l'[audit v0.5](./audit-v05.md#61-le-volume-plafonné-par-la-règle-des-4-séries).
 
 ### 12.4 Douleur et substitution
 
@@ -1026,7 +1077,7 @@ Le moteur répond au niveau le plus bas qui suffit, et ne monte d'un cran que si
 | 6. Cycle | Au bilan : indice de fatigue élevé, progression sous le seuil | −1 série au cycle suivant (§12.3), rotation de variante (§5.6) | Volume adaptatif (RP) |
 | 7. Nutrition | F4, déficit agressif, e1RM en baisse pendant la sèche | Ralentir la sèche, diet break, passage au maintien (§8.2, §8.5) | 3DMJ / Helms ; essai ICECAP |
 
-Dans l'autre sens, quand tout va bien : la zone Vert + autorise +0,5 RPE sur le top set (§10.1), un cycle sans fatigue mais sous l'attendu gagne une série (§12.3), et le deload peut être repoussé d'une semaine (§7.7).
+Dans l'autre sens, quand c'est trop simple : « plus facile » et « de combien ? » recalent les charges dès la séance suivante (§10.5), la série témoin permet de prendre 2,5 % de plus sur le top set (§10.2), la zone Vert + autorise +0,5 RPE sur le top set (§10.1), le bilan apprend une vitesse plus rapide (§11.3), un cycle sans fatigue mais sous l'attendu gagne une série (§12.3), et le deload peut être repoussé d'une semaine (§7.7).
 
 ---
 
@@ -1107,7 +1158,7 @@ Option « stratégie de total » : le 3e deadlift peut être choisi pour atteind
 |---|---|
 | **1 séance manquée** | Le créneau Lourd d'un lift qui n'a pas encore été travaillé lourd cette semaine est reporté sur la séance suivante, à la place de son créneau Technique, dans le respect d'INV-07. Le reste de la séance est abandonné. |
 | **Semaine perdue** | Semaine de reprise : RPE −1, séries au plancher, e1RM × 0,97. Le bloc reprend où il s'était arrêté. |
-| **Absence ≥ 14 jours** | e1RM × 0,95, semaine de reprise, bloc relancé à sa semaine 1. Avec compétition : re-planification. |
+| **Absence ≥ 14 jours** | e1RM × 0,95, semaine de reprise, bloc relancé à sa semaine 1. Le bilan de ce cycle est traité comme un premier bilan, sans apprentissage de la vitesse (§12.3). Avec compétition : re-planification. |
 | **Date de compétition modifiée** | Re-planification à partir de la semaine en cours. L'historique est conservé. |
 | **Phase nutritionnelle modifiée** | Modulateurs appliqués dès la semaine suivante. La vague RPE du bloc reste figée. |
 | **Compétition dans moins de 3 semaines** | Mode « peak express » : RÉAL → Affûtage → Compét uniquement. |
@@ -1214,6 +1265,8 @@ interface SetLog {
   loadKg: number; reps: number;            // reps réussies
   rpe?: number; failed?: boolean;
   validation: SetValidation;               // le geste de l'athlète (§10.5)
+  gap?: 1 | 2 | 3;                         // « de combien ? » (§10.5) : reps en réserve de plus (easier) ou de moins (harder, 2 = à la limite)
+  prescribedLoadKg?: number;               // si loadKg diffère, « comme prévu » compte comme une mesure (§10.2, §11.3)
   rpeSource?: 'implicit' | 'entered';      // implicit : déduit du geste
   velocityMs?: number;                     // option VBT (§11.6)
 }
@@ -1222,12 +1275,13 @@ interface BodyweightLog { date: string; kg: number; }
 
 interface AthleteState {
   e1rm: Record<string, { value: number; updatedAt: string; confidence: number }>;  // par exerciseId
-  variantRatio: Record<string, number>;
+  variantRatio: Record<string, number>;    // appris, borné à la plage du §5.3 (§11.4)
+  lastCompetitionLiftData: Record<Lift, string>;  // date de la dernière donnée du mouvement de compétition (§11.4)
   fatigueBuffer: Record<string, number>;   // b par exercice (§9.3)
   volumeOffset: Record<Lift, -1 | 0 | 1>;  // §12.3
   rpeBonus: Record<Lift, 0 | 0.5>;         // §12.3, en déficit seulement
   progressFactor: Record<Lift, number>;    // m : vitesse apprise, entre 0 et 2 (§11.3)
-  lastControlE1rm: Record<Lift, number>;   // e1RM au dernier single de contrôle (§12.3)
+  lastControlE1rm: Record<Lift, { value: number; fromControlSingle: boolean }>;  // false : e1RM de départ ou de reprise → premier bilan (§12.3)
   lastValidation: Record<Lift, SetValidation>;  // pour la tendance (§11.3)
   rpeScale?: Partial<Record<Lift, number>>;// §11.5
   slotVariant: Record<string, {            // par créneau de variante (§5.6)
@@ -1248,7 +1302,10 @@ declare function weeklyReview(plan: MacroPlan, state: AthleteState, logs: { sets
   { state: AthleteState; plan: MacroPlan; actions: string[]; alerts: string[] };
 declare function cycleReview(plan: MacroPlan, cycle: number, state: AthleteState, logs: { sets: SetLog[]; readiness: ReadinessLog[]; bw: BodyweightLog[] }, cfg: Config):
   { state: AthleteState; plan: MacroPlan; rotations: { slotId: string; from: string; to: string; score: number }[]; proposals: string[];
-    review: Record<Lift, { dE: number; expected: number; threshold: number; decision: 'keep' | 'add_set' | 'remove_set' | 'rpe_bonus' }> };  // §7.6, §5.6, §11.3, §12.3
+    review: Record<Lift, { first: boolean; dE: number; expected: number; threshold: number; mObs: number | null;
+      decision: 'keep' | 'add_set' | 'remove_set' | 'rpe_bonus' }> };  // §7.6, §5.6, §11.3, §12.3
+declare function canPushDeload(plan: MacroPlan, weekIndex: number, state: AthleteState, logs: { sets: SetLog[]; readiness: ReadinessLog[]; bw: BodyweightLog[] }, cfg: Config):
+  { ok: boolean; reason: string };  // §7.7 ; si ok et accepté, la semaine au plafond du bloc est insérée (tag 'pushed-deload')
 declare function projection(state: AthleteState, profile: AthleteProfile, phase: 'deficit' | 'maintenance' | 'surplus', weeks: number, cfg: Config):
   Record<Lift, { low: number; mid: number; high: number }>;  // §11.7
 declare function selectAttempts(state: AthleteState, comp: Competition, cfg: Config): Record<Lift, { opener: number; second: number; third: number; pm: number }>;
@@ -1259,32 +1316,46 @@ declare function validate(target: SessionPrescription | MacroPlan, cfg: Config):
 Extrait de configuration (données, pas du code) :
 
 ```yaml
-version: 0.4.0
+version: 0.5.0
 caps: { mainLiftMaxWorkSets: 4, mainLiftMinWorkSets: 2, accessoryMaxSets: 3 }   # exigences produit
 templates: { 5: [MON, TUE, WED, THU, SAT], 4: [MON, TUE, THU, SAT], 3: [MON, WED, FRI] }   # §6.5
+priorityLift: { extraSet: 1, roleOrder: [heavy, volume, medium, technique], afterOtherModulators: true }   # §6.4, §7.4
 validation:                     # §10.5
-  implicitRpe: { easier: -1.0, harder: 1.0, failed: 10.0, min: 5.0, max: 10.0 }
+  implicitRpe: { easier: -1.0, harder: 1.0, failed: 10.0, min: 4.0, max: 10.0 }
+  gap: { easier: [1, 2, 3], harder: [1, 2], default: 1, explicitConfirmsOutlierFrom: 2 }   # « de combien ? », facultatif
+  asPlannedWithChangedLoadIsMeasure: true   # série témoin (§10.2)
   askOn: [top, single]          # ressenti demandé seulement sur les top sets et les singles
   defaultChoiceOn: { top: none, single: none, other: done }   # aucun bouton présélectionné sur les top sets
   nudgeAfterAsPlanned: 6        # rappel après 6 « comme prévu » de suite sur un lift
 calibration: { weeks: 2, alpha: 0.6, introWeekRpe: { heavy: 7.0, volume: 6.5, medium: 6.5, technique: 6.0 } }
 smoothing:                      # §11.3
-  alpha: { standard: 0.4, trend: 0.6, controlSingle: 0.6, calibration: 0.6, heavySingle: 0.8, outlier: 0.15, outlierConfirmed: 0.4 }
+  alpha: { standard: 0.4, trend: 0.6, controlSingle: 0.6, calibration: 0.6, heavySingle: 0.8, outlier: 0.15 }
   outlierThreshold: 0.08
+  confirmedOutlier: keepCaseAlpha   # confirmé par la tendance ou par « de combien ? » ; v0.4 : 0.4
   asPlannedConfirmsPrediction: true
+  variants: { transferToLift: 0.5, ratioShare: 0.25, recentCompetitionDataDays: 14, clampToRange: true }   # §11.4
 progression:                    # g, par semaine de charge (ACC, TRANS, INT) : seule définition de la progression attendue
   weeklyDrift:
     intermediate: { deficit: 0.001, maintenance: 0.002, surplus: 0.0025 }
     advanced:     { deficit: 0.0005, maintenance: 0.001, surplus: 0.0015 }
     elite:        { deficit: 0.0, maintenance: 0.0003, surplus: 0.0005 }
   aggressiveDeficitDrift: 0.0
-  learn: { weight: 0.5, minFactor: 0.0, maxFactor: 2.0, minLoadingWeeks: 4, minFeedbackPerLift: 2 }   # au bilan de cycle
+  learn: { weight: 0.5, minFactor: 0.0, maxFactor: 2.0, minLoadingWeeks: 4, minFeedbackPerLift: 2, skipFirstReview: true }   # au bilan de cycle
   projectionBand: [0.5, 1.5]    # §11.7
 cycleReview:                    # §12.3
   minTolerance: 0.005           # seuil = attendu − max(0,5 % ; attendu / 2)
   fatigueIndexHigh: 0.333
   volumeOffsetRange: [-1, 1]
   deficitRpeBonus: 0.5
+  firstReview: { judgeProgress: false, removeSetIfFatigueHigh: true }
+fatigue:                        # §12.1, §12.2
+  f1Drop14d: { intermediate: 0.03, advanced: 0.025, elite: 0.02 }   # sur au moins 2 lifts
+  f1DropOneLift: 0.04
+  f2RpeDrift: 0.75
+  f3Readiness7d: -0.75
+  f5Misses: 2
+  doubleInDeficit: [F1, F4]
+  returnToWave: { maxRpeStepPerWeek: 0.5 }   # INV-09
 rounding: { fromRpe: nearest, capped: down }   # §9.5
 readiness: { optional: true, default: normal }   # §10.1
 vbt: { enabled: false }                          # §11.6
@@ -1304,15 +1375,21 @@ blocks:
 planner:
   weights:   { deficit: [0.30, 0.35, 0.35], maintenance: [0.40, 0.30, 0.30], surplus: [0.50, 0.30, 0.20] }
   preferred: { deficit: [3, 3, 3], maintenance: [4, 3, 3], surplus: [5, 4, 3] }
+  bounds:    { ACC: [3, 6], TRANS: [2, 5], INT: [2, 4] }
+  distribution: bounded         # v0.4 : proportional (sans solution à 15, 23, 31… semaines en déficit)
   maxLoadingWeeksWithoutDeload: { deficit: 4, maintenance: 5, surplus: 6 }
+  shortPrepWeeks: 10            # dernière suite de charge avant RÉAL : +1 semaine (exception d'INV-08)
+  maxAddedCalibWeeks: 1
 offSeason:
   cycle: { deficit: [ACC3, DELOAD, INT3, DELOAD], maintenance: [ACC4, DELOAD, INT4, DELOAD], surplus: [ACC5, DELOAD, INT4, DELOAD] }
+  intermediateExtraAccWeek: { deficit: 0, maintenance: 1, surplus: 1 }   # §7.8 : ACC5 au maintien, ACC6 en surplus
   controlSingle: { reps: 1, rpe: 8.0, smoothingAlpha: 0.6 }     # dernière semaine d'INT, créneaux Lourd
 deload:
   sets: 2
   reps: { minusBlockReps: 2, min: 2 }
   loadPctOfPlannedPrevWeek: 0.90
-  push: { maxPerCycle: 1, fatigueScore: 0, rpeDriftMax: 0.0, noE1rmDecline: true, readinessMin: 0.0, forbiddenIn: [compPrep, aggressiveDeficit] }
+  push: { maxPerCycle: 1, fatigueScore: 0, rpeDriftMax: 0.0, noE1rmDecline: true, readinessMin: 0.0, forbiddenIn: [compPrep, aggressiveDeficit],
+          repeat: { ACC: lastWeek, TRANS: lastWeek, INT: ceilingWeekInsertedBeforeControlSingle } }   # §7.7
   volumeDropRange: [0.40, 0.70] # règle souple (§2, §7.7)
 rotation:
   enabled: true
@@ -1327,7 +1404,7 @@ rotation:
 
 ## 16. Cas de test de référence
 
-Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14, T16 à T18 et T21 à T35 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur des modules qu'il n'implémente pas encore : tentatives en direct (T12, T13), readiness (T15), renforcement (T19) et deload repoussé (T20).
+Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14, T16 à T18, T20 à T35 et T37 à T43 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur des modules qu'il n'implémente pas encore : tentatives en direct (T12, T13), readiness (T15) et renforcement (T19).
 
 | # | Entrée | Attendu |
 |---|---|---|
@@ -1350,7 +1427,7 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T17 | Single de contrôle, squat, e1RM 170, INT en déficit, k = L (RPE prévu 8,5), 3 séries | Single @ 8 : 170 × 0,922 = 156,7 → **157,5 kg** ; e1RM du jour 170,8 → 2 back-offs de 3 @ 7,5 : 170,8 × 0,85 × 0,98 = 142,3 → **142,5 kg** |
 | T18 | Fin du cycle 1, intermédiaire, deadlift prioritaire. DL pausé du samedi en place depuis 1 cycle, progression conforme | Score 1 + 1 = 2 → rotation vers le **DL en déficit** (ratio 0,92 → 161 kg). Semaine 1 : 2 × 4 @ max(6 ; 6 − 0,5) = RPE 6 → 161 × 0,786 = 126,5 → **127,5 kg**. Les créneaux à 1 point ne changent pas |
 | T19 | Tractions en ACC (plage 6–10) : 2 séries de 10 au poids du corps, RIR 1–2 | Séance suivante : lest **+1,25 kg** |
-| T20 | Bloc ACC3 en déficit standard : score de fatigue 0 sur les 3 semaines, readiness ≥ 0, e1RM ≥ attendu | Deload repoussé : **ACC4** (S3 répétée à RPE 8,5). 4 semaines de charge, le maximum d'INV-08 en déficit. Refusé en déficit agressif |
+| T20 | Bloc ACC3 en déficit standard : score de fatigue 0 sur les 3 semaines, dérive du RPE ≤ 0, readiness ≥ 0, aucun e1RM en baisse | Deload repoussé : **ACC4** (S3 répétée à RPE 8,5), cycle de 9 semaines, valide. 4 semaines de charge, le maximum d'INV-08 en déficit. **Refusé** en déficit agressif, avec un signal de fatigue, une dérive positive, une readiness négative, un e1RM en baisse, une 2e fois dans le cycle, ou en prépa de compétition. Au maintien : ACC5 ne devient pas ACC6 (INV-08), mais INT4 devient **INT5**, le single de contrôle restant la dernière semaine. La v0.4 écrivait « e1RM ≥ attendu », en contradiction avec le §7.7 |
 | T21 | Squat Lourd, ACC S1 en maintien, E = 170 : top set 5 @ 7 à 132,5 kg, back-offs 3 × 5 @ 6. Validation « comme prévu » | e1RM du jour 132,5 / 0,786 = 168,6 → back-offs **3 × 5 à 125 kg** ; E reste **170** (prédiction confirmée) |
 | T22 | Même top set, « plus facile » | RPE 6 → e1RM du jour 132,5 / 0,762 = 173,9 → back-offs 173,9 × 0,762 × 0,98 = 129,9 → **3 × 5 à 130 kg** ; E = 170 + 0,4 × 3,9 = **171,6** |
 | T23 | Même top set, « plus dur » | RPE 8 → e1RM du jour 163,4 → **2 × 5 à 122,5 kg** (règle 2 du §10.3) ; E = **167,4** |
@@ -1367,6 +1444,13 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T34 | Projection à 1 an au maintien, intermédiaire, E squat = 170 | **185,1** (fourchette 177,4 à 193,1) |
 | T35 | Programme en cours, S1 à S8 : deadlift prioritaire, diet break en S4, prédiction de +0,1 % par semaine de charge | Les **72 créneaux** publiés dans [programme-actuel.md](./programme-actuel.md) |
 | T36 | Audit : toutes les combinaisons de plans (`node audit.js`) | Aucune violation des règles dures ; aucun avertissement sur le volume de base |
+| T37 | Deadlift prioritaire, template 5 jours : séries Lourd / DL pausé en sèche ACC, maintien ACC, maintien INT, surplus ACC, surplus INT | **4 / 2 · 4 / 4 · 4 / 2 · 4 / 4 · 4 / 3**. Et +1 série par semaine sur le lift prioritaire dans les 27 cas (3 phases × ACC, TRANS, INT × 3 lifts) |
+| T38 | Top set 5 @ 7 à 132,5 kg, E = 170 : « plus facile » de 1, 2, 3 ; « plus dur, à la limite » | RPE **6 / 5 / 4** → E **171,6 / 173,7 / 177,0** ; à la limite : RPE 9 → E **165,3**. « 3 ou plus » confirme l'écart de 10,2 % (α 0,4) ; sans « de combien ? », le même écart garde α = 0,15. « À la limite » sur un top set à 8 → règle 3 : **1 back-off à 122,5 kg**. En tendance (2e « plus facile » de suite), deadlift 5 @ 8 à 142,5 kg, E = 175 : « 2 » → **182,2**, « 3 ou plus » → **185,7** (182,1 avec la règle de la v0.4) |
+| T39 | Même top set fait à 135 kg (série témoin), validé « comme prévu » | e1RM du jour 171,8 → E = **170,7** (170 si la charge faite était la charge prescrite) |
+| T40 | Squat high-bar en ACC S1 en sèche (115 kg), « plus facile », squat mesuré 2 jours plus tôt | E squat 170 → **171,36**, ratio 0,92 → **0,9237** ; high-bar recalculé **117,5 kg**. Sans donnée du squat de moins de 14 jours : même E squat, ratio inchangé. Ratio borné à **0,96** (plage du §5.3) |
+| T41 | Premier bilan, maintien, e1RM de départ sous-estimé de 8 % (E1 = 1,08 × E0), FI = 0 | m reste **1** (la v0.4 donnait **2**), volume gardé ; avec ΔE = 0 : gardé si FI = 0, **−1 série** si FI = 0,5 |
+| T42 | Top sets à 9 et 8,5 pour 8 prévu, e1RM −3 % au squat et −3,1 % au bench sur 14 j, intermédiaire | F1 et F2 → score **3** en sèche (F1 double), **2** au maintien. Deux échecs et −4,5 % sur un lift : F1, F2, F5 → **4** en sèche |
+| T43 | Planificateur | Les **30 cases** du tableau du §7.5 ; W = 15 en sèche : **ACC3 → Deload → TRANS3 → Deload → INT2 → RÉAL3 → Affût. → Compét** (la v0.4 ajoutait 10 semaines CALIB) ; W = 24, intermédiaire : cycle du niveau puis prépa de **16 / 13 / 12** semaines ; de 2 à 60 semaines × 3 phases × 3 niveaux : durée exacte, aucune semaine ajoutée, aucune erreur du validateur |
 
 ---
 
@@ -1444,10 +1528,24 @@ La semaine TEST est supprimée (§7.6). Elle est remplacée par le single de con
 | 4 | Simulations : valider « comme prévu » par réflexe fausse le suivi | Aucun bouton présélectionné sur les top sets, rappel après 6 « comme prévu » de suite | §10.5 |
 | 5 | Programme en cours | Recalculé avec le moteur v0.4 : la prédiction de +0,1 % par semaine en sèche change 8 charges sur 72 de 2,5 kg d'ici S8. Toujours à D 175 avec le deadlift prioritaire | [programme](./programme-actuel.md), T35 |
 
-### 18.4 Questions restantes (non bloquantes)
+### 18.4 Décisions de la v0.5
+
+| # | Demande ou constat | Décision | Où |
+|---|---|---|---|
+| 1 | « Garde 175 pour le dead » | Base S 170 / B 115 / D 175 pour tous les documents. D/S = 1,03 : deadlift prioritaire | §4.2, §6.4, [catalogue](./blocs-et-templates.md), [progression](./progression.md) |
+| 2 | « Renvoie-moi tous les cycles selon sèche ou surplus » | Cycles off-season des 3 phases semaine par semaine, avec renforcement, décisions du bilan et deload repoussé ; prépas de 16 semaines ; planificateur de 4 à 24 semaines ; une année type | [cycles](./cycles.md) |
+| 3 | « Refais un audit complet, dis-moi ce qui ne va pas » | 8 problèmes de la v0.4 corrigés : lift prioritaire sans effet au plafond de 4 séries, ratios des variantes fixes, premier bilan qui apprenait l'erreur de départ, « plus facile » limité à 1 RPE, série témoin ignorée, planificateur (INV-08 en prépa courte, durées sans solution, ligne W = 24), signaux de fatigue et deload repoussé absents du moteur, incohérences de la spécification (T20, §11.4, seuils de F1, §6.4) | [audit v0.5](./audit-v05.md), §16 |
+| 4 | « Progresser plus vite quand c'est trop simple » | « De combien ? », écart confirmé lissé avec l'α normal, série témoin comptée, premier bilan sans apprentissage, deload repoussé quand tout va bien. Recalage en 3 semaines au lieu de 5 ou 6 avec un e1RM de départ sous-estimé de 8 ou 12 % | §7.7, §10.5, §11.3, [audit v0.5 §7](./audit-v05.md#7-progresser-plus-vite-quand-cest-trop-simple) |
+| 5 | Règle des 4 séries : le bilan ne peut plus ajouter de série en ACC au surplus | Règle gardée. Trois options laissées au choix de l'athlète (question 5 ci-dessous) | §12.3, [audit v0.5 §6.1](./audit-v05.md#61-le-volume-plafonné-par-la-règle-des-4-séries) |
+| 6 | Simulations : tout mettre sur le ratio des variantes dégradait le suivi du lift | Partage 50 % lift, 25 % ratio | §11.4 |
+
+### 18.5 Questions restantes (non bloquantes)
 
 1. **Objectif de fin de sèche** : un poids visé, ou une date ? Sans réponse, le moteur propose le maintien au bilan de cycle (§8.5).
 2. **Matériel** : SSB, blocs, élastiques ? Cela ouvre des variantes dans les pools (§5.6).
 3. **Fédération et pesée** pour une future compétition. Par défaut : FFForce/IPF, pesée 2 h avant.
 4. **Tractions** : combien de reps au poids du corps aujourd'hui ? Cela fixe le point de départ : élastique, poids du corps ou lest.
-5. **Deadlift à 175 ou à 180 ?** Le programme en cours est calculé à 175, avec le deadlift prioritaire (D/S = 1,03). À 180 (D/S = 1,06), il ne serait plus prioritaire (§6.4).
+5. **Volume en surplus** : garder la règle des 4 séries (recommandé), reporter « +1 série » sur le renforcement associé quand les principaux sont au plafond, ou autoriser une 5e série sur les créneaux Volume en surplus seulement ?
+6. **Disques de 0,5 kg pour le bench** ? Avec des sauts de 1 kg, les charges du bench suivraient mieux la vague RPE (un cran de 0,5 RPE vaut environ 1,7 kg à 115 kg). Le moteur prendrait alors un incrément par lift.
+
+La question de la v0.4 « deadlift à 175 ou à 180 ? » est réglée : 175 (décision 1 de la v0.5).

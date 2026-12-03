@@ -138,8 +138,9 @@ eq('Prédiction : +0,1 % en sèche, 0 en déficit agressif, 0 vers un deload', [
   P.predictNextWeek(E180_, acc2, 'intermediate', 'deficit', { aggressive: true }).squat,
   P.predictNextWeek(E180_, { block: 'DELOAD', k: 1, L: 1, prevBlock: 'ACC', prevL: 3 }, 'intermediate', 'maintenance').squat,
   +P.predictNextWeek(E180_, acc2, 'intermediate', 'surplus', { multiplier: { squat: 2 } }).squat.toFixed(2)], [170.17, 170, 170, 170.85]);
-eq('Tendance : 2e « plus facile » de suite → α 0,6', [P.updateE1rm(170, 175, 'easier', 'standard', 'easier').alpha, P.updateE1rm(170, 175, 'easier', 'standard', 'harder').alpha,
-  P.updateE1rm(170, 175, 'easier', 'standard', 'as_planned').alpha, P.updateE1rm(170, 150, 'failed', 'standard', 'harder').alpha, P.updateE1rm(170, 150, 'failed', 'standard', null).alpha], [0.6, 0.4, 0.4, 0.4, 0.15]);
+eq('Tendance : 2e « plus facile » de suite → α 0,6 ; écart de −11,8 % confirmé par la tendance → 0,6 (0,4 en v0.4), non confirmé → 0,15', [P.updateE1rm(170, 175, 'easier', 'standard', 'easier').alpha, P.updateE1rm(170, 175, 'easier', 'standard', 'harder').alpha,
+  P.updateE1rm(170, 175, 'easier', 'standard', 'as_planned').alpha, P.updateE1rm(170, 150, 'failed', 'standard', 'harder').alpha, P.updateE1rm(170, 150, 'failed', 'standard', 'harder', { legacyOutlier: true }).alpha,
+  P.updateE1rm(170, 150, 'failed', 'standard', null).alpha], [0.6, 0.4, 0.4, 0.6, 0.4, 0.15]);
 eq('Rappel après 6 « comme prévu » de suite', [P.needsFeedbackNudge(Array(6).fill('as_planned')), P.needsFeedbackNudge(Array(5).fill('as_planned')), P.needsFeedbackNudge(['easier'].concat(Array(5).fill('as_planned')))], [true, false, false]);
 const shape = ['deficit', 'maintenance', 'surplus'].map((ph) => P.cycleShape('intermediate', ph));
 eq('Cycles off-season (semaines, dont de charge)', shape.map((c) => [c.weeks, c.loading]), [[8, 6], [11, 9], [12, 10]]);
@@ -208,6 +209,164 @@ function blocks(pl) {
 eq('T09', blocks(P.buildPlan({ goal: 'comp16', phase: 'deficit', level: 'intermediate' })), 'ACC3 DELOAD TRANS3 DELOAD INT3 REAL3 TAPER COMP');
 eq('T10', blocks(P.buildPlan({ goal: 'comp16', phase: 'surplus', level: 'intermediate' })), 'ACC5 DELOAD TRANS3 INT2 REAL3 TAPER COMP');
 eq('T16', blocks(P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' })), 'ACC3 DELOAD INT3 DELOAD');
+
+// ---- v0.5 : lift prioritaire au plafond (§6.4)
+{
+  const setsOf = (exId, block, L, phase, mods) => {
+    const plan = [{ block, k: 1, L }];
+    const it = P.weekSessions({ plan, w: 0, tpl: 5, phase, E: E175, opt, mods }).flatMap((s) => s.items).find((x) => x.exId === exId);
+    return it.lines.reduce((a, l) => a + l.n, 0);
+  };
+  const dl = { priorityLift: 'deadlift' };
+  eq('T37 deadlift prioritaire, Lourd / DL pausé : sèche ACC, maintien ACC, maintien INT, surplus ACC, surplus INT', [
+    [setsOf('deadlift', 'ACC', 3, 'deficit', dl), setsOf('dl_paused', 'ACC', 3, 'deficit', dl)],
+    [setsOf('deadlift', 'ACC', 5, 'maintenance', dl), setsOf('dl_paused', 'ACC', 5, 'maintenance', dl)],
+    [setsOf('deadlift', 'INT', 4, 'maintenance', dl), setsOf('dl_paused', 'INT', 4, 'maintenance', dl)],
+    [setsOf('deadlift', 'ACC', 6, 'surplus', dl), setsOf('dl_paused', 'ACC', 6, 'surplus', dl)],
+    [setsOf('deadlift', 'INT', 4, 'surplus', dl), setsOf('dl_paused', 'INT', 4, 'surplus', dl)],
+  ], [[4, 2], [4, 4], [4, 2], [4, 4], [4, 3]]);
+  // Sans le report (v0.4), la priorité ne changeait rien au maintien en ACC et nulle part en surplus
+  const weekly = (phase, block, L, mods) => P.weeklySets(P.weekSessions({ plan: [{ block, k: 1, L }], w: 0, tpl: 5, phase, E: E175, opt, mods }));
+  eq('T37 +1 série par semaine sur le lift prioritaire, quels que soient la phase et le bloc', ['deficit', 'maintenance', 'surplus'].flatMap((ph) =>
+    [['ACC', 4], ['TRANS', 3], ['INT', 3]].flatMap(([b, L]) => P.LIFTS.map((l) => weekly(ph, b, L, { priorityLift: l })[l] - weekly(ph, b, L, {})[l]))), Array(27).fill(1));
+}
+
+// ---- v0.5 : « de combien ? » et « comme prévu » à charge modifiée (§10.5, §11.3)
+{
+  const t = { kind: 'top', n: 1, reps: 5, rpe: 7, load: 132.5 };
+  const u = (st, gap) => { const o = P.observeTopSet(t, st, null, gap); const r = P.updateE1rm(170, o.e1rm, st, 'standard', null, { explicit: o.gap >= 2 }); return [o.rpe, +o.e1rm.toFixed(1), +r.value.toFixed(1), r.alpha]; };
+  eq('T38 plus facile de 1, 2, 3 reps ; plus dur de 2 (à la limite)', [u('easier'), u('easier', 2), u('easier', 3), u('harder', 2)],
+    [[6, 173.9, 171.6, 0.4], [5, 179.3, 173.7, 0.4], [4, 187.4, 177, 0.4], [9, 158.3, 165.3, 0.4]]);
+  eq('T38 sans « de combien », un écart de 10 % reste un écart à confirmer (α 0,15)', +P.updateE1rm(170, 187.4, 'easier', 'standard', null).alpha, 0.15);
+  // Avec une tendance (2e « plus facile » de suite), un écart confirmé de plus de 8 % garde α = 0,6. La v0.4 le ramenait
+  // à 0,4 : « 3 ou plus » faisait alors moins bouger l'e1RM que « 2 ». Deadlift Lourd en sèche, ACC S2 : 5 @ 8 à 142,5 kg.
+  {
+    const dl = P.weekSessions({ plan: [{ block: 'ACC', k: 2, L: 3 }], w: 0, tpl: 5, phase: 'deficit', E: E175, opt }).flatMap((x) => x.items).find((x) => x.exId === 'deadlift').lines[0];
+    const tr = (g, legacy) => { const o = P.observeTopSet(dl, 'easier', null, g); return +P.updateE1rm(175, o.e1rm, 'easier', 'standard', 'easier', { explicit: g >= 2, legacyOutlier: legacy }).value.toFixed(1); };
+    eq('T38 tendance : « 2 reps » puis « 3 ou plus » sur le deadlift à 142,5 kg (5 @ 8) ; règle de la v0.4 : 3 bouge moins que 2', [dl.load, tr(2), tr(3), tr(2, true), tr(3, true)], [142.5, 182.2, 185.7, 182.2, 182.1]);
+  }
+  const bumped = Object.assign({}, t, { load: 135 });
+  const o = P.observeTopSet(bumped, 'as_planned');
+  eq('T39 « comme prévu » à 135 au lieu de 132,5 (série témoin) : l\'e1RM monte', [+o.e1rm.toFixed(1), +P.updateE1rm(170, o.e1rm, 'as_planned', 'standard', null, { loadChanged: true }).value.toFixed(1),
+    P.updateE1rm(170, o.e1rm, 'as_planned', 'standard', null).value], [171.8, 170.7, 170]);
+  const rule3 = P.backoffAfter({ kind: 'top', n: 1, reps: 5, rpe: 8, load: 137.5 }, { kind: 'backoff', n: 3, reps: 5, rpe: 7, load: 130 },
+    P.observeTopSet({ kind: 'top', n: 1, reps: 5, rpe: 8, load: 137.5 }, 'harder', null, 2));
+  eq('T38 « plus dur, à la limite » sur un top set à 8 → règle 3 (une back-off à −10 %)', [rule3.n, rule3.load, rule3.rule], [1, 122.5, 3]);
+}
+
+// ---- v0.5 : ratios des variantes appris (§11.4)
+{
+  const hb = P.weekSessions({ plan: [{ block: 'ACC', k: 1, L: 3 }], w: 0, tpl: 5, phase: 'deficit', E: E175, opt }).flatMap((s) => s.items).find((x) => x.exId === 'squat_hb').lines[0];
+  const st0 = { E: Object.assign({}, E175), ratios: {}, prev: {}, lastComp: { squat: 5 } };
+  const a = P.applyTopSet(st0, { exId: 'squat_hb', line: hb, status: 'easier', day: 7 });
+  const b = P.applyTopSet(Object.assign({}, st0, { lastComp: {} }), { exId: 'squat_hb', line: hb, status: 'easier', day: 7 });
+  const c = P.applyTopSet(Object.assign({}, st0, { lastComp: { squat: -10 } }), { exId: 'squat_hb', line: hb, status: 'easier', day: 7 });
+  eq('T40 high-bar plus facile : 50 % de l\'écart vers l\'e1RM du squat ; un quart corrige aussi le ratio si le squat a une donnée de moins de 14 jours', [
+    [a.mode, +a.st.ratios.squat_hb.toFixed(4), +a.st.E.squat.toFixed(2)], [b.mode, b.st.ratios.squat_hb, +b.st.E.squat.toFixed(2)], [c.mode, c.st.ratios.squat_hb, +c.st.E.squat.toFixed(2)]],
+    [['transfer+ratio', 0.9237, 171.36], ['transfer', undefined, 171.36], ['transfer', undefined, 171.36]]);
+  const learned = P.weekSessions({ plan: [{ block: 'ACC', k: 1, L: 3 }], w: 0, tpl: 5, phase: 'deficit', E: a.st.E, opt, ratios: a.st.ratios }).flatMap((s) => s.items).find((x) => x.exId === 'squat_hb').lines[0];
+  eq('T40 la séance suivante utilise l\'e1RM et le ratio appris', [hb.load, learned.load], [115, 117.5]);
+  let rep = st0; const trail = [];
+  for (let i = 0; i < 4; i++) { rep = P.applyTopSet(rep, { exId: 'squat_hb', line: hb, status: 'easier', day: 7 }).st; trail.push(+rep.ratios.squat_hb.toFixed(4)); }
+  eq('T40 « plus facile » répété sur le high-bar : le ratio monte pas à pas', trail, [0.9237, 0.9275, 0.9296, 0.9307]);
+  const sq = P.applyTopSet(st0, { exId: 'squat', line: { kind: 'top', n: 1, reps: 5, rpe: 7.5, load: 135 }, status: 'harder', day: 12 });
+  eq('T40 le squat de compétition met à jour l\'e1RM du lift et la date de sa dernière donnée', [sq.mode, +sq.st.E.squat.toFixed(1), sq.st.lastComp.squat], ['lift', 167.5, 12]);
+  const cap = P.applyTopSet(Object.assign({}, st0, { ratios: { squat_hb: 0.958 } }), { exId: 'squat_hb', line: hb, status: 'easier', gap: 3, day: 7 });
+  eq('T40 ratio borné à la plage du §5.3 (high-bar 0,88–0,96)', cap.st.ratios.squat_hb, 0.96);
+}
+
+// ---- v0.5 : premier bilan sans apprentissage (§11.3, §12.3)
+{
+  const E1 = {}; P.LIFTS.forEach((l) => { E1[l] = E175[l] * 1.08; });
+  const base = { E0: E175, E1, loadingWeeks: 9, level: 'intermediate', phase: 'maintenance', fatigueIndex: 0, state: {} };
+  const v04 = P.cycleReview(base), first = P.cycleReview(Object.assign({ first: true }, base));
+  const firstTired = P.cycleReview(Object.assign({ first: true }, base, { E1: E175, fatigueIndex: 0.5 }));
+  const firstFlat = P.cycleReview(Object.assign({ first: true }, base, { E1: E175 }));
+  eq('T41 départ sous-estimé de 8 % : la v0.4 croyait à une vitesse ×2 ; au 1er bilan, rien n\'est appris', [
+    v04.multiplier.squat, first.multiplier.squat, first.lifts.squat.decision, firstFlat.lifts.squat.decision, firstTired.lifts.squat.decision],
+  [2, 1, 'keep', 'keep', 'remove_set']);
+}
+
+// ---- v0.5 : signaux et score de fatigue (§12.1, §12.2)
+{
+  const s1 = P.fatigueSignals({ tops: [{ target: 8, rpe: 9 }, { target: 8, rpe: 8.5 }], e1rmChange14: { squat: -0.03, bench: -0.031, deadlift: 0 } }, 'intermediate');
+  const s2 = P.fatigueSignals({ tops: [{ target: 8, rpe: 10, failed: true }, { target: 7, rpe: 10, failed: true }], e1rmChange14: { squat: -0.045 } }, 'intermediate');
+  const s3 = P.fatigueSignals({ tops: [{ target: 8, rpe: 7 }, { target: 8, rpe: 8 }] }, 'intermediate');
+  eq('T42 signaux et score (F1 et F4 doubles en sèche)', [[s1.F1, s1.F2, s1.F5], P.fatigueScore(s1, 'deficit'), P.fatigueScore(s1, 'maintenance'),
+    [s2.F1, s2.F2, s2.F5], P.fatigueScore(s2, 'deficit'), P.fatigueScore(s3, 'deficit'), s3.drift], [[true, true, false], 3, 2, [true, true, true], 4, 0, -0.5]);
+}
+
+// ---- v0.5 : deload repoussé (§7.7)
+{
+  const cut = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  const good = { scores: [0, 0, 0], drift: -0.25, readiness: 0, e1rmDrop: false };
+  const ok = P.canPushDeload(Object.assign({ plan: cut, w: 2, phase: 'deficit' }, good));
+  const pushed = P.pushDeload(cut, 2);
+  const rpe = pushed.slice(0, 4).map((wk) => P.rpeFor('heavy', wk.block, wk.k, wk.L, 'deficit'));
+  const v = P.validatePlan({ plan: pushed, tpl: 5, phase: 'deficit', E: E175, opt, mods: { priorityLift: 'deadlift' } });
+  eq('T20 ACC3 en sèche sans fatigue → ACC4 (S3 répétée à RPE 8,5), 9 semaines, valide', [ok.ok, pushed.length, pushed[3].block, !!pushed[3].pushed, rpe, pushed[4].block, v.errors.length], [true, 9, 'ACC', true, [7.5, 8, 8.5, 8.5], 'DELOAD', 0]);
+  const no = (o) => P.canPushDeload(Object.assign({ plan: cut, w: 2, phase: 'deficit' }, good, o)).ok;
+  eq('T20 refusé : déficit agressif, fatigue, top sets plus durs, readiness négative, e1RM en baisse, 2e fois dans le cycle', [
+    no({ aggressive: true }), no({ scores: [0, 1, 0] }), no({ drift: 0.25 }), no({ readiness: -0.2 }), no({ e1rmDrop: true }),
+    P.canPushDeload(Object.assign({ plan: pushed, w: 6, phase: 'deficit' }, good)).ok], [false, false, false, false, false, false]);
+  const maint = P.buildPlan({ goal: 'offseason', phase: 'maintenance', level: 'intermediate' });
+  eq('T20 au maintien : ACC5 ne peut pas devenir ACC6 (INV-08 : 5 semaines)', P.canPushDeload(Object.assign({ plan: maint, w: 4, phase: 'maintenance' }, good)).ok, false);
+  const intOk = P.canPushDeload(Object.assign({ plan: maint, w: 8, phase: 'maintenance' }, good));
+  const mp = P.pushDeload(maint, 8);
+  eq('T20 INT4 → INT5 : la semaine au plafond est refaite, le single de contrôle reste la dernière semaine', [intOk.ok, mp.length,
+    [mp[9].block, mp[9].k, !!mp[9].control, !!mp[9].pushed], [mp[10].block, !!mp[10].control], mp[11].block, P.validatePlan({ plan: mp, tpl: 5, phase: 'maintenance', E: E175, opt }).errors.length],
+  [true, 12, ['INT', 4, false, true], ['INT', true], 'DELOAD', 0]);
+  eq('T20 jamais pendant une préparation de compétition', P.canPushDeload(Object.assign({ plan: P.buildPlan({ goal: 'comp16', phase: 'deficit', level: 'intermediate' }), w: 2, phase: 'deficit' }, good)).ok, false);
+}
+
+// ---- v0.5 : planificateur avec compétition (§7.5) : la table de la spécification, puis toutes les durées
+function chain(pl) {
+  const out = []; let i = 0;
+  while (i < pl.length) {
+    const w = pl[i];
+    if (w.block === 'DELOAD') { out.push('Deload'); i++; continue; }
+    if (w.block === 'REAL') { out.push('RÉAL' + w.L); i += w.L; continue; }
+    if (w.block === 'TAPER' || w.block === 'COMP' || w.block === 'CALIB') { out.push(w.block); i++; continue; }
+    out.push(w.block + w.L); i += w.L;
+  }
+  return out.join(' ');
+}
+{
+  const TABLE = {   // §7.5, colonnes déficit / maintien / surplus (milieu et Réalisation)
+    4: ['RÉAL2', 'RÉAL2', 'RÉAL2'], 6: ['INT2 RÉAL2', 'INT2 RÉAL2', 'INT2 RÉAL2'], 8: ['INT4 RÉAL2', 'INT4 RÉAL2', 'INT4 RÉAL2'],
+    9: ['TRANS3 INT2 RÉAL2', 'TRANS3 INT2 RÉAL2', 'TRANS3 INT2 RÉAL2'],
+    10: ['TRANS3 Deload INT2 RÉAL2', 'TRANS3 INT3 RÉAL2', 'TRANS4 INT2 RÉAL2'],
+    12: ['TRANS3 Deload INT3 RÉAL3', 'TRANS3 Deload INT3 RÉAL3', 'TRANS4 Deload INT2 RÉAL3'],
+    14: ['TRANS4 Deload INT4 RÉAL3', 'ACC3 Deload TRANS3 INT2 RÉAL3', 'TRANS5 Deload INT3 RÉAL3'],
+    16: ['ACC3 Deload TRANS3 Deload INT3 RÉAL3', 'ACC3 Deload TRANS3 Deload INT3 RÉAL3', 'ACC5 Deload TRANS3 INT2 RÉAL3'],
+    18: ['ACC3 Deload TRANS4 Deload INT4 RÉAL3', 'ACC5 Deload TRANS3 Deload INT3 RÉAL3', 'ACC6 Deload TRANS4 INT2 RÉAL3'],
+    20: ['ACC3 Deload ACC3 Deload TRANS3 Deload INT3 RÉAL3', 'ACC3 Deload ACC3 Deload TRANS3 Deload INT3 RÉAL3', 'ACC6 Deload TRANS4 Deload INT3 RÉAL3'],
+  };
+  const diff = [];
+  Object.keys(TABLE).forEach((W) => ['deficit', 'maintenance', 'surplus'].forEach((ph, j) => {
+    const got = chain(P.buildPlan({ goal: 'comp', weeks: +W, phase: ph, level: 'intermediate' }));
+    if (got !== TABLE[W][j] + ' TAPER COMP') diff.push(`W${W} ${ph} : ${got}`);
+  }));
+  eq('T43 planificateur : les 30 cases de la table du §7.5 (4 à 20 semaines)', diff, []);
+  eq('T43 W = 16 : identique aux plans de la v0.4 (T09, T10)', ['deficit', 'maintenance', 'surplus'].map((ph) =>
+    JSON.stringify(P.buildPlan({ goal: 'comp', weeks: 16, phase: ph, level: 'intermediate' })) === JSON.stringify(P.buildPlan({ goal: 'comp16', phase: ph, level: 'intermediate' }))), [true, true, true]);
+  eq('T43 W = 15 en sèche : la v0.4 ne trouvait aucun plan, la répartition bornée en trouve un', [
+    chain(P.buildPlan({ goal: 'comp', weeks: 15, phase: 'deficit', level: 'intermediate' })),
+    chain(P.buildPlan({ goal: 'comp', weeks: 15, phase: 'deficit', level: 'intermediate', plannerMode: 'proportional' })).split(' ').filter((x) => x === 'CALIB').length],
+  ['ACC3 Deload TRANS3 Deload INT2 RÉAL3 TAPER COMP', 10]);
+  eq('T43 W = 24 (prépa longue), intermédiaire : un cycle off-season, puis une prépa de 13 (maintien) ou 12 (surplus) semaines', ['deficit', 'maintenance', 'surplus'].map((ph) =>
+    chain(P.buildPlan({ goal: 'comp', weeks: 24, phase: ph, level: 'intermediate' }))), [
+    'ACC3 Deload INT3 Deload ACC3 Deload TRANS3 Deload INT3 RÉAL3 TAPER COMP',
+    'ACC5 Deload INT4 Deload TRANS4 Deload INT3 RÉAL3 TAPER COMP',
+    'ACC6 Deload INT4 Deload TRANS4 Deload INT2 RÉAL3 TAPER COMP']);
+  const bad = [];
+  for (let W = 2; W <= 60; W++) ['deficit', 'maintenance', 'surplus'].forEach((ph) => ['intermediate', 'advanced', 'elite'].forEach((lv) => {
+    const pl = P.buildPlan({ goal: 'comp', weeks: W, phase: ph, level: lv });
+    const r = P.validatePlan({ plan: pl, tpl: 5, phase: ph, E: E175, opt });
+    if (pl.length !== W || pl.some((x) => x.added) || r.errors.length) bad.push(`W${W} ${ph} ${lv}`);
+  }));
+  eq('T43 de 2 à 60 semaines, 3 phases, 3 niveaux : durée exacte, sans semaine ajoutée, sans erreur du validateur', bad, []);
+}
 
 // ---- Plans
 ['deficit', 'maintenance', 'surplus'].forEach(ph => {

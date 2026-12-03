@@ -1,6 +1,6 @@
 # Progression : à quelle vitesse, et comment le moteur te fait progresser
 
-> Généré par [`reference/gen-progression.js`](./reference/gen-progression.js) avec le [moteur de référence](./reference/README.md) (spécification v0.4). Chaque chiffre sort du moteur, de son [audit](./reference/audit.js) ou de ses [simulations](./reference/simulate.js). Pour le mettre à jour : `node gen-progression.js`.
+> Généré par [`reference/gen-progression.js`](./reference/gen-progression.js) avec le [moteur de référence](./reference/README.md) (spécification v0.5). Chaque chiffre sort du moteur, de son [audit](./reference/audit.js) ou de ses [simulations](./reference/simulate.js). Pour le mettre à jour : `node gen-progression.js`.
 
 ---
 
@@ -9,8 +9,8 @@
 - **En sèche, tu ne peux pas aller beaucoup plus vite.** Le déficit freine la construction musculaire. Un intermédiaire peut encore gagner un peu de force : le moteur prévoit **+0,6 % par cycle de 8 semaines**, soit environ 4 % par an. C'est la physiologie, pas le programme.
 - **Au maintien, tu vas 2,2 fois plus vite** : **+1,8 % par cycle de 11 semaines**, soit 8,9 % par an. Pour toi, cela fait **+8 kg de total par cycle** et +41 kg par an. En surplus : +2,5 % par cycle de 12 semaines, soit 11,4 % par an.
 - **Les « 10 kg par bloc »** viennent presque toujours du total plutôt que d'un seul lift, d'un pic (force révélée, pas construite), d'un début de carrière, d'une prise de poids, de critères plus souples, d'un jour exceptionnel ou du dopage (§4).
-- **Ces vitesses sont un point de départ, pas un plafond.** Chaque semaine, tes validations recalent les charges sur ta force réelle. À chaque fin de cycle, le moteur mesure ta vitesse et l'apprend : si tu progresses 2 fois plus vite que prévu, la vitesse prévue passe à 1,5 fois au premier bilan, puis s'approche de 2 fois cycle après cycle (§5).
-- **Ce qui dépend de toi : valider honnêtement.** Dans les simulations, un athlète qui progresse de 16 % par an mais tape toujours « comme prévu » finit l'année avec un e1RM sous-estimé de 6,7 % et s'entraîne 0,8 RPE en dessous du prévu (§7).
+- **Ces vitesses sont un point de départ, pas un plafond.** Chaque semaine, tes validations recalent les charges sur ta force réelle. À chaque fin de cycle, le moteur mesure ta vitesse et l'apprend : si tu progresses 2 fois plus vite que prévu, la vitesse prévue passe à 1,5 fois au deuxième bilan (le premier sert à recaler ton e1RM de départ), puis s'approche de 2 fois cycle après cycle (§5).
+- **Ce qui dépend de toi : valider honnêtement, et dire de combien.** Dans les simulations, un athlète qui progresse de 16 % par an mais tape toujours « comme prévu » finit l'année avec un e1RM sous-estimé de 6,7 % et passe 19 semaines sur 55 à s'entraîner trop facilement (§7). Quand c'est trop simple, « plus facile » avec « de combien ? » recale tes charges en 3 semaines au lieu de 6 en v0.4 (§7).
 
 ---
 
@@ -18,12 +18,12 @@
 
 | Élément | Valeur |
 |---|---|
-| e1RM | Squat 170 · Bench 115 · Deadlift 180 kg (175 au deadlift dans ton [programme en cours](./programme-actuel.md)) |
-| Total | 465 kg à 82,3 kg de poids de corps (catégorie −83 kg) |
-| DOTS | 315 points |
-| Ratios | Deadlift / squat = 1,06 · Bench / squat = 0,68 |
+| e1RM | Squat 170 · Bench 115 · Deadlift 175 kg, comme dans ton [programme en cours](./programme-actuel.md) |
+| Total | 460 kg à 82,3 kg de poids de corps (catégorie −83 kg) |
+| DOTS | 312 points |
+| Ratios | Deadlift / squat = 1,03, sous la plage habituelle (1,05 à 1,25) : le moteur met le deadlift en lift prioritaire · Bench / squat = 0,68, dans la plage (0,60 à 0,75) |
 | Niveau pour le moteur | Intermédiaire |
-| Phase | Sèche, sans compétition : cycles de 8 semaines (ACC3, deload, INT3, deload) |
+| Phase | Sèche, sans compétition : cycles de 8 semaines (ACC3, deload, INT3, deload). Tous les cycles, selon la phase : [cycles.md](./cycles.md) |
 
 ---
 
@@ -46,7 +46,7 @@ La vitesse par défaut du moteur pour un intermédiaire, 8,9 % par an au maintie
 
 | Explication | Ordre de grandeur | Pour toi | Progression réelle ? |
 |---|---|---|---|
-| **Le total**, pas un lift | +1,8 % par cycle au maintien | 465 × 1,8 % ≈ **+8 kg de total** par cycle de 11 semaines | Oui : c'est ce que vise le moteur |
+| **Le total**, pas un lift | +1,8 % par cycle au maintien | 460 × 1,8 % ≈ **+8 kg de total** par cycle de 11 semaines | Oui : c'est ce que vise le moteur |
 | **Le pic** : un test fatigué en début de bloc, puis un test affûté | Fatigue de fin de bloc (≈ 1,6 % dans nos simulations) + affûtage (+2 %, Izquierdo 2007) | ≈ +3,6 %, soit +6 kg au squat | Non : c'est de la force révélée, pas construite |
 | **Débutant ou reprise** après une pause | +7,5 à 12,5 % la première année | +3 à +4 kg au squat par cycle de 11 semaines | Oui, mais ça ralentit vite |
 | **Prise de poids** (surplus, changement de catégorie) | Plus de muscle et de masse | Possible, mais tu sors de la −83 | Oui, au prix de la catégorie |
@@ -76,8 +76,8 @@ Ce que cela donne pour un intermédiaire, en cycles off-season validés « comme
 | Phase | Cycle | Semaines de charge | Par cycle | Par an | Pour toi, par cycle |
 |---|---|---|---|---|---|
 | Sèche (déficit) | 8 semaines | 6 | +0,6 % | +4,0 % | S +1,0 · B +0,7 · D +1,1 kg |
-| Maintien | 11 semaines | 9 | +1,8 % | +8,9 % | S +3,1 · B +2,1 · D +3,3 kg |
-| Surplus | 12 semaines | 10 | +2,5 % | +11,4 % | S +4,3 · B +2,9 · D +4,6 kg |
+| Maintien | 11 semaines | 9 | +1,8 % | +8,9 % | S +3,1 · B +2,1 · D +3,2 kg |
+| Surplus | 12 semaines | 10 | +2,5 % | +11,4 % | S +4,3 · B +2,9 · D +4,4 kg |
 
 En **déficit agressif** (§8.2), g = 0 : le moteur ne prévoit aucune progression et protège ta récupération.
 
@@ -87,6 +87,8 @@ En **déficit agressif** (§8.2), g = 0 : le moteur ne prévoit aucune progressi
 
 - **Facteur personnel m**, par lift, entre 0 et 2. La vitesse mesurée le corrige à 50 % à chaque cycle. Il faut au moins 4 semaines de charge et au moins 2 « plus facile » ou « plus dur » sur le lift pendant le cycle : sans ton ressenti, seuls les échecs feraient bouger l'e1RM, et le moteur ne pourrait que ralentir.
 - **Effet sur ta vitesse au maintien** : m = 0,5 → 4,3 % par an · m = 1 → 8,9 % · m = 1,5 → 13,6 % · m = 2 → 18,5 %.
+- **Le premier bilan n'apprend rien** (v0.5). Le premier cycle sert à recaler ton e1RM de départ : s'il était sous-estimé de 8 %, l'e1RM monte vite et la v0.4 en concluait une vitesse 2 fois plus rapide (m = 2) ; s'il était surestimé, une vitesse nulle (m = 0). Dans les simulations, la v0.5 garde m = 1 au premier bilan et apprend à partir du deuxième.
+- **« De combien ? »** (v0.5) : après « plus facile » ou « plus dur », tu peux préciser l'écart (1, 2, 3 reps ou plus en réserve de plus ; 1 de moins ou « à la limite »). Sans réponse, l'écart compte pour 1. Un écart de 2 ou plus confirme aussi un écart de plus de 8 % : l'e1RM le prend en compte à α = 0,4 au lieu de 0,15.
 - **Tendance** : deux validations de suite dans le même sens sur un lift (« plus facile » puis « plus facile », ou « plus dur » puis « raté ») indiquent un écart systématique, pas du bruit. Le lissage passe de α = 0,4 à α = 0,6 : l'e1RM rattrape ta vraie force en 2 ou 3 séances au lieu de 5 ou 6.
 - **Rappel** : après 6 top sets de suite « comme prévu » sur un lift, l'app rappelle à quoi servent les boutons. Aucun bouton n'est choisi par défaut sur un top set : il faut un geste.
 
@@ -106,67 +108,93 @@ Les séries ajoutées ou retirées restent entre −1 et +1 par rapport au templ
 
 ---
 
-## 6. Projections pour toi (S 170 / B 115 / D 180)
+## 6. Projections pour toi (S 170 / B 115 / D 175)
 
 e1RM attendu en kg, avec entre parenthèses la fourchette d'un athlète qui progresse 2 fois moins vite ou 1,5 fois plus vite que la vitesse par défaut. Ce sont des repères, pas des promesses : le moteur suit ta progression réelle, quelle qu'elle soit.
 
 | Phase | Horizon | Squat | Bench | Deadlift | Total |
 |---|---|---|---|---|---|
-| Sèche (déficit) | 12 semaines | **172** (171–172) | **116** (116–117) | **182** (181–182) | **469** (467–471) |
-|  | 6 mois | **173** (172–175) | **117** (116–118) | **184** (182–185) | **474** (470–479) |
-|  | 1 an (théorique) | **177** (173–180) | **120** (117–122) | **187** (184–191) | **483** (474–493) |
-| Maintien | 12 semaines | **173** (172–175) | **117** (116–118) | **184** (182–185) | **474** (470–479) |
-|  | 6 mois | **177** (174–181) | **120** (117–123) | **188** (184–192) | **485** (475–496) |
-|  | 1 an | **185** (177–193) | **125** (120–131) | **196** (188–204) | **506** (485–528) |
-| Surplus | 12 semaines | **174** (172–176) | **118** (116–119) | **185** (182–187) | **477** (471–483) |
-|  | 6 mois | **179** (175–184) | **121** (118–125) | **190** (185–195) | **491** (478–504) |
-|  | 1 an | **189** (179–200) | **128** (121–135) | **201** (190–212) | **518** (491–547) |
-| **Ton cas probable** | 16 semaines de sèche | **172** (171–173) | **116** (116–117) | **182** (181–183) | **471** (468–473) |
-|  | puis maintien jusqu'à 1 an | **182** (176–189) | **123** (119–128) | **193** (186–200) | **499** (482–517) |
+| Sèche (déficit) | 12 semaines | **172** (171–172) | **116** (116–117) | **177** (176–177) | **464** (462–466) |
+|  | 6 mois | **173** (172–175) | **117** (116–118) | **178** (177–180) | **469** (465–474) |
+|  | 1 an (théorique) | **177** (173–180) | **120** (117–122) | **182** (178–186) | **478** (469–488) |
+| Maintien | 12 semaines | **173** (172–175) | **117** (116–118) | **178** (177–180) | **469** (465–474) |
+|  | 6 mois | **177** (174–181) | **120** (117–123) | **183** (179–187) | **480** (470–490) |
+|  | 1 an | **185** (177–193) | **125** (120–131) | **191** (183–199) | **501** (480–523) |
+| Surplus | 12 semaines | **174** (172–176) | **118** (116–119) | **179** (177–182) | **472** (466–478) |
+|  | 6 mois | **179** (175–184) | **121** (118–125) | **185** (180–190) | **486** (473–499) |
+|  | 1 an | **189** (179–200) | **128** (121–135) | **195** (185–206) | **513** (486–541) |
+| **Ton cas probable** | 16 semaines de sèche | **172** (171–173) | **116** (116–117) | **177** (176–178) | **466** (463–468) |
+|  | puis maintien jusqu'à 1 an | **182** (176–189) | **123** (119–128) | **188** (181–195) | **494** (477–512) |
 
-**Le coût de la sèche** : sur 8 semaines, le moteur attend +0,6 % en sèche contre +1,3 % au maintien. Sur un an, 16 semaines de sèche puis le maintien donnent un total attendu de 499 kg, contre 506 kg avec une année entière au maintien.
+**Le coût de la sèche** : sur 8 semaines, le moteur attend +0,6 % en sèche contre +1,3 % au maintien. Sur un an, 16 semaines de sèche puis le maintien donnent un total attendu de 494 kg, contre 501 kg avec une année entière au maintien.
 
 ---
 
 ## 7. Le moteur suit-il ta vraie progression ? Simulations
 
-Pour vérifier le moteur, on le fait tourner face à des **athlètes virtuels** dont on connaît la vraie force. Chaque scénario est simulé 200 fois (une année chacun), puis on fait la moyenne.
+Pour vérifier le moteur, on le fait tourner face à des **athlètes virtuels** dont on connaît la vraie force. Chaque scénario est simulé 200 fois (une année chacun), avec la v0.5 et avec la v0.4 du moteur sur **les mêmes athlètes** (mêmes tirages au sort), puis on fait la moyenne.
 
-- **Le plan** : cycles off-season au maintien (5 cycles de 11 semaines), template 5 jours, intermédiaire, départ à S 170 / B 115 / D 180.
-- **La force réelle** progresse à vitesse constante, de 0 à +16 % par an selon le scénario.
+- **Le plan** : cycles off-season au maintien (5 cycles de 11 semaines), ou **ton cas** (2 cycles de sèche puis 3 cycles au maintien, 49 semaines). Template 5 jours, intermédiaire, départ à S 170 / B 115 / D 175.
+- **La force réelle** progresse à vitesse constante, de 0 à +16 % par an selon le scénario (ton cas : +3 %/an en sèche, +8 %/an au maintien).
 - **La fatigue** masque 0,4 % de force par semaine de charge consécutive. Le deload l'efface.
 - **La forme du jour** varie de ±1,5 % (écart type). L'athlète perçoit le RPE de son top set à ±0,5 près.
-- **Un athlète honnête** tape « plus facile » ou « plus dur » dès que son ressenti s'écarte d'au moins 0,75 du RPE prévu, et « raté » s'il n'a pas fait ses reps. **Un athlète pressé** tape toujours « comme prévu », sauf en cas d'échec.
+- **Un athlète honnête** tape « plus facile » ou « plus dur » dès que son ressenti s'écarte d'au moins 0,75 du RPE prévu, et « raté » s'il n'a pas fait ses reps. En v0.5, il répond à « de combien ? » avec l'écart le plus proche de son ressenti. **Un athlète pressé** tape toujours « comme prévu », sauf en cas d'échec.
+- **« Trop simple »** (T1 à T3) : ta vraie force est 8 ou 12 % au-dessus de l'e1RM de départ. **Variantes** (V1) : tes vrais ratios diffèrent de ceux du moteur (squat high-bar 0,96 au lieu de 0,92, bench 2ct (pause 2 s) 0,92 au lieu de 0,95, squat pausé 2 s 0,83 au lieu de 0,87, deadlift pausé (sous les genoux) 0,80 au lieu de 0,83).
 
 **Lecture des colonnes** :
 
-- **Écart de suivi** : écart moyen entre l'e1RM du moteur et la force du moment, fatigue comprise.
-- **Effort** : RPE réellement atteint moins RPE prévu, en moyenne. Positif : plus dur que prévu.
-- **Facteur appris** : moyenne des 3 lifts en fin d'année. 1 correspond à la vitesse par défaut.
+- **Écart de suivi** : écart moyen entre l'e1RM du moteur et ta force du moment, fatigue comprise.
+- **Effort** : RPE réellement atteint moins RPE prévu, en moyenne. Négatif : plus facile que prévu.
+- **Semaines trop faciles** : semaines de charge où le RPE réel moyen des top sets est au moins 1 sous le prévu (stimulus perdu).
+- **Variantes** : écart moyen entre l'e1RM d'une variante vu par le moteur et ta vraie force sur cette variante, mesuré sur les variantes en top set (squat high-bar, bench 2ct du mardi). Les variantes en séries droites (squat pausé, deadlift pausé, bench 2ct du jeudi) ne demandent pas de ressenti : le moteur ne peut pas apprendre leur ratio (spécification §11.4).
+- **Recalage** : médiane de la première semaine où l'e1RM du moteur est à ±2 % de ta force sur les 3 lifts.
+- **Facteur appris** : moyenne des 3 lifts, au premier bilan puis en fin d'année. 1 correspond à la vitesse par défaut.
 
-| Scénario | Vraie progression | Vue par le moteur | Écart de suivi | Effort (RPE) | Séries ratées | Facteur appris |
+### 7.1 Moteur v0.5, tous les scénarios
+
+| Scénario | Vraie progression | Vue par le moteur | Écart de suivi | Effort (RPE) | Semaines trop faciles | Variantes | Séries ratées | Recalage | Facteur appris (1er bilan → fin) |
+|---|---|---|---|---|---|---|---|---|---|
+| A1 · Normal (+8 %/an) | +8,5 % | +7,3 % | 1,0 % | +0,02 | 0,2 sur 55 | 1,1 % | 0,3 % | S1 | 1,00 → 0,93 |
+| A2 · Rapide (+16 %/an) | +17,0 % | +15,5 % | 1,0 % | −0,03 | 0,3 sur 55 | 1,1 % | 0,3 % | S1 | 1,00 → 1,59 |
+| A3 · Lent (+4 %/an) | +4,2 % | +3,2 % | 1,0 % | +0,04 | 0,1 sur 55 | 1,1 % | 0,4 % | S1 | 1,00 → 0,55 |
+| A4 · Stagnation (0 %/an) | 0,0 % | −0,9 % | 1,1 % | +0,07 | 0,1 sur 55 | 1,1 % | 0,4 % | S1 | 1,00 → 0,27 |
+| B1 · Rapide (+16 %/an), tout « comme prévu » | +17,0 % | +9,1 % | 2,8 % | −0,85 | 18,9 sur 55 | 2,8 % | 0,0 % | S1 | 1,00 → 1,00 |
+| B2 · Normal (+8 %/an), tout « comme prévu » | +8,5 % | +8,2 % | 1,1 % | +0,15 | 0,1 sur 55 | 1,1 % | 0,4 % | S1 | 1,00 → 1,00 |
+| B3 · Stagnation (0 %/an), tout « comme prévu » | 0,0 % | +1,3 % | 2,1 % | +0,55 | 0,0 sur 55 | 1,9 % | 3,7 % | S1 | 1,00 → 1,00 |
+| C1 · Ton cas : 16 sem. de sèche (+3 %/an) puis maintien (+8 %/an) | +6,0 % | +4,8 % | 1,0 % | +0,02 | 0,1 sur 49 | 1,1 % | 0,4 % | S1 | 1,00 → 0,88 |
+| T1 · « Trop simple » : ton cas, force réelle 8 % au-dessus de l'e1RM de départ | +6,0 % | +13,2 % | 1,2 % | −0,05 | 1,2 sur 49 | 1,3 % | 0,4 % | S3 | 1,00 → 0,89 |
+| T2 · « Trop simple » : ton cas, force réelle 12 % au-dessus de l'e1RM de départ | +6,0 % | +17,3 % | 1,3 % | −0,08 | 1,4 sur 49 | 1,4 % | 0,3 % | S3 | 1,00 → 0,86 |
+| T3 · « Trop simple » : +8 % au départ, avec mode calibration | +6,0 % | +13,2 % | 1,2 % | −0,04 | 1,2 sur 49 | 1,3 % | 0,4 % | S2 | 1,00 → 0,88 |
+| D1 · e1RM de départ surestimé de 6 %, sans mode calibration | +8,5 % | +1,3 % | 1,2 % | +0,07 | 0,2 sur 55 | 1,3 % | 0,4 % | S3 | 1,00 → 0,94 |
+| D2 · e1RM de départ surestimé de 6 %, avec mode calibration | +8,5 % | +1,2 % | 1,2 % | +0,06 | 0,2 sur 55 | 1,3 % | 0,4 % | S3 | 1,00 → 0,92 |
+| V1 · Variantes : tes vrais ratios diffèrent de ceux du moteur (HB 0,96, 2 temps 0,92, SQ pausé 0,83, DL pausé 0,80) | +8,5 % | +7,3 % | 1,1 % | +0,01 | 0,2 sur 55 | 1,6 % | 0,4 % | S1 | 1,00 → 0,93 |
+| E1 · Saut de force de +5 % en semaine 13 (fin de sèche, retour de forme) | +13,9 % | +12,6 % | 1,1 % | +0,01 | 0,7 sur 55 | 1,2 % | 0,4 % | S1 | 1,00 → 1,02 |
+| E2 · Baisse de force de −5 % en semaine 13 (maladie, manque de sommeil) | +3,1 % | +1,9 % | 1,2 % | +0,03 | 0,1 sur 55 | 1,2 % | 0,5 % | S1 | 1,00 → 0,84 |
+
+### 7.2 Ce que la v0.5 change par rapport à la v0.4
+
+| Scénario | Recalage | Effort des 6 premières semaines de charge | Semaines trop faciles | Variantes | Séries ratées | Facteur appris au 1er bilan |
 |---|---|---|---|---|---|---|
-| A1 · Normal (+8 %/an) | +8,5 % | +7,3 % | 1,0 % | 0,00 | 0,3 % | 0,91 |
-| A2 · Rapide (+16 %/an) | +17,0 % | +15,6 % | 1,0 % | −0,04 | 0,2 % | 1,64 |
-| A3 · Lent (+4 %/an) | +4,2 % | +3,2 % | 1,0 % | +0,03 | 0,3 % | 0,52 |
-| A4 · Stagnation (0 %/an) | 0,0 % | −0,8 % | 1,0 % | +0,06 | 0,3 % | 0,26 |
-| B1 · Rapide (+16 %/an), tout « comme prévu » | +17,0 % | +9,1 % | 2,8 % | −0,83 | 0,0 % | 1,00 |
-| B2 · Normal (+8 %/an), tout « comme prévu » | +8,5 % | +8,0 % | 1,1 % | +0,15 | 0,5 % | 1,00 |
-| B3 · Stagnation (0 %/an), tout « comme prévu » | 0,0 % | +1,4 % | 2,1 % | +0,57 | 3,7 % | 1,00 |
-| C1 · Ton cas : 16 sem. de sèche (+3 %/an) puis maintien (+8 %/an) | +6,0 % | +4,8 % | 1,0 % | 0,00 | 0,4 % | 0,85 |
-| D1 · e1RM de départ surestimé de 6 %, sans mode calibration | +8,5 % | +1,3 % | 1,2 % | +0,05 | 0,3 % | 0,88 |
-| D2 · e1RM de départ surestimé de 6 %, avec mode calibration | +8,5 % | +1,3 % | 1,2 % | +0,04 | 0,3 % | 0,89 |
-| E1 · Saut de force de +5 % en semaine 13 (fin de sèche, retour de forme) | +13,9 % | +12,8 % | 1,1 % | −0,01 | 0,3 % | 1,04 |
-| E2 · Baisse de force de −5 % en semaine 13 (maladie, manque de sommeil) | +3,1 % | +1,9 % | 1,1 % | +0,03 | 0,6 % | 0,83 |
+| A1 · Normal (+8 %/an) | S1 → **S1** | +0,06 → **+0,03** | 0,2 → **0,2** | 1,0 % → **1,1 %** | 0,3 % → **0,3 %** | 0,72 → **1,00** |
+| T1 · « Trop simple » : ton cas, force réelle 8 % au-dessus de l'e1RM de départ | S5 → **S3** | −0,69 → **−0,43** | 1,8 → **1,2** | 1,2 % → **1,3 %** | 0,4 % → **0,4 %** | 2,00 → **1,00** |
+| T2 · « Trop simple » : ton cas, force réelle 12 % au-dessus de l'e1RM de départ | S6 → **S3** | −1,23 → **−0,63** | 3,1 → **1,4** | 1,5 % → **1,4 %** | 0,3 % → **0,3 %** | 2,00 → **1,00** |
+| T3 · « Trop simple » : +8 % au départ, avec mode calibration | S5 → **S2** | −0,63 → **−0,35** | 1,5 → **1,2** | 1,2 % → **1,3 %** | 0,4 % → **0,4 %** | 2,00 → **1,00** |
+| D1 · e1RM de départ surestimé de 6 %, sans mode calibration | S5 → **S3** | +0,58 → **+0,43** | 0,2 → **0,2** | 1,2 % → **1,3 %** | 0,3 % → **0,4 %** | 0,00 → **1,00** |
+| D2 · e1RM de départ surestimé de 6 %, avec mode calibration | S4 → **S3** | +0,54 → **+0,36** | 0,2 → **0,2** | 1,2 % → **1,3 %** | 0,3 % → **0,4 %** | 0,00 → **1,00** |
+| V1 · Variantes : tes vrais ratios diffèrent de ceux du moteur (HB 0,96, 2 temps 0,92, SQ pausé 0,83, DL pausé 0,80) | S1 → **S1** | +0,04 → **+0,02** | 0,2 → **0,2** | 3,0 % → **1,6 %** | 1,1 % → **0,4 %** | 0,78 → **1,00** |
+| E1 · Saut de force de +5 % en semaine 13 (fin de sèche, retour de forme) | 3 → **2** sem. après le changement | +0,06 → **+0,03** | 0,9 → **0,7** | 1,1 % → **1,2 %** | 0,3 % → **0,4 %** | 0,72 → **1,00** |
+| E2 · Baisse de force de −5 % en semaine 13 (maladie, manque de sommeil) | 4 → **3** sem. après le changement | +0,06 → **+0,03** | 0,1 → **0,1** | 1,1 % → **1,2 %** | 0,6 % → **0,5 %** | 0,72 → **1,00** |
 
 **Ce qu'on en retient**
 
-- **Avec une validation honnête, le moteur suit n'importe quelle vitesse.** De 0 à +16 % par an, son e1RM reste en moyenne à 1,0 % de ta force du moment, et l'effort moyen reste entre −0,04 et +0,06 RPE du prévu. Le facteur appris va de 0,26 (stagnation) à 1,64 (+16 % par an).
-- **Le moteur suit ta force du moment, fatigue comprise.** Il finit l'année environ 1 % sous ta force reposée, ce qui est voulu : les charges se choisissent avec la fatigue que tu as vraiment. Ta force reposée s'exprime après un affûtage.
-- **Valider « comme prévu » par réflexe coûte cher quand tu progresses vite** (B1) : le moteur ne voit que +9,1 % sur les +17,0 % réels, l'écart de suivi monte à 2,8 % et tu t'entraînes 0,83 RPE sous le prévu. Si tu stagnes (B3), c'est l'inverse : +0,57 RPE au-dessus du prévu et 3,7 % de séries ratées. Seuls les échecs corrigent alors le moteur.
-- **Un e1RM de départ trop optimiste** (6 % au-dessus de ta vraie force, D1 et D2) est rattrapé en 5 semaines (médiane), avec ou sans mode calibration.
-- **Un saut de forme** (+5 % d'un coup, E1) est rattrapé en 3 semaines, **une baisse** (−5 %, E2) en 4 semaines.
-- **Par rapport à la v0.3**, l'apprentissage et la tendance réduisent l'écart d'effort quand ta vitesse s'éloigne de la vitesse par défaut : A2 −0,09 → −0,04 RPE · A3 +0,08 → +0,03 RPE · A4 +0,15 → +0,06 RPE. Au rythme par défaut (A1), les deux versions font jeu égal.
+- **Avec une validation honnête, le moteur suit n'importe quelle vitesse.** De 0 à +16 % par an, son e1RM reste en moyenne à 1,0 % à 1,1 % de ta force du moment, et l'effort moyen reste entre −0,03 et +0,07 RPE du prévu. Le facteur appris va de 0,27 (stagnation) à 1,59 (+16 % par an).
+- **Quand c'est trop simple, la v0.5 recale plus vite.** Avec une force réelle 12 % au-dessus de l'e1RM de départ (T2), le moteur est recalé en S3 au lieu de S6, l'effort des 6 premières semaines passe de −1,23 à −0,63 RPE, et les semaines trop faciles de 3,1 à 1,4. C'est l'effet du « de combien ? ».
+- **Un départ faux ne fausse plus la vitesse apprise.** La v0.4 apprenait au premier bilan la vitesse du recalage : m = 2,00 avec un départ sous-estimé (T1), m = 0,00 avec un départ surestimé (D1), donc une progression prévue nulle pendant tout le cycle suivant. La v0.5 garde m = 1 au premier bilan.
+- **Des ratios de variantes faux ne contaminent plus le lift** (V1) : l'erreur sur les variantes passe de 3,0 % à 1,6 % et les séries ratées de 1,1 % à 0,4 %.
+- **Le prix à payer est faible** : au rythme par défaut (A1), écart de suivi 1,0 % en v0.4 et 1,0 % en v0.5, séries ratées 0,3 % et 0,3 %. Un « de combien ? » donné au hasard (bruit de perception) fait un peu plus bouger l'e1RM.
+- **Valider « comme prévu » par réflexe reste le vrai problème** (B1) : le moteur ne voit que +9,1 % sur les +17,0 % réels, et 19 semaines de charge sur 55 sont trop faciles. Aucune version du moteur ne peut corriger ce qu'elle ne voit pas. Si tu stagnes (B3), c'est l'inverse : +0,55 RPE au-dessus du prévu et 3,7 % de séries ratées.
+- **Un saut de forme** (+5 % d'un coup, E1) est rattrapé en 2 semaines, **une baisse** (−5 %, E2) en 3 semaines.
+- **Limite de ces simulations** : la force de l'athlète virtuel progresse à vitesse fixe, quoi que fasse le moteur. Elles mesurent si le moteur **suit** ta force et dose bien l'effort, pas si un meilleur dosage te rend plus fort. Ce lien existe (un top set trop facile stimule moins), mais il n'est pas modélisé.
 
 ---
 
@@ -199,21 +227,28 @@ INV-03 (échauffements) n'est pas vérifié : le moteur de référence ne génè
 | PROGRESSION | Modèle de progression : prédiction = attendu, apprentissage stable, borné et seulement avec ressenti, ordre des vitesses, décisions du bilan, rappel | 28 | OK |
 | TENTATIVES | Tentatives : ouverture < 2e < 3e, ouverture entre 90 et 93 % du PM, mock ≤ 2e, 3e ≈ PM | 4 086 | OK |
 | BLOCS | Prépa de 16 semaines : l'intensité du squat Lourd monte et le volume baisse à chaque bloc (ACC → TRANS → INT → RÉAL) | 9 | OK |
+| PRIORITE | Lift prioritaire : exactement +1 série par semaine sur le lift (sauf si tous ses créneaux sont déjà à 4) | 648 | OK |
+| DELOAD-REPOUSSE | Deload repoussé : plan valide (INV-08, INV-09), une seule fois par cycle, refusé en prépa et en déficit agressif, refusé seulement si INV-08 l'interdit | 219 | OK |
+| PLANIFICATEUR | Planificateur, de 2 à 60 semaines : durée exacte, sans semaine ajoutée, sans erreur du validateur (3 phases × 3 niveaux × 3 templates) | 1 593 | OK |
+| DE-COMBIEN | « De combien ? » : plus l'écart déclaré est grand, plus l'e1RM bouge, dans le bon sens, y compris en tendance et en calibration ; variantes : 50 % vers le lift, ratio corrigé dans sa plage et dans le bon sens | 10 044 | OK |
+| PREMIER-BILAN | Premier bilan : facteur appris inchangé, aucune série ajoutée, une série retirée seulement si la fatigue est haute | 90 | OK |
 
 **Règles souples** : aucun avertissement sur les plans sans modulateur, aucun sur toutes les combinaisons. Les plages de séries hebdomadaires (§8.1) ne sont vérifiées que sur le volume de base : le volume adaptatif et le déficit agressif les déplacent volontairement.
 
-### Ce que l'audit a trouvé dans la v0.3, et qui est corrigé
+### Ce que l'audit et les simulations ont trouvé dans la v0.4, et qui est corrigé en v0.5
 
-| Problème | Correction en v0.4 |
+| Problème | Correction en v0.5 |
 |---|---|
-| 60 charges sur 204 en semaine de compétition dépassaient 85 % de l'ouverture (INV-10), à cause de l'arrondi au plus proche | Les charges soumises à un plafond sont **arrondies vers le bas** (§9.5) |
-| La semaine d'introduction allongeait le plan : 6 semaines de charge d'affilée au maintien et 7 en surplus (INV-08), prépa de 17 semaines | Elle **remplace** la 1re semaine du 1er bloc de charge (§7.2) |
-| Trois définitions de la progression attendue (§7.8, §8.1, §11.3), incompatibles entre elles | **Une seule vitesse g** par niveau et par phase (§11.3) |
-| Aucune progression prévue en sèche, contrairement à Murphy et Koehler | **+0,1 %** par semaine de charge pour un intermédiaire (0 en déficit agressif) |
-| Volume ajusté bloc par bloc, alors que la fatigue du bloc masque la progression | **Bilan de cycle**, d'un single de contrôle au suivant (§12.3) |
-| Le volume adaptatif n'atteignait pas le deadlift, qui n'a pas de créneau Volume ou Modéré | Il passe par ses **créneaux Technique** (§7.4) |
-| Deload annoncé à −55 à −65 % de volume, alors que le moteur produit −40 à −67 % selon la phase et le bloc | Plage corrigée à **−40 à −70 %** (§7.7) |
-| L'apprentissage ralentissait un athlète qui valide tout « comme prévu » : seuls ses échecs comptaient | Apprentissage **seulement avec ton ressenti** : au moins 2 « plus facile » ou « plus dur » par lift et par cycle |
+| Lift prioritaire : +1 série sur le Lourd seulement. Déjà à 4 séries au maintien et en surplus, il restait sans effet sur les principaux dans 270 cas sur 648 | La série va sur le premier créneau du lift qui n'est pas à 4 (Lourd, Volume, Modéré, Technique). Elle s'ajoute après les autres modulateurs : un volume adaptatif à −1 ne l'annule pas |
+| Variantes : ratio fixe. Un ratio faux tirait l'e1RM du lift à chaque séance (erreur 3,0 % sur les variantes, 1,1 % de séries ratées) | 50 % de l'écart va au lift, un quart corrige le ratio si le mouvement de compétition a une donnée de moins de 14 jours (1,6 %, 0,4 %). Tout mettre sur le ratio a été écarté : le lift perdait 2 top sets sur 3 et était moins bien suivi |
+| Premier bilan : la vitesse apprise venait du recalage de l'e1RM de départ (m = 2 ou m = 0 selon le sens de l'erreur), et même bien estimé (m = 0,72) : il comparait un e1RM de départ reposé à un single pris avec la fatigue du cycle | Le premier bilan n'apprend rien et ne retire une série que si la fatigue est haute |
+| « Plus facile » valait toujours 1 RPE, même quand c'était beaucoup trop facile | « De combien ? » : 1, 2, 3 ou plus ; 1 ou « à la limite ». Recalage S6 → S3 avec un départ sous-estimé de 12 % |
+| « Comme prévu » avec une charge changée (série témoin, +2,5 kg) : ignoré | Compté comme une observation à la charge réellement faite |
+| Planificateur : la table de la spécification violait INV-08 en prépa courte (9 semaines en sèche, 10 au maintien), et la répartition de la v0.4 échouait pour 15, 23, 31, 39, 47 et 55 semaines en sèche (jusqu'à 10 semaines de calibration ajoutées) | Répartition bornée, exception d'une semaine pour la dernière suite de charge des prépas de 10 semaines ou moins, 1 semaine de calibration au plus. Vérifié de 2 à 60 semaines |
+| Ligne W = 24 de la table : calculée avec les cycles d'un avancé | Cycles off-season du niveau de l'athlète |
+| Signaux de fatigue de la semaine (F1 à F6) et deload repoussé : spécifiés, pas implémentés | Implémentés et audités : deload repoussé possible à 192 fins de bloc sur 219, les autres refusées par INV-08 |
+
+Le détail, avec ce qui reste à faire, est dans l'[audit v0.5](./audit-v05.md).
 
 ---
 
@@ -221,9 +256,10 @@ INV-03 (échauffements) n'est pas vérifié : le moteur de référence ne génè
 
 1. **Ne cherche pas à aller plus vite pendant la sèche.** Plus de séries ou plus de RPE en déficit, c'est surtout plus de fatigue. Le moteur garde le volume qui entretient ta force et prévoit une petite progression.
 2. **Tu es déjà sous la limite de la −83.** Continuer la sèche sert à perdre du gras, pas à faire la catégorie. Décide au bilan de S8 (fin janvier) : finis la sèche au plus tard au bilan de S16, puis passe au maintien vers 82–83 kg. Ta vitesse attendue passe alors de 4 % à 8,9 % par an, et le moteur passe à des cycles de 11 semaines, avec plus de volume et des RPE jusqu'à 9.
-3. **Valide honnêtement chaque top set.** C'est ce qui permet au moteur d'apprendre ta vitesse. Si tu progresses plus vite que prévu, il le verra en 2 ou 3 séances et l'apprendra au bilan du cycle.
-4. **Garde le deadlift en lift prioritaire, par choix.** Deadlift / squat = 1,06 avec un deadlift à 180 (1,03 à 175), en bas de la plage habituelle (1,05 à 1,25). Ton programme en cours, calculé à 175, le met déjà en priorité. À 180, le moteur ne le propose plus de lui-même ([spécification §6.4](./specification.md#64-lift-prioritaire)), mais tu peux le choisir : une back-off de plus le mercredi et une série de leg curl en plus, pour un coût en fatigue faible.
+3. **Valide honnêtement chaque top set, et dis de combien quand c'est nettement plus facile.** C'est ce qui permet au moteur de suivre et d'apprendre ta progression. Avec « de combien ? », un e1RM de départ trop bas de 12 % est rattrapé en 3 semaines au lieu de 6.
+4. **Le deadlift est ton lift prioritaire** : deadlift / squat = 1,03, sous la plage habituelle (1,05 à 1,25), donc le moteur le propose de lui-même ([spécification §6.4](./specification.md#64-lift-prioritaire)). En sèche, il a 4 séries le mercredi ; au maintien et en surplus, où le Lourd est déjà à 4, la série en plus va sur le deadlift pausé du samedi. Le leg curl passe à 3 séries. Coût en fatigue faible.
 5. **Pour voir ta vraie progression**, fais une compétition ou un test de max après un mini-pic, de préférence hors sèche. Le moteur suit ta force du moment, fatigue comprise ; affûtée, elle est un peu plus haute.
+6. **Quand c'est trop simple**, les leviers sont dans l'ordre : « plus facile » avec « de combien ? », la tendance (2 validations de suite dans le même sens), la vitesse apprise au bilan, le volume ou le RPE ajoutés au bilan, et le deload repoussé quand tout va bien. Le détail et les limites sont dans l'[audit v0.5](./audit-v05.md).
 
 ---
 

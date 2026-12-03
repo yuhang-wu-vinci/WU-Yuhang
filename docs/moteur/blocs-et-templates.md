@@ -1,8 +1,8 @@
-# Blocs et templates prêts à l'emploi (exemple : S 170 / B 115 / D 180)
+# Blocs et templates prêts à l'emploi (exemple : S 170 / B 115 / D 175)
 
-> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.4), sans retouche à la main.
+> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.5), sans retouche à la main. Les mêmes blocs, assemblés en cycles complets avec ton lift prioritaire, sont dans [cycles.md](./cycles.md).
 >
-> **Hypothèses** : e1RM squat 170, bench 115, deadlift 180 · phase **maintien** (les différences en déficit et en surplus sont au §6) · niveau intermédiaire · disques de 1,25 kg, donc sauts de 2,5 kg · e1RM supposés constants pour la lisibilité (en vrai, ils bougent à chaque validation, §8).
+> **Hypothèses** : e1RM squat 170, bench 115, deadlift 175 · phase **maintien** (les différences en déficit et en surplus sont au §6) · niveau intermédiaire · disques de 1,25 kg, donc sauts de 2,5 kg · e1RM supposés constants pour la lisibilité (en vrai, ils bougent à chaque validation, §8).
 
 ---
 
@@ -31,12 +31,12 @@ La charge n'est **jamais figée à l'avance** : le moteur la recalcule à chaque
 | Squat pausé 2 s | 0,87 | 147,9 |
 | Bench compétition | 1 | **115** |
 | Bench 2ct (pause 2 s) | 0,95 | 109,3 |
-| Deadlift compétition (conventionnel) | 1 | **180** |
-| Deadlift pausé (sous les genoux) | 0,83 | 149,4 |
-| Deadlift en déficit (variante de rotation) | 0,92 | 165,6 |
+| Deadlift compétition (conventionnel) | 1 | **175** |
+| Deadlift pausé (sous les genoux) | 0,83 | 145,3 |
+| Deadlift en déficit (variante de rotation) | 0,92 | 161 |
 
-- Les ratios ne servent qu'au début : dès la première ou deuxième séance d'une variante, c'est sa propre donnée qui pilote (§11.4 de la spec).
-- **Pas de lift prioritaire** : D/S = 180 / 170 = 1,06 et B/S = 115 / 170 = 0,68 sont dans les plages de référence (1,05–1,25 et 0,60–0,75). Avec un deadlift à 175, le moteur proposait le deadlift en prioritaire (D/S = 1,03).
+- Les ratios sont des points de départ. Chaque top set de variante validé « plus facile », « plus dur » ou « raté » corrige l'e1RM du lift (50 % de l'écart) et, si le mouvement de compétition a une donnée de moins de 14 jours, le ratio lui-même (un quart de l'écart), sans sortir de sa plage (§11.4 de la spec, v0.5).
+- **Lift prioritaire proposé : le deadlift.** D/S = 175 / 170 = 1,03, sous la plage de référence (1,05–1,25) ; B/S = 115 / 170 = 0,68 est dans la sienne (0,60–0,75). La priorité ajoute 1 série par semaine sur le premier créneau du deadlift qui n'est pas déjà à 4 séries (Lourd, puis Volume, Modéré, Technique), et 1 série sur le leg curl. Pour rester génériques, les tableaux de ce document sont **sans** lift prioritaire ; tes cycles avec la priorité sont dans [cycles.md](./cycles.md).
 
 ## 3. Les templates prêts à l'emploi
 
@@ -110,8 +110,8 @@ Les back-offs sont recalculées d'après le top set réellement validé. Comme e
 | Bench compétition · Volume | 1 × 6 @ RPE 6,5 + 2 × 6 @ RPE 6 | 87,5 kg → 85 kg |
 | Bench 2ct (pause 2 s) · Modéré | 1 × 5 @ RPE 6,5 + 1 × 5 @ RPE 6 | 85 kg → 82,5 kg |
 | Bench 2ct (pause 2 s) · Technique | 2 × 4 @ RPE 6 | 85 kg |
-| Deadlift compétition · Lourd | 1 × 5 @ RPE 7 + 2 × 5 @ RPE 6 | 142,5 kg → 135 kg |
-| Deadlift pausé (sous les genoux) · Technique | 2 × 4 @ RPE 6 | 117,5 kg |
+| Deadlift compétition · Lourd | 1 × 5 @ RPE 7 + 2 × 5 @ RPE 6 | 137,5 kg → 130 kg |
+| Deadlift pausé (sous les genoux) · Technique | 2 × 4 @ RPE 6 | 115 kg |
 
 ### 4.2 Accumulation (ACC, 3 à 6 semaines selon le plan, ici 4)
 
@@ -128,8 +128,8 @@ RPE du top set : Lourd 7 / 7,5 / 8 / 8,5 · Volume et Modéré 6,5 / 7 / 7,5 / 8
 | Bench compétition · Volume | Lun · Lun · Lun | 1 × 7 + 2 × 7 | 7 @ 6,5 · **82,5** → 80 | 7 @ 7 · **85** → 80 | 7 @ 7,5 · **87,5** → 82,5 | 7 @ 8 · **87,5** → 82,5 |
 | Bench 2ct (pause 2 s) · Modéré | Mar · Mar · Mer | 1 × 6 + 2 × 6 | 6 @ 6,5 · **82,5** → 80 | 6 @ 7 · **82,5** → 77,5 | 6 @ 7,5 · **85** → 80 | 6 @ 8 · **85** → 80 |
 | Bench 2ct (pause 2 s) · Technique | Jeu · — · — | 3 × 4 | 4 @ 6 · 85 | 4 @ 6 · 85 | 4 @ 6,5 · 87,5 | 4 @ 6,5 · 87,5 |
-| Deadlift compétition · Lourd | Mer · Jeu · Mer | 1 × 5 + 3 × 5 | 5 @ 7 · **142,5** → 135 | 5 @ 7,5 · **145** → 137,5 | 5 @ 8 · **145** → 137,5 | 5 @ 8,5 · **147,5** → 140 |
-| Deadlift pausé (sous les genoux) · Technique | Sam · Sam · Lun | 3 × 4 | 4 @ 6 · 117,5 | 4 @ 6 · 117,5 | 4 @ 6,5 · 120 | 4 @ 6,5 · 120 |
+| Deadlift compétition · Lourd | Mer · Jeu · Mer | 1 × 5 + 3 × 5 | 5 @ 7 · **137,5** → 130 | 5 @ 7,5 · **140** → 132,5 | 5 @ 8 · **142,5** → 135 | 5 @ 8,5 · **145** → 137,5 |
+| Deadlift pausé (sous les genoux) · Technique | Sam · Sam · Lun | 3 × 4 | 4 @ 6 · 115 | 4 @ 6 · 115 | 4 @ 6,5 · 115 | 4 @ 6,5 · 115 |
 
 Séries par semaine (squat / bench / deadlift) : 5 jours : 10 / 13 / 7 · 4 jours : 10 / 10 / 7 · 3 jours : 10 / 10 / 7.
 
@@ -148,8 +148,8 @@ RPE du top set : Lourd 8 / 8,5 / 9 · Volume et Modéré 7,5 / 8 / 8,5 · Techni
 | Bench compétition · Volume | Lun · Lun · Lun | 1 × 6 + 2 × 6 | 6 @ 7,5 · **90** → 85 | 6 @ 8 · **90** → 85 | 6 @ 8,5 · **92,5** → 87,5 |
 | Bench 2ct (pause 2 s) · Modéré | Mar · Mar · Mer | 1 × 5 + 2 × 5 | 5 @ 7,5 · **87,5** → 82,5 | 5 @ 8 · **87,5** → 82,5 | 5 @ 8,5 · **90** → 85 |
 | Bench 2ct (pause 2 s) · Technique | Jeu · — · — | 2 × 3 | 3 @ 6 · 87,5 | 3 @ 6,5 · 90 | 3 @ 6,5 · 90 |
-| Deadlift compétition · Lourd | Mer · Jeu · Mer | 1 × 4 + 3 × 4 | 4 @ 8 · **150** → 142,5 | 4 @ 8,5 · **152,5** → 145 | 4 @ 9 · **155** → 147,5 |
-| Deadlift pausé (sous les genoux) · Technique | Sam · Sam · Lun | 2 × 3 | 3 @ 6 · 120 | 3 @ 6,5 · 122,5 | 3 @ 6,5 · 122,5 |
+| Deadlift compétition · Lourd | Mer · Jeu · Mer | 1 × 4 + 3 × 4 | 4 @ 8 · **147,5** → 140 | 4 @ 8,5 · **147,5** → 140 | 4 @ 9 · **150** → 142,5 |
+| Deadlift pausé (sous les genoux) · Technique | Sam · Sam · Lun | 2 × 3 | 3 @ 6 · 117,5 | 3 @ 6,5 · 120 | 3 @ 6,5 · 120 |
 
 Séries par semaine : 5 jours : 9 / 12 / 6 · 4 jours : 9 / 10 / 6 · 3 jours : 9 / 10 / 6.
 
@@ -168,8 +168,8 @@ RPE du top set : Lourd 8 / 8,5 / 9 · Volume et Modéré 7,5 / 8 / 8,5 · Techni
 | Bench compétition · Volume | Lun · Lun · Lun | 1 × 5 + 2 × 5 | 5 @ 7,5 · **92,5** → 87,5 | 5 @ 8 · **92,5** → 87,5 | 5 @ 8,5 · **95** → 90 |
 | Bench 2ct (pause 2 s) · Modéré | Mar · Mar · Mer | 1 × 4 + 1 × 4 | 4 @ 7,5 · **90** → 85 | 4 @ 8 · **92,5** → 87,5 | 4 @ 8,5 · **92,5** → 87,5 |
 | Bench 2ct (pause 2 s) · Technique | Jeu · — · — | 2 × 3 | 3 @ 6,5 · 90 | 3 @ 7 · 92,5 | 3 @ 7 · 92,5 |
-| Deadlift compétition · Lourd | Mer · Jeu · Mer | 1 × 3 + 2 × 3 | 3 @ 8 · **155** → 147,5 | 3 @ 8,5 · **157,5** → 150 | 3 @ 9 · **160** → 152,5 |
-| Deadlift pausé (sous les genoux) · Technique | Sam · Sam · Lun | 2 × 3 | 3 @ 6,5 · 122,5 | 3 @ 7 · 125 | 3 @ 7 · 125 |
+| Deadlift compétition · Lourd | Mer · Jeu · Mer | 1 × 3 + 2 × 3 | 3 @ 8 · **150** → 142,5 | 3 @ 8,5 · **152,5** → 145 | 3 @ 9 · **155** → 147,5 |
+| Deadlift pausé (sous les genoux) · Technique | Sam · Sam · Lun | 2 × 3 | 3 @ 6,5 · 120 | 3 @ 7 · 122,5 | 3 @ 7 · 122,5 |
 
 Séries par semaine : 5 jours : 8 / 10 / 5 · 4 jours : 8 / 8 / 5 · 3 jours : 8 / 8 / 5.
 
@@ -179,7 +179,7 @@ Séries par semaine : 5 jours : 8 / 10 / 5 · 4 jours : 8 / 8 / 5 · 3 jours : 8
 |---|---|---|
 | Squat compétition | 1 × 3 @ RPE 9 + 2 × 3 @ RPE 8 · 152,5 kg → 145 kg | 1 × 1 @ RPE 8 + 2 × 3 @ RPE 8 · 157,5 kg → 145 kg |
 | Bench compétition | 1 × 3 @ RPE 9 + 2 × 3 @ RPE 8 · 102,5 kg → 97,5 kg | 1 × 1 @ RPE 8 + 2 × 3 @ RPE 8 · 105 kg → 97,5 kg |
-| Deadlift compétition | 1 × 3 @ RPE 9 + 2 × 3 @ RPE 8 · 160 kg → 152,5 kg | 1 × 1 @ RPE 8 + 2 × 3 @ RPE 8 · 165 kg → 152,5 kg |
+| Deadlift compétition | 1 × 3 @ RPE 9 + 2 × 3 @ RPE 8 · 155 kg → 147,5 kg | 1 × 1 @ RPE 8 + 2 × 3 @ RPE 8 · 162,5 kg → 150 kg |
 
 ### 4.5 Deload (1 semaine, après chaque bloc de charge)
 
@@ -198,8 +198,8 @@ Séries par semaine : 5 jours : 8 / 10 / 5 · 4 jours : 8 / 8 / 5 · 3 jours : 8
 | Bench compétition · Volume | 2 × 5 · 77,5 | 2 × 4 · 82,5 | 2 × 3 · 85 |
 | Bench 2ct (pause 2 s) · Modéré | 2 × 4 · 77,5 | 2 × 3 · 80 | 2 × 2 · 82,5 |
 | Bench 2ct (pause 2 s) · Technique | 2 × 2 · 77,5 | 2 × 2 · 80 | 2 × 2 · 82,5 |
-| Deadlift compétition · Lourd | 2 × 3 · 132,5 | 2 × 2 · 140 | 2 × 2 · 145 |
-| Deadlift pausé (sous les genoux) · Technique | 2 × 2 · 107,5 | 2 × 2 · 110 | 2 × 2 · 112,5 |
+| Deadlift compétition · Lourd | 2 × 3 · 130 | 2 × 2 · 135 | 2 × 2 · 140 |
+| Deadlift pausé (sous les genoux) · Technique | 2 × 2 · 102,5 | 2 × 2 · 107,5 | 2 × 2 · 110 |
 
 Le deload est **flexible** : le moteur le repousse d'une semaine si tout le bloc s'est passé sans signal de fatigue, ou l'avance si la fatigue monte (§7.7 et §12 de la spec).
 
@@ -215,9 +215,9 @@ Le deload est **flexible** : le moteur le repousse d'une semaine si tout le bloc
 
 | | Squat | Bench | Deadlift |
 |---|---|---|---|
-| Ouverture | 155 | 105 | 165 |
-| 2e essai | 165 | 112,5 | 175 |
-| 3e prévu | 172,5 | 115 | 182,5 |
+| Ouverture | 155 | 105 | 160 |
+| 2e essai | 165 | 112,5 | 170 |
+| 3e prévu | 172,5 | 115 | 177,5 |
 
 #### RÉAL 1 (J-33 → J-28) : singles @ 8
 
@@ -226,12 +226,12 @@ Le deload est **flexible** : le moteur le repousse d'une semaine si tout le bloc
 | Lun (J-33) | Squat compétition · volume | 1 × 3 @ RPE 7 + 1 × 3 @ RPE 6 | 142,5 kg → 135 kg |
 |  | Bench compétition · volume | 1 × 3 @ RPE 7 + 1 × 3 @ RPE 6 | 97,5 kg → 92,5 kg |
 | Mar (J-32) | Bench 2ct (pause 2 s) · modéré | 1 × 3 @ RPE 7 + 1 × 3 @ RPE 6 | 92,5 kg → 87,5 kg |
-| Mer (J-31) | Deadlift compétition · lourd | 1 × 1 @ RPE 8 + 2 × 3 @ RPE 7 | 165 kg → 147,5 kg |
+| Mer (J-31) | Deadlift compétition · lourd | 1 × 1 @ RPE 8 + 2 × 3 @ RPE 7 | 162,5 kg → 145 kg |
 |  | Squat pausé 2 s · technique | 2 × 2 @ RPE 6 | 125 kg |
 | Jeu (J-30) | Bench compétition · technique | 2 × 2 @ RPE 6 (commandes) | 97,5 kg |
 | Sam (J-28) | Squat compétition · lourd | 1 × 1 @ RPE 8 + 2 × 3 @ RPE 7 | 157,5 kg → 140 kg |
 |  | Bench compétition · lourd | 1 × 1 @ RPE 8 + 2 × 3 @ RPE 7 | 105 kg → 92,5 kg |
-|  | Deadlift pausé (sous les genoux) · technique | 2 × 2 @ RPE 6 | 125 kg |
+|  | Deadlift pausé (sous les genoux) · technique | 2 × 2 @ RPE 6 | 122,5 kg |
 
 #### RÉAL 2 (J-26 → J-21) : mock meet
 
@@ -240,12 +240,12 @@ Le deload est **flexible** : le moteur le repousse d'une semaine si tout le bloc
 | Lun (J-26) | Squat compétition · volume | 1 × 3 @ RPE 7 + 1 × 3 @ RPE 6 | 142,5 kg → 135 kg |
 |  | Bench compétition · volume | 1 × 3 @ RPE 7 + 1 × 3 @ RPE 6 | 97,5 kg → 92,5 kg |
 | Mar (J-25) | Bench 2ct (pause 2 s) · modéré | 1 × 3 @ RPE 7 + 1 × 3 @ RPE 6 | 92,5 kg → 87,5 kg |
-| Mer (J-24) | Deadlift compétition · modéré | 2 × 2 @ RPE 7 | 155 kg |
+| Mer (J-24) | Deadlift compétition · modéré | 2 × 2 @ RPE 7 | 150 kg |
 |  | Squat pausé 2 s · technique | 2 × 2 @ RPE 6 | 125 kg |
 | Jeu (J-23) | Bench compétition · technique | 2 × 2 @ RPE 6 (commandes) | 97,5 kg |
 | Sam (J-21) | Squat compétition · mock meet | Ouverture (RPE ≈ 7), puis 2e essai (RPE ≤ 9) | 155 kg → 162,5 kg |
 |  | Bench compétition · mock meet | Ouverture (RPE ≈ 7), puis 2e essai (RPE ≤ 9) | 105 kg → 110 kg |
-|  | Deadlift compétition · mock meet | Ouverture (RPE ≈ 7), puis 2e essai (RPE ≤ 9) | 165 kg → 172,5 kg |
+|  | Deadlift compétition · mock meet | Ouverture (RPE ≈ 7), puis 2e essai (RPE ≤ 9) | 160 kg → 167,5 kg |
 
 > Au mock meet, le 2e essai est plafonné à un single @ 9 (l'athlète n'est pas encore affûté). Le mercredi, le deadlift reste modéré, car le mock du samedi contient le deadlift lourd.
 
@@ -256,7 +256,7 @@ Le deload est **flexible** : le moteur le repousse d'une semaine si tout le bloc
 | Lun (J-19) | Squat compétition · volume | 2 × 3 @ RPE 6,5 | 140 kg |
 |  | Bench compétition · volume | 1 × 3 @ RPE 7 + 1 × 3 @ RPE 6 | 97,5 kg → 92,5 kg |
 | Mar (J-18) | Bench 2ct (pause 2 s) · modéré | 1 × 3 @ RPE 7 + 1 × 3 @ RPE 6 | 92,5 kg → 87,5 kg |
-| Mer (J-17) | Deadlift compétition · modéré | 2 × 3 @ RPE 7 | 150 kg |
+| Mer (J-17) | Deadlift compétition · modéré | 2 × 3 @ RPE 7 | 147,5 kg |
 |  | Squat pausé 2 s · technique | 2 × 2 @ RPE 6 | 125 kg |
 | Jeu (J-16) | Bench compétition · technique | 2 × 2 @ RPE 6 (commandes) | 97,5 kg |
 | Sam (J-14) | Squat compétition · lourd | 1 × 1 @ RPE 8,5 + 1 × 3 @ RPE 7 | 160 kg → 140 kg |
@@ -269,7 +269,7 @@ Le deload est **flexible** : le moteur le repousse d'une semaine si tout le bloc
 | Lun (J-12) | Squat compétition · volume | 2 × 2 @ RPE 6,5 | 145 kg |
 |  | Bench compétition · volume | 2 × 2 @ RPE 7 | 100 kg |
 | Mar (J-11) | Bench 2ct (pause 2 s) · modéré | 2 × 2 @ RPE 6,5 | 92,5 kg |
-| Mer (J-10) | Deadlift compétition · ouverture | 1 × 1 à l'ouverture (RPE ≤ 7) + 1 × 2 à −10 % | 165 kg → 147,5 kg |
+| Mer (J-10) | Deadlift compétition · ouverture | 1 × 1 à l'ouverture (RPE ≤ 7) + 1 × 2 à −10 % | 160 kg → 145 kg |
 | Jeu (J-9) | Bench compétition · technique | 2 × 2 @ RPE 6 | 97,5 kg |
 | Sam (J-7) | Squat compétition · ouverture | 1 × 1 à l'ouverture (RPE ≤ 7) + 1 × 2 à −10 % | 155 kg → 140 kg |
 |  | Bench compétition · ouverture | 1 × 1 à l'ouverture (RPE ≤ 7) + 1 × 2 à −10 % | 105 kg → 95 kg |
@@ -285,7 +285,7 @@ Le deload est **flexible** : le moteur le repousse d'une semaine si tout le bloc
 | Mar (J-4) | **Repos** | | |
 | Mer (J-3) | Squat compétition · technique | 1 × 2 à 75 % de l'ouverture | 115 kg |
 |  | Bench compétition · technique | 2 × 1 à 85 % de l'ouverture (commandes) | 87,5 kg |
-|  | Deadlift compétition · technique | 1 × 2 à 70 % de l'ouverture (optionnel) | 115 kg |
+|  | Deadlift compétition · technique | 1 × 2 à 70 % de l'ouverture (optionnel) | 110 kg |
 | Jeu (J-2) | Bench compétition · technique | 2 × 1 à 75 % de l'ouverture (optionnel) | 77,5 kg |
 | Sam (J) | **Compétition** | | |
 
@@ -346,15 +346,18 @@ La phase **module** le programme, elle ne le restructure pas : mêmes templates,
 
 ### Ce que fait l'athlète
 
-Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète tape **✓** quand c'est fait. Sur le top set, quatre boutons, sans choix présélectionné : **comme prévu**, **plus facile**, **plus dur**, **raté**. C'est un seul geste, et c'est lui qui permet au moteur de suivre et d'apprendre ta progression. On ne demande pas de RPE chiffré : estimer ses répétitions en réserve est plus fiable près de l'échec et sur les charges lourdes, donc sur le top set, pas sur les back-offs. Après 6 top sets de suite « comme prévu » sur un lift, l'app rappelle à quoi servent les autres boutons.
+Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète tape **✓** quand c'est fait. Sur le top set, quatre boutons, sans choix présélectionné : **comme prévu**, **plus facile**, **plus dur**, **raté**. C'est un seul geste, et c'est lui qui permet au moteur de suivre et d'apprendre ta progression. Après « plus facile » ou « plus dur », l'app propose **« de combien ? »** (facultatif, v0.5) : 1, 2, 3 reps ou plus en réserve de plus, ou 1 de moins / à la limite. Sans réponse, l'écart compte pour 1. Plus l'écart est grand, plus l'e1RM se recale vite : c'est le levier principal quand c'est trop simple. On ne demande pas de RPE chiffré : estimer ses répétitions en réserve est plus fiable près de l'échec et sur les charges lourdes, donc sur le top set, pas sur les back-offs. Après 6 top sets de suite « comme prévu » sur un lift, l'app rappelle à quoi servent les autres boutons.
 
 **Exemple** : squat du samedi, accumulation S1, top set 5 @ 7 à **132,5 kg**, puis 3 back-offs prévues à 125 kg.
 
 | Validation du top set | RPE retenu | e1RM du jour | Back-offs | e1RM après la séance |
 |---|---|---|---|---|
 | ✓ Comme prévu | 7 | 168,6 | 3 × 5 à 125 kg | 170 (prédiction confirmée) |
-| ↑ Plus facile | 6 | 173,9 | 3 × 5 à 130 kg (plus lourdes, jamais de série en plus) | 171,6 (α = 0,4) |
-| ↓ Plus dur | 8 | 163,4 | 2 × 5 à 122,5 kg (une back-off de moins) | 167,4 (α = 0,4) |
+| ↑ Plus facile · 1 rep de plus en réserve (par défaut) | 6 | 173,9 | 3 × 5 à 130 kg (plus lourdes, jamais de série en plus) | 171,6 (α = 0,4) |
+| ↑ Plus facile · 2 reps de plus | 5 | 179,3 | 3 × 5 à 130 kg (plus lourdes, jamais de série en plus) | 173,7 (α = 0,4) |
+| ↑ Plus facile · 3 ou plus | 4 | 187,4 | 3 × 5 à 130 kg (plus lourdes, jamais de série en plus) | 177 (α = 0,4, écart > 8 % confirmé par ta réponse) |
+| ↓ Plus dur · 1 rep de moins en réserve (par défaut) | 8 | 163,4 | 2 × 5 à 122,5 kg (une back-off de moins) | 167,4 (α = 0,4) |
+| ↓ Plus dur · à la limite | 9 | 158,3 | 2 × 5 à 117,5 kg (une back-off de moins) | 165,3 (α = 0,4) |
 | ✗ Raté (4 reps) | 10 | 148,5 | arrêt, ou 1 × 5 à −10 % (120 kg) | 166,8 (α = 0,15, écart > 8 % : confirmation demandée) |
 
 ### Ce que fait l'app, sans rien demander
@@ -367,8 +370,8 @@ Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète t
 | Après le top set | Back-offs recalculées depuis le top set validé |
 | Fin de séance | e1RM mis à jour ; double progression du renforcement |
 | Fin de semaine | Signaux de fatigue analysés : RPE allégé, séries retirées ou deload avancé |
-| Fin de bloc | Deload repoussé ou avancé |
-| Fin de cycle | Bilan d'un single de contrôle au suivant : vitesse de progression apprise, volume adaptatif (±1 série), rotation des variantes, proposition de diet break ou de changement de phase |
+| Fin de bloc | Deload repoussé d'une semaine si tout va bien (une fois par cycle, v0.5), ou avancé si la fatigue monte |
+| Fin de cycle | Bilan d'un single de contrôle au suivant : vitesse de progression apprise (pas au premier bilan), volume adaptatif (±1 série), rotation des variantes, proposition de diet break ou de changement de phase |
 | Compétition | Plan à rebours, ouvertures, 2e et 3e essais recalculés en direct |
 
 **Progression prévue.** Chaque semaine de charge, l'app prévoit une petite progression : **+0,2 % au maintien** pour un intermédiaire (+0,25 % en surplus, +0,1 % en sèche, 0 en déficit agressif). Les boutons « plus facile », « plus dur » et « raté » corrigent cette prévision chaque semaine, et le bilan de cycle apprend ta vraie vitesse, lift par lift (facteur de 0 à 2) : si tu progresses vite, tes charges montent plus vite. Vitesses réalistes, projections et simulations : [progression.md](./progression.md).

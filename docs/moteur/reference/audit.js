@@ -216,6 +216,133 @@ function runAudit() {
     check('BLOCS', 'Prépa de 16 semaines : l\'intensité du squat Lourd monte et le volume baisse à chaque bloc (ACC → TRANS → INT → RÉAL)', n, f, ex);
   }
 
+  // ---------- 8. Lift prioritaire (§6.4) : +1 série par semaine sur le lift, dans toutes les phases et tous les blocs
+  {
+    let n = 0, f = 0, ex = null, v04Void = 0;
+    const E = PROFILES[1].E;
+    PHASES.forEach((phase) => TPLS.forEach((tpl) => [['ACC', 3], ['ACC', 5], ['ACC', 6], ['TRANS', 3], ['INT', 3], ['INT', 4]].forEach(([block, L]) => {
+      const aggrs = phase === 'deficit' ? [false, true] : [false];
+      P.LIFTS.forEach((lift) => OFFSETS.forEach((off) => aggrs.forEach((aggressive) => {
+        n++;
+        const base = { aggressive, volumeOffset: { squat: off, bench: off, deadlift: off } };
+        const wk = (mods) => P.weeklySets(P.weekSessions({ plan: [{ block, k: 1, L }], w: 0, tpl, phase, E, mods }))[lift];
+        const without = wk(base), withP = wk(Object.assign({ priorityLift: lift }, base));
+        // Plafond atteint partout : tous les créneaux du lift sont déjà à 4 séries
+        const items = P.weekSessions({ plan: [{ block, k: 1, L }], w: 0, tpl, phase, E, mods: base }).flatMap((s) => s.items).filter((it) => it.lift === lift);
+        const full = items.every((it) => it.lines.reduce((a, l) => a + l.n, 0) >= 4);
+        if (withP - without !== (full ? 0 : 1)) { f++; if (!ex) ex = `${phase} ${tpl} j ${block}${L} ${lift} offset ${off}${aggressive ? ' agressif' : ''} : ${without} → ${withP}`; }
+        // Règle de la v0.4 : +1 sur le Lourd seulement, perdu si le Lourd est déjà à 4
+        const heavy = items.find((it) => it.role === 'heavy');
+        if (heavy && heavy.lines.reduce((a, l) => a + l.n, 0) >= 4) v04Void++;
+      })));
+    })));
+    check('PRIORITE', 'Lift prioritaire : exactement +1 série par semaine sur le lift (sauf si tous ses créneaux sont déjà à 4)', n, f, ex);
+    out.priorityV04Void = { n, void: v04Void };
+  }
+
+  // ---------- 9. Deload repoussé (§7.7) : jamais hors d'INV-08, une fois par cycle, jamais en prépa ni en déficit agressif
+  {
+    let n = 0, f = 0, ex = null, pushable = 0;
+    const fail = (msg) => { f++; if (!ex) ex = msg; };
+    const good = { scores: [0, 0, 0], drift: -0.25, readiness: 0, e1rmDrop: false };
+    PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => CALIBS.forEach((cal) => {
+      const plan = P.buildPlan(Object.assign({ goal: 'offseason', phase, level }, cal));
+      plan.forEach((wk, w) => {
+        if (!P.pushTarget(plan, w)) return;
+        n++;
+        const tag = `${phase} ${level} ${tpl} j ${JSON.stringify(cal)} S${w + 1}`;
+        const d = P.canPushDeload(Object.assign({ plan, w, phase }, good));
+        const forced = P.pushDeload(plan, w);
+        const r = P.validatePlan({ plan: forced, tpl, phase, E: PROFILES[1].E });
+        const inv08 = r.errors.some((e) => e.id === 'INV-08');
+        if (d.ok) {
+          pushable++;
+          if (r.errors.length) fail(`${tag} : ${r.errors[0].id} ${r.errors[0].msg}`);
+          if (forced.length !== plan.length + 1) fail(`${tag} : ${forced.length} semaines`);
+          const again = forced.findIndex((x, i) => i > w && P.pushTarget(forced, i));
+          if (again >= 0 && P.canPushDeload(Object.assign({ plan: forced, w: again, phase }, good)).ok) fail(`${tag} : repoussé deux fois dans le cycle`);
+          if (phase === 'deficit' && P.canPushDeload(Object.assign({ plan, w, phase, aggressive: true }, good)).ok) fail(`${tag} : repoussé en déficit agressif`);
+        } else if (!inv08) fail(`${tag} : refusé sans raison (${d.reason})`);
+      });
+    }))));
+    PHASES.forEach((phase) => {
+      n++;
+      const plan = P.buildPlan({ goal: 'comp16', phase, level: 'intermediate' });
+      if (plan.some((wk, w) => P.pushTarget(plan, w) && P.canPushDeload(Object.assign({ plan, w, phase }, good)).ok)) fail(`prépa ${phase} : deload repoussé`);
+    });
+    check('DELOAD-REPOUSSE', 'Deload repoussé : plan valide (INV-08, INV-09), une seule fois par cycle, refusé en prépa et en déficit agressif, refusé seulement si INV-08 l\'interdit', n, f, ex);
+    out.pushStats = { n, pushable };
+  }
+
+  // ---------- 10. Planificateur avec compétition (§7.5) : toutes les durées, toutes les phases, tous les niveaux
+  {
+    let n = 0, f = 0, ex = null, v04Fail = [];
+    for (let W = 2; W <= 60; W++) PHASES.forEach((phase) => LEVELS.forEach((level) => {
+      const plan = P.buildPlan({ goal: 'comp', weeks: W, phase, level });
+      TPLS.forEach((tpl) => {
+        n++;
+        const r = P.validatePlan({ plan, tpl, phase, E: PROFILES[1].E });
+        if (plan.length !== W || plan.some((x) => x.added) || r.errors.length) { f++; if (!ex) ex = `W${W} ${phase} ${level} ${tpl} j : ${plan.length} sem., ${r.errors.map((e) => e.id).join(' ')}`; }
+      });
+      if (level === 'intermediate') {
+        const old = P.buildPlan({ goal: 'comp', weeks: W, phase, level, plannerMode: 'proportional' });
+        const r = P.validatePlan({ plan: old, tpl: 5, phase, E: PROFILES[1].E });
+        if (old.some((x) => x.added) || r.errors.length) v04Fail.push(`${W} (${phase})`);
+      }
+    }));
+    check('PLANIFICATEUR', 'Planificateur, de 2 à 60 semaines : durée exacte, sans semaine ajoutée, sans erreur du validateur (3 phases × 3 niveaux × 3 templates)', n, f, ex);
+    out.plannerV04Fail = v04Fail;
+  }
+
+  // ---------- 11. « De combien ? » et ratios des variantes (§10.5, §11.4)
+  {
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; };
+    const E = PROFILES[1].E;
+    PHASES.forEach((phase) => [['ACC', 3], ['ACC', 6], ['TRANS', 3], ['INT', 2], ['INT', 4]].forEach(([block, L]) => {
+      for (let k = 1; k <= L; k++) Object.keys(P.EXERCISES).forEach((exId) => ROLES_TOP.forEach((role) => {
+        const l = P.loadingSlot(exId, role, { block, k, L }, phase, E, { inc: 2.5, buffer: 0.02, delta: 1 })[0];
+        const e = P.e1rmOf(exId, E);
+        // Un écart plus grand fait bouger plus, sauf quand le RPE implicite est déjà à sa borne (4 ou 10) : il ne change plus.
+        // Vérifié sans validation précédente et en tendance (même sens que la précédente), en séance normale et en calibration.
+        const more = (a, b, ga, gb, st) => (P.implicitRpe(st, l.rpe, ga) === P.implicitRpe(st, l.rpe, gb) ? Math.abs(a - b) < 1e-9 : (st === 'easier' ? b > a : b < a));
+        [false, true].forEach((trend) => ['standard', 'calib'].forEach((kind) => {
+          const up = [1, 2, 3].map((g) => { const o = P.observeTopSet(l, 'easier', null, g); return P.updateE1rm(e, o.e1rm, 'easier', kind, trend ? 'easier' : null, { explicit: g >= 2 }).value; });
+          const down = [1, 2].map((g) => { const o = P.observeTopSet(l, 'harder', null, g); return P.updateE1rm(e, o.e1rm, 'harder', kind, trend ? 'harder' : null, { explicit: g >= 2 }).value; });
+          n++;
+          if (!(e < up[0] && more(up[0], up[1], 1, 2, 'easier') && more(up[1], up[2], 2, 3, 'easier') && down[0] < e && more(down[0], down[1], 1, 2, 'harder'))) fail(`${phase} ${block}${L} S${k} ${exId} ${role} ${kind}${trend ? ' tendance' : ''}`);
+        }));
+        // Variantes : l'e1RM du lift bouge de 50 % de l'écart de la variante, dans le sens du bouton ; avec un mouvement de
+        // compétition récent, le ratio bouge aussi dans ce sens (ou reste à la borne de sa plage), sans en sortir
+        if (exId === P.EXERCISES[exId].lift) return;
+        ['easier', 'harder', 'failed'].forEach((status) => [1, 3].forEach((gap) => {
+          n++;
+          const lift = P.EXERCISES[exId].lift, rg = P.EXERCISES[exId].range, r0 = P.EXERCISES[exId].ratio, d = P.direction(status);
+          const a = P.applyTopSet({ E, ratios: {}, prev: {}, lastComp: { [lift]: 0 } }, { exId, line: l, status, gap, day: 3 });
+          const b = P.applyTopSet({ E, ratios: {}, prev: {}, lastComp: {} }, { exId, line: l, status, gap, day: 3 });
+          const r = a.st.ratios[exId];
+          const rOk = r >= rg[0] - 1e-12 && r <= rg[1] + 1e-12 && (Math.sign(r - r0) === d || r === rg[d > 0 ? 1 : 0]);
+          const eOk = Math.sign(a.st.E[lift] - E[lift]) === d && Math.abs(a.st.E[lift] - b.st.E[lift]) < 1e-9;
+          if (a.mode !== 'transfer+ratio' || b.mode !== 'transfer' || b.st.ratios[exId] !== undefined || !rOk || !eOk) fail(`${exId} ${status} ${gap} : ${a.mode} ${r} ${a.st.E[lift]} ${b.st.E[lift]}`);
+        }));
+      }));
+    }));
+    check('DE-COMBIEN', '« De combien ? » : plus l\'écart déclaré est grand, plus l\'e1RM bouge, dans le bon sens, y compris en tendance et en calibration ; variantes : 50 % vers le lift, ratio corrigé dans sa plage et dans le bon sens', n, f, ex);
+  }
+
+  // ---------- 12. Premier bilan (§12.3) : n'apprend jamais la vitesse, ne fait que retirer une série si la fatigue est haute
+  {
+    let n = 0, f = 0, ex = null;
+    LEVELS.forEach((level) => PHASES.forEach((phase) => [0.85, 0.95, 1, 1.05, 1.15].forEach((ratio) => [0, 0.5].forEach((fi) => {
+      n++;
+      const E0 = PROFILES[1].E, E1 = {}; P.LIFTS.forEach((l) => { E1[l] = E0[l] * ratio; });
+      const r = P.cycleReview({ first: true, E0, E1, loadingWeeks: 9, level, phase, fatigueIndex: fi, state: { multiplier: { squat: 1.2, bench: 1.2, deadlift: 1.2 } } });
+      const ok = P.LIFTS.every((l) => r.multiplier[l] === 1.2 && r.lifts[l].decision === (fi >= P.REVIEW.fatigueHigh ? 'remove_set' : 'keep'));
+      if (!ok) { f++; if (!ex) ex = `${level} ${phase} ΔE ${ratio} FI ${fi}`; }
+    }))));
+    check('PREMIER-BILAN', 'Premier bilan : facteur appris inchangé, aucune série ajoutée, une série retirée seulement si la fatigue est haute', n, f, ex);
+  }
+
   out.ms = Date.now() - t0;
   out.hardErrors = Object.values(out.errors).reduce((a, b) => a + b.count, 0) + out.checks.reduce((a, c) => a + c.failures, 0);
   return out;
@@ -231,7 +358,11 @@ if (require.main === module) {
   });
   Object.keys(r.errors).filter((id) => !/^INV-|^48H$/.test(id)).forEach((id) => console.log(`  ${id} ÉCHEC × ${r.errors[id].count} — ${r.errors[id].example}`));
   console.log('\nContrôles de cohérence :');
-  r.checks.forEach((c) => console.log(`  ${c.id.padEnd(11)} ${c.failures ? 'ÉCHEC × ' + c.failures + ' / ' + c.n + ' — ' + c.example : 'OK (' + c.n + ')'} · ${c.label}`));
+  r.checks.forEach((c) => console.log(`  ${c.id.padEnd(15)} ${c.failures ? 'ÉCHEC × ' + c.failures + ' / ' + c.n + ' — ' + c.example : 'OK (' + c.n + ')'} · ${c.label}`));
+  console.log('\nComparaison avec la v0.4 :');
+  console.log(`  Lift prioritaire : la règle de la v0.4 (+1 sur le Lourd seulement) était sans effet sur les principaux dans ${r.priorityV04Void.void} cas sur ${r.priorityV04Void.n}`);
+  console.log(`  Planificateur de la v0.4 (répartition puis bornes) : plan invalide ou semaines CALIB ajoutées pour W = ${r.plannerV04Fail.join(', ') || 'aucun'}`);
+  console.log(`  Deload repoussé : possible (si tout va bien) à ${r.pushStats.pushable} fins de bloc sur ${r.pushStats.n} ; les autres sont refusées par INV-08`);
   console.log('\nRègles souples (avertissements), sans modulateur (tous profils, incréments et options de calibration) :');
   const dw = Object.keys(r.defaultWarnings);
   if (!dw.length) console.log('  aucun');

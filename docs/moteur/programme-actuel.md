@@ -1,6 +1,6 @@
 # Programme en cours : sèche, sans compétition
 
-> Calculé avec le [moteur de référence](./reference/README.md) (spécification v0.4) et tes réponses. Les charges sont **indicatives** : l'app les recalcule chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3). Celles de ce document supposent que tu valides chaque top set « comme prévu » : le moteur prévoit alors une progression de +0,1 % de ton e1RM par semaine de charge, même en sèche (§11.3). Le cycle 1 est détaillé semaine par semaine. Le cycle 2 reprend la même structure, avec une variante changée.
+> Calculé avec le [moteur de référence](./reference/README.md) (spécification v0.5 ; les charges sont les mêmes qu'avec la v0.4) et tes réponses. Les charges sont **indicatives** : l'app les recalcule chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3). Celles de ce document supposent que tu valides chaque top set « comme prévu » : le moteur prévoit alors une progression de +0,1 % de ton e1RM par semaine de charge, même en sèche (§11.3). Le cycle 1 est détaillé semaine par semaine. Le cycle 2 reprend la même structure, avec une variante changée.
 
 ---
 
@@ -255,7 +255,8 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 - un peu plus de séries (par exemple 10 séries de squat par semaine au lieu de 8) ;
 - 3 séries de renforcement en accumulation ;
 - un RPE qui peut monter jusqu'à 9 en intensification ;
-- une accumulation plus longue (5 semaines pour un intermédiaire).
+- une accumulation plus longue (5 semaines pour un intermédiaire) ;
+- en accumulation, la série en plus du deadlift prioritaire passe sur le deadlift pausé du samedi (4 séries), car le deadlift du mercredi est déjà à 4. Tous les cycles, phase par phase, sont dans [cycles.md](./cycles.md).
 
 ---
 
@@ -313,6 +314,21 @@ Projection à −0,5 %/sem. pendant les semaines de déficit :
 - S2, samedi : le squat est prévu à 5 @ 8 = 137,5 kg, mais tu le notes à **RPE 9**.
 - e1RM du jour = 137,5 / 0,837 = 164,3 → back-off recalculée à 5 @ 7 = **127,5 kg**, et une seule back-off au lieu de 2 (§10.3).
 
+**C'est trop simple**
+
+- S1, samedi : le squat est prévu à 5 @ 7,5 = 135 kg, et tu le trouves beaucoup trop léger. Tape « plus facile », puis réponds à « de combien ? » :
+
+| Ta réponse | RPE retenu | e1RM du squat après la séance | Squat du samedi de S2 (5 @ 8) |
+|---|---|---|---|
+| Comme prévu | 7,5 | 170 (+0,1 % de progression prévue) | 137,5 kg, back-offs 130 kg |
+| Plus facile, 1 rep (ou pas de réponse) | 6,5 | 171,8 | 140 kg, back-offs 132,5 kg |
+| Plus facile, 2 reps | 5,5 | 173,9 | 140 kg, back-offs 132,5 kg |
+| Plus facile, 3 ou plus | 4,5 | 176,7 (écart de +9,8 %, confirmé par ta réponse) | **142,5 kg**, back-offs 135 kg |
+
+- Les back-offs du jour même passent de 127,5 à 132,5 kg : elles restent sous le top set (INV-05), et jamais de série en plus.
+- Si le top set de squat suivant est encore « plus facile », la tendance accélère le recalage (α = 0,6 au lieu de 0,4), même pour un gros écart. Dans les simulations, un e1RM de départ trop bas de 12 % est rattrapé en 3 semaines.
+- Les autres leviers (série témoin, deload repoussé, vitesse apprise) sont dans l'[audit v0.5](./audit-v05.md#7-progresser-plus-vite-quand-cest-trop-simple).
+
 **Single de contrôle en S7**
 
 - Squat prévu : 157,5 kg @ RPE 8.
@@ -328,7 +344,7 @@ Projection à −0,5 %/sem. pendant les semaines de déficit :
 
 **Tout va bien : deload flexible**
 
-- De S9 à S11 : aucun signal de fatigue, forme moyenne bonne, e1RM au moins au niveau attendu.
+- De S9 à S11 : aucun signal de fatigue, top sets comme prévu ou plus faciles, forme moyenne bonne, aucun e1RM en baisse.
 - L'app propose de **repousser le deload de S12 d'une semaine**. S12 reprend alors S11 (squat 5 @ 8,5 = 140 kg), et le deload passe en S13.
 - La limite reste de 4 semaines de charge d'affilée en sèche (INV-08).
 

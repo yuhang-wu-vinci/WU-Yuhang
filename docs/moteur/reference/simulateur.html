@@ -231,6 +231,23 @@ td .d { font-size: 11.5px; color: var(--muted); margin-left: 4px; }
 .review .note { font-size: 12.5px; color: var(--muted); max-width: 90ch; }
 footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-width: 80ch; }
 
+[hidden] { display: none !important; }
+.hint { font-size: 12px; color: var(--muted); }
+.gap { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.gap .q { font-size: 12px; color: var(--muted); }
+.chip.gp { padding: 3px 9px; font-size: 12px; }
+.chip.gp-easy[aria-pressed="true"] { background: var(--good-soft); border-color: var(--good); color: var(--good); }
+.chip.gp-hard[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+.pill.prio { background: var(--accent-soft); color: var(--accent); }
+.pill.muted { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
+.proposal {
+  display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: center; text-align: center;
+  padding: 10px 12px; border-radius: 10px; background: var(--good-soft); border: 1px solid var(--good); font-size: 13.5px;
+}
+.proposal button { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--good); background: var(--surface); color: var(--good); font-weight: 600; font-size: 13px; }
+.proposal button:hover { background: var(--good); color: var(--surface); }
+.ratios { font-size: 12.5px; color: var(--muted); }
+
 @media (max-width: 560px) {
   .week-head { grid-template-columns: 1fr 1fr; }
   .week-title { grid-column: 1 / -1; grid-row: 1; }
@@ -245,9 +262,9 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
 
 <div class="page">
   <header class="masthead">
-    <p class="eyebrow">Moteur de programmation powerlifting · v0.4</p>
+    <p class="eyebrow">Moteur de programmation powerlifting · v0.5</p>
     <h1>Simulateur de blocs</h1>
-    <p class="lede">Chaque charge sort de l'e1RM et des règles du moteur, arrondie à 2,5 kg. Validez les top sets comme dans l'app : les back-offs et l'e1RM se recalculent, et les semaines suivantes en tiennent compte. Sans compétition, le bilan de fin de cycle mesure la progression et apprend la vitesse de chaque lift.</p>
+    <p class="lede">Chaque charge sort de l'e1RM et des règles du moteur, arrondie à 2,5 kg. Validez les top sets comme dans l'app, avec « de combien ? » quand c'est plus facile ou plus dur : les back-offs, l'e1RM et les ratios des variantes se recalculent, et les semaines suivantes en tiennent compte. Sans compétition, le moteur propose de repousser le deload quand tout le bloc s'est bien passé, et le bilan de fin de cycle mesure la progression.</p>
   </header>
 
   <form id="controls" class="controls" novalidate>
@@ -291,7 +308,19 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
       </select>
     </fieldset>
     <fieldset class="field">
-      <legend class="label">Nouvel athlète</legend>
+      <legend class="label">Lift prioritaire</legend>
+      <select id="priority" name="priority">
+        <option value="auto">Automatique (ratios D/S et B/S)</option>
+        <option value="none">Aucun</option>
+        <option value="squat">Squat</option>
+        <option value="bench">Bench</option>
+        <option value="deadlift">Deadlift</option>
+      </select>
+      <p class="hint" id="prio-note"></p>
+    </fieldset>
+    <fieldset class="field">
+      <legend class="label">Démarrage dans l'app</legend>
+      <label class="check" for="first-cycle"><input type="checkbox" id="first-cycle" name="first-cycle"><span>Premier cycle<small>Départ déclaré, pas un single de contrôle : le bilan n'apprend pas la vitesse</small></span></label>
       <label class="check" for="new-athlete"><input type="checkbox" id="new-athlete" name="new-athlete"><span>Mode calibration<small>2 premières semaines de charge : le ressenti pèse plus, α&nbsp;=&nbsp;0,6</small></span></label>
       <label class="check" for="calib-week"><input type="checkbox" id="calib-week" name="calib-week"><span>Semaine d'introduction<small>Seulement si l'e1RM est incertain</small></span></label>
     </fieldset>
@@ -319,6 +348,7 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
       <button type="button" class="nav" id="next">Suivante →</button>
     </div>
     <div class="meta" id="week-meta"></div>
+    <div class="proposal" id="week-push" hidden></div>
     <div class="estrip" id="week-e1rm" aria-live="polite"></div>
     <div class="sessions" id="sessions"></div>
   </section>
@@ -329,6 +359,7 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
       <div class="panel">
         <p class="label">e1RM au début de chaque semaine</p>
         <div class="table-wrap"><table id="e1rm-table"></table></div>
+        <p class="ratios" id="ratios"></p>
       </div>
       <div class="panel">
         <p class="label">Validations qui ont changé l'e1RM</p>
@@ -343,8 +374,8 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
   </section>
 
   <footer>
-    <p>Règles de la spécification v0.4 : table RPE de type RTS ; back-offs à RPE prévu − 1 avec une marge de 2 % ; progression prévue par semaine de charge (<span id="g-values"></span>) ; lissage de l'e1RM avec α = 0,4, porté à 0,6 en calibration, sur les singles et quand deux validations de suite vont dans le même sens, et réduit à 0,15 si l'écart dépasse 8 % ; bilan de cycle du départ au single de contrôle.</p>
-    <p>Simplifications du simulateur : un top set non validé compte comme « comme prévu », alors que dans l'app aucun bouton n'est présélectionné. Une variante (high-bar, 2ct, pausé) met à jour le lift de compétition à 50 %, avec un ratio fixe ; dans l'app, chaque variante garde son propre e1RM. Le simulateur montre un seul cycle : la vitesse apprise et la décision de volume du bilan s'appliqueraient au cycle suivant. Disques par côté calculés pour une barre de 20 kg, sans colliers.</p>
+    <p>Règles de la spécification v0.5 : table RPE de type RTS ; back-offs à RPE prévu − 1 avec une marge de 2 % ; progression prévue par semaine de charge (<span id="g-values"></span>) ; « plus facile » de 1, 2 ou 3 reps et « plus dur » de 1 rep ou « à la limite », 1 sans réponse ; lissage de l'e1RM avec α = 0,4, porté à 0,6 en calibration, sur les singles et quand deux validations de suite vont dans le même sens ; un écart de plus de 8 % passe à α = 0,15, sauf s'il est confirmé par la validation précédente ou par « de combien ? » ; une variante donne la moitié de son écart au lift et, si le mouvement de compétition a une donnée de moins de 14 jours, un quart à son ratio ; lift prioritaire : +1 série sur son premier créneau qui n'est pas à 4 ; deload repoussé d'une semaine si tout le bloc s'est passé sans signal de fatigue, sans top set plus dur en moyenne et sans e1RM en baisse ; bilan de cycle du départ au single de contrôle, sans apprentissage de la vitesse au premier bilan.</p>
+    <p>Simplifications du simulateur : un top set non validé compte comme « comme prévu », alors que dans l'app aucun bouton n'est présélectionné. Pas de readiness, de série témoin ni de suivi du poids : les signaux de fatigue vus ici sont la baisse de l'e1RM (F1), la dérive du RPE (F2) et les échecs (F5). Le simulateur montre un seul cycle : la vitesse apprise et la décision de volume du bilan s'appliqueraient au cycle suivant. Disques par côté calculés pour une barre de 20 kg, sans colliers.</p>
   </footer>
 </div>
 
@@ -354,8 +385,8 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
   'use strict';
   var P = window.PLEngine;
   var OPT = { inc: 2.5, buffer: 0.02, delta: 1 };
-  var STORE_KEY = 'simulateur-blocs-v2';
-  var DEFAULTS = { E: { squat: 170, bench: 115, deadlift: 180 }, phase: 'maintenance', tpl: 5, level: 'intermediate', goal: 'comp16', newAthlete: false, calibWeek: false };
+  var STORE_KEY = 'simulateur-blocs-v3';
+  var DEFAULTS = { E: { squat: 170, bench: 115, deadlift: 175 }, phase: 'deficit', tpl: 5, level: 'intermediate', goal: 'offseason', priority: 'auto', firstCycle: true, newAthlete: false, calibWeek: false };
   var LIFT_NAME = { squat: 'Squat', bench: 'Bench', deadlift: 'Deadlift' };
   var DAY_LONG = { Lun: 'Lundi', Mar: 'Mardi', Mer: 'Mercredi', Jeu: 'Jeudi', Ven: 'Vendredi', Sam: 'Samedi' };
   var STATUS = [
@@ -363,6 +394,9 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
     ['harder', 'Plus dur', 'st-hard'], ['failed', 'Raté', 'st-fail'],
   ];
   var STATUS_LABEL = { as_planned: 'comme prévu', easier: 'plus facile', harder: 'plus dur', failed: 'raté' };
+  // « De combien ? » (§10.5) : facultatif, rien n'est présélectionné ; sans réponse, l'écart vaut 1
+  var GAP_LABEL = { easier: { 1: '1 rep', 2: '2 reps', 3: '3 ou plus' }, harder: { 1: '1 rep', 2: 'À la limite' } };
+  var GAP_TEXT = { easier: { 1: '1 rep de plus en réserve', 2: '2 reps de plus en réserve', 3: '3 reps ou plus en réserve' }, harder: { 1: '1 rep de moins en réserve', 2: 'à la limite' } };
 
   // ---------- État (rejoué à chaque changement : les e1RM se déduisent des validations)
   function valid(s) {
@@ -370,8 +404,9 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
       var i = s.inputs;
       return i && i.E && ['deficit', 'maintenance', 'surplus'].indexOf(i.phase) >= 0 && [3, 4, 5].indexOf(i.tpl) >= 0 &&
         ['intermediate', 'advanced', 'elite'].indexOf(i.level) >= 0 && ['comp16', 'offseason'].indexOf(i.goal) >= 0 &&
+        ['auto', 'none', 'squat', 'bench', 'deadlift'].indexOf(i.priority) >= 0 &&
         ['squat', 'bench', 'deadlift'].every(function (l) { return isFinite(i.E[l]) && i.E[l] >= 20 && i.E[l] <= 600; }) &&
-        s.validations && typeof s.validations === 'object';
+        s.validations && typeof s.validations === 'object' && (s.pushAt == null || isFinite(s.pushAt));
     } catch (e) { return false; }
   }
   function loadState() {
@@ -385,11 +420,14 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
   function saveState() {
     try { window.localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* stockage indisponible : la page marche sans */ }
   }
-  var state = loadState() || { inputs: JSON.parse(JSON.stringify(DEFAULTS)), validations: {}, week: 0 };
+  var state = loadState() || { inputs: JSON.parse(JSON.stringify(DEFAULTS)), validations: {}, week: 0, pushAt: null };
+  if (state.pushAt === undefined) state.pushAt = null;
 
   // ---------- Formats
   function fmt(x) { return (Math.round(x * 100) / 100).toLocaleString('fr-FR', { maximumFractionDigits: 2 }); }
   function fmt1(x) { return x.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+  function fmt2(x) { return x.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function fmt3(x) { return x.toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }); }
   function signed(d) { var r = Math.round(d * 10) / 10; return (r > 0 ? '+' : r < 0 ? '−' : '±') + fmt1(Math.abs(r)); }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
@@ -411,70 +449,99 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
       '<span class="collar"></span></span><span class="platetxt">' + txt + '</span></div>';
   }
 
+  // ---------- Lift prioritaire (§6.4) : ratio hors de sa plage raw (H), le plus éloigné l'emporte, ou choix explicite
+  var RANGE = { ds: [1.05, 1.25], bs: [0.60, 0.75] };
+  function autoPriority(E) {
+    var ds = E.deadlift / E.squat, bs = E.bench / E.squat, c = [];
+    var plage = function (r) { return 'la plage ' + fmt2(r[0]) + '–' + fmt2(r[1]); };
+    if (ds < RANGE.ds[0]) c.push({ lift: 'deadlift', off: RANGE.ds[0] / ds, why: 'D/S = ' + fmt2(ds) + ', sous ' + plage(RANGE.ds) });
+    if (ds > RANGE.ds[1]) c.push({ lift: 'squat', off: ds / RANGE.ds[1], why: 'D/S = ' + fmt2(ds) + ', au-dessus de ' + plage(RANGE.ds) });
+    if (bs < RANGE.bs[0]) c.push({ lift: 'bench', off: RANGE.bs[0] / bs, why: 'B/S = ' + fmt2(bs) + ', sous ' + plage(RANGE.bs) });
+    if (bs > RANGE.bs[1]) c.push({ lift: 'squat', off: bs / RANGE.bs[1], why: 'B/S = ' + fmt2(bs) + ', au-dessus de ' + plage(RANGE.bs) });
+    c.sort(function (a, b) { return b.off - a.off; });
+    return c[0] || { lift: null, why: 'D/S = ' + fmt2(ds) + ' et B/S = ' + fmt2(bs) + ', dans leurs plages' };
+  }
+  function priorityOf(inp) { return inp.priority === 'auto' ? autoPriority(inp.E).lift : inp.priority === 'none' ? null : inp.priority; }
+
   // ---------- Simulation
   function buildPlan(inp) {
     return P.buildPlan({ goal: inp.goal, phase: inp.phase, level: inp.level, calib: inp.calibWeek, newAthlete: inp.newAthlete });
   }
-  function replay(inp, validations) {
+  function sessionsOf(plan, w, inp, st, mods) {
+    return P.weekSessions({ plan: plan, w: w, tpl: inp.tpl, phase: inp.phase, E: st.E, opt: OPT, mods: mods, ratios: st.ratios });
+  }
+  // pushAt : semaine où le deload repoussé a été accepté (§7.7) ; une semaine est alors insérée juste après elle
+  function replay(inp, validations, pushAt) {
     var plan = buildPlan(inp);
-    var E = { squat: inp.E.squat, bench: inp.E.bench, deadlift: inp.E.deadlift };
-    var weeks = [], log = [], prev = {};
-    var g = P.driftFor(inp.level, inp.phase);
+    var mods = { priorityLift: priorityOf(inp) };
+    var st = { E: Object.assign({}, inp.E), ratios: {}, prev: {}, lastComp: {} };
+    var weeks = [], log = [], g = P.driftFor(inp.level, inp.phase);
     // Bilan de cycle (§12.3) : du départ au single de contrôle, sur les prédictions appliquées entre les deux
-    var predictions = 0, loadingWeeks = 0, fatigueWeeks = 0, feedback = { squat: 0, bench: 0, deadlift: 0 }, eControl = null, controlW = null, review = null;
+    var predictions = 0, loadingWeeks = 0, fatigueWeeks = 0, feedback = { squat: 0, bench: 0, deadlift: 0 };
+    var eControl = null, controlW = null, review = null, block = null, pushApplied = false;
     for (var w = 0; w < plan.length; w++) {
-      var before = Object.assign({}, E);
-      var predicted = w > 0 && P.isLoadingWeek(plan[w]);
-      if (w > 0) E = P.predictNextWeek(E, plan[w], inp.level, inp.phase);
-      if (predicted) predictions++;
-      var drift = predicted ? g : 0;
-      var Estart = Object.assign({}, E);
-      var weekGap = 0, weekTops = 0, weekFails = 0;
-      var nDays = P.weekSessions({ plan: plan, w: w, tpl: inp.tpl, phase: inp.phase, E: E, opt: OPT }).length;
-      var days = [];
+      var wk = plan[w];
+      var predicted = w > 0 && P.isLoadingWeek(wk);
+      if (predicted) { st.E = P.predictNextWeek(st.E, wk, inp.level, inp.phase); predictions++; }
+      var Estart = Object.assign({}, st.E);
+      // Bloc de charge en cours, pour le deload repoussé : ses scores de fatigue, la dérive de ses top sets, son e1RM de départ
+      if (!P.isLoadingWeek(wk)) block = null;
+      else if (!block || plan[w - 1].block !== wk.block) block = { E0: Estart, scores: [], gap: 0, tops: 0 };
+      var tops = [], days = [];
+      var nDays = sessionsOf(plan, w, inp, st, mods).length;
       for (var di = 0; di < nDays; di++) {
         // Charges calculées avec l'état le plus récent (§3) : les validations des jours précédents comptent
-        var ses = P.weekSessions({ plan: plan, w: w, tpl: inp.tpl, phase: inp.phase, E: E, opt: OPT })[di];
+        var ses = sessionsOf(plan, w, inp, st, mods)[di];
+        var day = 7 * w + P.DAY_INDEX[ses.day];
         ses.items.forEach(function (it, ii) {
-          var ratio = P.EXERCISES[it.exId].ratio;
-          it.base = E[it.lift] * ratio;
+          it.base = st.E[it.lift] * P.ratioOf(it.exId, st.ratios);
           var t = it.lines[0];
           if (!(t.kind === 'top' || t.kind === 'single')) return;
           var key = w + '|' + ses.day + '|' + ii;
           // Aucun bouton présélectionné dans l'app (§10.5) ; ici, un top set non validé compte comme « comme prévu »
           var v = validations[key] || null, status = v ? v.status : 'as_planned';
-          var obs = P.observeTopSet(t, status, v && v.repsDone);
-          var kind = plan[w].calib ? 'calib' : t.kind === 'single' ? 'control' : 'standard';
-          // Tendance (§11.3) : la validation précédente du même lift entre dans le calcul de α
-          var u = P.updateE1rm(E[it.lift], obs.e1rm / ratio, status, kind, prev[it.lift]);
-          var transfer = ratio === 1 ? 1 : 0.5;
-          var after = E[it.lift] + (u.value - E[it.lift]) * transfer;
-          it.key = key; it.v = v; it.status = status; it.obs = obs;
-          it.weighty = !!(plan[w].calib || t.control);
-          it.upd = { before: E[it.lift], after: after, alpha: u.alpha, dev: u.deviation, transfer: transfer, trend: u.trend };
-          if (it.lines[1] && it.lines[1].kind === 'backoff') it.boAfter = P.backoffAfter(t, it.lines[1], obs, OPT);
-          if (status !== 'as_planned') log.push({ w: w, day: ses.day, name: it.name, lift: it.lift, status: status, upd: it.upd });
-          prev[it.lift] = status;
+          var kind = wk.calib ? 'calib' : t.kind === 'single' ? 'control' : 'standard';
+          var before = st.E[it.lift], r0 = P.ratioOf(it.exId, st.ratios);
+          // Mise à jour du moteur (§10.5, §11.3, §11.4) : tendance, écart confirmé, part de la variante sur le lift et sur son ratio
+          var res = P.applyTopSet(st, { exId: it.exId, line: t, status: status, repsDone: v ? v.repsDone : null, gap: v ? v.gap : null, kind: kind, day: day });
+          st = res.st;
+          it.key = key; it.v = v; it.status = status; it.obs = res.obs;
+          it.weighty = !!(wk.calib || t.control);
+          it.upd = { before: before, after: st.E[it.lift], alpha: res.update.alpha, dev: res.update.deviation, trend: res.update.trend,
+            explicit: res.obs.gap >= 2, mode: res.mode, r0: r0, r1: P.ratioOf(it.exId, st.ratios) };
+          if (it.lines[1] && it.lines[1].kind === 'backoff') it.boAfter = P.backoffAfter(t, it.lines[1], res.obs, OPT);
+          if (status !== 'as_planned') log.push({ w: w, day: ses.day, name: it.name, lift: it.lift, status: status, gap: v ? v.gap : null, upd: it.upd });
           if (status === 'easier' || status === 'harder') feedback[it.lift]++;
-          // Signaux de fatigue visibles par le moteur (§12.1) : dérive du RPE retenu (F2) et échecs (F5)
-          weekGap += obs.rpe - t.rpe; weekTops++; if (status === 'failed') weekFails++;
-          E[it.lift] = after;
+          tops.push({ target: t.rpe, rpe: res.obs.rpe, failed: status === 'failed' });
         });
         days.push(ses);
       }
-      if (P.isLoadingWeek(plan[w])) { loadingWeeks++; if ((weekTops && weekGap / weekTops >= 0.75) || weekFails >= 2) fatigueWeeks++; }
-      if (plan[w].control) { eControl = Object.assign({}, E); controlW = w; }
-      if (plan[w].cycleReview && eControl) {
+      // Signaux de fatigue visibles ici (§12.1) : F1 (e1RM sur 14 jours), F2 (dérive du RPE retenu), F5 (échecs)
+      var ref = w >= 2 ? weeks[w - 2].Eend : inp.E, ch = {};
+      P.LIFTS.forEach(function (l) { ch[l] = st.E[l] / ref[l] - 1; });
+      var score = P.fatigueScore(P.fatigueSignals({ tops: tops, e1rmChange14: ch }, inp.level), inp.phase);
+      if (P.isLoadingWeek(wk)) { loadingWeeks++; if (score > 0) fatigueWeeks++; }
+      if (block) { block.scores.push(score); tops.forEach(function (x) { block.gap += x.rpe - x.target; block.tops++; }); }
+      if (wk.control) { eControl = Object.assign({}, st.E); controlW = w; }
+      if (wk.cycleReview && eControl) {
         var fi = loadingWeeks ? fatigueWeeks / loadingWeeks : 0;
         review = {
-          week: w, controlWeek: controlW, E0: Object.assign({}, inp.E), E1: eControl, predictions: predictions, g: g,
+          week: w, controlWeek: controlW, E0: Object.assign({}, inp.E), E1: eControl, predictions: predictions, g: g, first: inp.firstCycle,
           loadingWeeks: loadingWeeks, fatigueWeeks: fatigueWeeks, feedback: Object.assign({}, feedback),
-          result: P.cycleReview({ E0: inp.E, E1: eControl, loadingWeeks: predictions, level: inp.level, phase: inp.phase, fatigueIndex: fi, signals: feedback }),
+          result: P.cycleReview({ E0: inp.E, E1: eControl, loadingWeeks: predictions, level: inp.level, phase: inp.phase, fatigueIndex: fi, signals: feedback, first: inp.firstCycle }),
         };
       }
-      weeks.push({ wk: plan[w], before: before, Estart: Estart, Eend: Object.assign({}, E), drift: drift, days: days });
+      // Deload repoussé (§7.7) : proposé en fin de bloc (en INT, à l'avant-dernière semaine), une fois par cycle au plus
+      var push = null, tg = P.pushTarget(plan, w);
+      if (tg && block) {
+        var drop = P.LIFTS.some(function (l) { return st.E[l] < block.E0[l] - 1e-9; });
+        var dec = P.canPushDeload({ plan: plan, w: w, phase: inp.phase, scores: block.scores.slice(), drift: block.tops ? block.gap / block.tops : 0, readiness: 0, e1rmDrop: drop });
+        push = { ok: dec.ok, reason: dec.reason, applied: false };
+        if (dec.ok && pushAt === w) { plan = P.pushDeload(plan, w); push.applied = true; pushApplied = true; }
+      }
+      weeks.push({ wk: wk, Estart: Estart, Eend: Object.assign({}, st.E), drift: predicted ? g : 0, days: days, score: score, push: push });
     }
-    return { plan: plan, weeks: weeks, log: log, Efinal: E, g: g, review: review };
+    return { plan: plan, weeks: weeks, log: log, Efinal: st.E, ratios: st.ratios, g: g, review: review, pushApplied: pushApplied, priority: mods.priorityLift };
   }
 
   // ---------- Libellés
@@ -490,6 +557,7 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
     if (wk.peak) return { R1: 'Réalisation · singles @ 8', R2: 'Réalisation · mock meet', R3: 'Réalisation · derniers singles', TAPER: 'Affûtage · ouvertures', COMP: 'Semaine de compétition' }[wk.peak];
     if (wk.block === 'DELOAD') return 'Deload après ' + P.BLOCKS[wk.prevBlock].label.toLowerCase();
     if (wk.block === 'CALIB') return "Semaine d'introduction";
+    if (wk.pushed) return P.BLOCKS[wk.block].label + ' · semaine en plus';
     return P.BLOCKS[wk.block].label + ' · semaine ' + wk.k + ' sur ' + wk.L;
   }
   function planSummary(plan) {
@@ -515,7 +583,12 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
     var i = state.inputs;
     $('e-squat').value = fmt(i.E.squat); $('e-bench').value = fmt(i.E.bench); $('e-deadlift').value = fmt(i.E.deadlift);
     $('ph-' + i.phase).checked = true; $('goal-' + i.goal).checked = true; $('tpl-' + i.tpl).checked = true;
-    $('level').value = i.level; $('new-athlete').checked = i.newAthlete; $('calib-week').checked = i.calibWeek;
+    $('level').value = i.level; $('priority').value = i.priority;
+    $('first-cycle').checked = i.firstCycle !== false; $('new-athlete').checked = i.newAthlete; $('calib-week').checked = i.calibWeek;
+    var a = autoPriority(i.E);
+    $('prio-note').textContent = i.priority === 'auto'
+      ? a.why + (a.lift ? ' : ' + LIFT_NAME[a.lift].toLowerCase() + ' prioritaire.' : ' : aucun lift prioritaire.')
+      : 'La détection automatique choisirait : ' + (a.lift ? LIFT_NAME[a.lift].toLowerCase() : 'aucun') + ' (' + a.why + ').';
   }
   function readForm() {
     var i = state.inputs;
@@ -529,6 +602,8 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
       goal: form.querySelector('input[name="goal"]:checked').value,
       tpl: +form.querySelector('input[name="tpl"]:checked').value,
       level: $('level').value,
+      priority: $('priority').value,
+      firstCycle: $('first-cycle').checked,
       newAthlete: $('new-athlete').checked,
       calibWeek: $('calib-week').checked,
     };
@@ -539,30 +614,55 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
     $('strip').innerHTML = sim.plan.map(function (wk, w) {
       // Semaines de pic : le samedi de la semaine, en J-x
       var sub = wk.peak ? { R1: 'J-28', R2: 'J-21', R3: 'J-14', TAPER: 'J-7', COMP: 'J' }[wk.peak]
-        : wk.block === 'DELOAD' || wk.block === 'CALIB' ? '' : wk.k + '/' + wk.L;
+        : wk.block === 'DELOAD' || wk.block === 'CALIB' ? '' : wk.pushed ? '+1' : wk.k + '/' + wk.L;
       return '<li><button type="button" class="wk ' + blockClass(wk) + '" data-week="' + w + '" aria-current="' + (w === state.week) + '" aria-label="Semaine ' + (w + 1) + ' : ' + esc(weekName(wk)) + '"><b>' + (w + 1) + '</b><span>' + weekShort(wk) + '</span>' + (sub ? '<span>' + sub + '</span>' : '') + '</button></li>';
     }).join('');
   }
 
+  // Où va la série du lift prioritaire cette semaine (§6.4) : séries des principaux avec et sans la priorité
+  function setsOf(it) { return it.lines.reduce(function (a, l) { return a + l.n; }, 0); }
+  function priorityEffect(W, w) {
+    if (!sim.priority || !P.isLoadingWeek(W.wk)) return null;
+    var inp = state.inputs;
+    var base = P.weekSessions({ plan: sim.plan, w: w, tpl: inp.tpl, phase: inp.phase, E: W.Estart, opt: OPT, mods: {} });
+    var where = [];
+    W.days.forEach(function (ses, di) {
+      ses.items.forEach(function (it, ii) { if (setsOf(it) > setsOf(base[di].items[ii])) where.push(DAY_LONG[ses.day] + ', ' + it.name.toLowerCase()); });
+    });
+    return { lift: sim.priority, where: where };
+  }
+
   function renderWeek() {
-    var W = sim.weeks[state.week], wk = W.wk;
+    var W = sim.weeks[state.week], wk = W.wk, inp = state.inputs;
     $('week-title').innerHTML = '<p class="label">Semaine ' + (state.week + 1) + ' sur ' + sim.plan.length + '</p><h2>' + esc(weekName(wk)) + '</h2>';
     $('prev').disabled = state.week === 0; $('next').disabled = state.week === sim.plan.length - 1;
     var meta = [];
     if (P.isLoadingWeek(wk) || wk.block === 'CALIB') {
-      var r = function (role) { return fmt(P.rpeFor(role, wk.block, wk.k, wk.L, state.inputs.phase)); };
+      var r = function (role) { return fmt(P.rpeFor(role, wk.block, wk.k, wk.L, inp.phase)); };
       meta.push('<span class="pill">RPE du top set : Lourd ' + r('heavy') + ' · Volume et Modéré ' + r('volume') + ' · Technique ' + r('technique') + '</span>');
     }
+    if (wk.pushed) meta.push('<span class="pill drift">Deload repoussé : la semaine au plafond du bloc est refaite, au même RPE</span>');
+    var pe = priorityEffect(W, state.week);
+    if (pe) meta.push('<span class="pill prio">' + LIFT_NAME[pe.lift] + ' prioritaire : ' + (pe.where.length ? '+1 série, ' + esc(pe.where.join(' ; ')) : 'sans effet sur les principaux cette semaine, ses créneaux sont à 4 séries') + '</span>');
     if (wk.block === 'DELOAD') meta.push('<span class="pill">2 × (reps du bloc − 2) à 90 % des charges prévues la semaine précédente</span>');
     if (wk.calib) meta.push('<span class="pill calib">Mode calibration : le ressenti pèse plus, α = 0,6</span>');
     if (wk.control) meta.push('<span class="pill">Single de contrôle @ 8 sur les créneaux Lourd</span>');
     if (wk.cycleReview) meta.push('<span class="pill">Fin de cycle : bilan (voir le journal) et rotation des variantes</span>');
     if (W.drift > 0) meta.push('<span class="pill drift">Progression prévue appliquée : +' + fmt(W.drift * 100) + ' %</span>');
+    if (W.push && !W.push.ok) meta.push('<span class="pill muted">Deload non repoussable (' + esc(W.push.reason) + ')</span>');
     if (wk.peak) {
-      var a = P.attempts(W.Estart, state.inputs.phase, OPT);
+      var a = P.attempts(W.Estart, inp.phase, OPT);
       meta.push('<span class="pill peak">Compétition un samedi · tentatives S ' + fmt(a.squat.opener) + ' / ' + fmt(a.squat.second) + ' / ' + fmt(a.squat.third) + ' · B ' + fmt(a.bench.opener) + ' / ' + fmt(a.bench.second) + ' / ' + fmt(a.bench.third) + ' · D ' + fmt(a.deadlift.opener) + ' / ' + fmt(a.deadlift.second) + ' / ' + fmt(a.deadlift.third) + '</span>');
     }
     $('week-meta').innerHTML = meta.join('');
+    // Proposition du deload repoussé, avec son bouton (dans l'app, l'athlète accepte ou non)
+    var box = $('week-push'), p = W.push;
+    if (p && p.ok) {
+      box.hidden = false;
+      box.innerHTML = p.applied
+        ? '<span>Deload repoussé : la semaine ' + (state.week + 2) + ' refait la semaine au plafond du bloc, au même RPE, puis vient le deload.</span><button type="button" data-push="cancel">Annuler</button>'
+        : '<span>Le moteur propose de repousser le deload d\'une semaine : ' + esc(p.reason) + '.</span><button type="button" data-push="accept">Repousser le deload</button>';
+    } else { box.hidden = true; box.innerHTML = ''; }
     $('week-e1rm').innerHTML = ['squat', 'bench', 'deadlift'].map(function (l) {
       var d = W.Eend[l] - W.Estart[l];
       return '<span>' + LIFT_NAME[l] + ' <strong class="num">' + fmt1(W.Estart[l]) + '</strong>' + (Math.abs(d) >= 0.05 ? ' → <strong class="num">' + fmt1(W.Eend[l]) + '</strong> (' + signed(d) + ')' : '') + '</span>';
@@ -619,6 +719,15 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
     var chips = STATUS.map(function (s) {
       return '<button type="button" class="chip ' + s[2] + '" data-key="' + it.key + '" data-status="' + s[0] + '" aria-pressed="' + (st === s[0]) + '">' + s[1] + '</button>';
     }).join('');
+    // « De combien ? » sous le bouton tapé, sans présélection
+    var gap = '';
+    if (st === 'easier' || st === 'harder') {
+      var cur = it.v.gap == null ? null : it.v.gap;
+      gap = '<div class="gap" role="group" aria-label="De combien ?"><span class="q">De combien ?</span>' +
+        P.GAP[st].map(function (n) {
+          return '<button type="button" class="chip gp ' + (st === 'easier' ? 'gp-easy' : 'gp-hard') + '" data-key="' + it.key + '" data-gap="' + n + '" aria-pressed="' + (cur === n) + '">' + GAP_LABEL[st][n] + '</button>';
+        }).join('') + (cur == null ? '<span class="q">Sans réponse : 1 rep</span>' : '') + '</div>';
+    }
     var reps = '';
     if (st === 'failed') {
       var done = it.v.repsDone == null ? Math.max(0, t.reps - 1) : it.v.repsDone, opts = '';
@@ -629,15 +738,20 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
     if (!st) effect = 'Pas encore validé. Dans l\'app, aucun bouton n\'est présélectionné : il faut en toucher un. Ici, le top set compte comme « comme prévu ».';
     else if (st === 'as_planned') effect = 'RPE ' + fmt(t.rpe) + ' confirmé : la prédiction de l\'e1RM tient, rien ne bouge.';
     else {
-      var d = u.after - u.before;
-      effect = 'RPE retenu ' + fmt(it.obs.rpe) + ' · e1RM du jour ' + fmt1(it.obs.e1rm) + ' → ' + LIFT_NAME[it.lift] + ' ' + fmt1(u.before) + ' → ' + fmt1(u.after) +
-        ' <span class="' + (d >= 0 ? 'up' : 'down') + '">' + signed(d) + '</span> · α ' + fmt(u.alpha) +
-        (u.transfer < 1 ? ' · variante : transfert de 50 %' : '') +
-        (Math.abs(u.dev) > 0.08 ? (u.trend ? ' · écart de plus de 8 %, confirmé par la validation précédente' : ' · écart de plus de 8 % : l\'app demande confirmation')
-          : u.trend ? ' · tendance : même sens que la validation précédente du ' + LIFT_NAME[it.lift].toLowerCase() : '');
+      var d = u.after - u.before, l = LIFT_NAME[it.lift].toLowerCase();
+      var why = st === 'failed' ? '' : ' (' + (it.v.gap == null ? 'sans réponse : ' : '') + GAP_TEXT[st][it.obs.gap] + ')';
+      effect = 'RPE retenu ' + fmt(it.obs.rpe) + why + ' · e1RM du jour ' + fmt1(it.obs.e1rm) + ' → ' + LIFT_NAME[it.lift] + ' ' + fmt1(u.before) + ' → ' + fmt1(u.after) +
+        ' <span class="' + (d >= 0 ? 'up' : 'down') + '">' + signed(d) + '</span> · α ' + fmt(u.alpha);
+      if (u.mode === 'transfer+ratio') effect += ' · variante : la moitié de l\'écart va au ' + l + ', un quart corrige son ratio (' + fmt3(u.r0) + ' → ' + fmt3(u.r1) + ')';
+      else if (u.mode === 'transfer') effect += ' · variante : la moitié de l\'écart va au ' + l + ' ; ratio inchangé, faute de ' + l + ' de compétition depuis 14 jours';
+      if (Math.abs(u.dev) > P.OUTLIER) {
+        effect += u.trend ? ' · écart de plus de 8 %, confirmé par la validation précédente'
+          : u.explicit ? ' · écart de plus de 8 %, confirmé par « de combien ? »'
+          : ' · écart de plus de 8 % : l\'app demande confirmation, α 0,15' + (st === 'easier' ? ' ; « 2 reps » ou « 3 ou plus » le confirme' : st === 'harder' ? ' ; « à la limite » le confirme' : '');
+      } else if (u.trend) effect += ' · tendance : même sens que la validation précédente du ' + l;
     }
     var must = it.weighty ? ' <span class="must">Le ressenti pèse plus</span>' : '';
-    return '<div class="validate"><div class="chips">' + chips + must + '</div>' + reps + '<p class="effect">' + effect + '</p></div>';
+    return '<div class="validate"><div class="chips">' + chips + must + '</div>' + gap + reps + '<p class="effect">' + effect + '</p></div>';
   }
 
   function renderBackoff(it, bo) {
@@ -653,7 +767,7 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
 
   function renderJournal() {
     var rows = sim.weeks.map(function (W, w) {
-      return '<tr class="' + (w === state.week ? 'current' : '') + '"><td>S' + (w + 1) + '</td><td>' + weekShort(W.wk) + '</td>' +
+      return '<tr class="' + (w === state.week ? 'current' : '') + '"><td>S' + (w + 1) + '</td><td>' + weekShort(W.wk) + (W.wk.pushed ? ' +1' : '') + '</td>' +
         ['squat', 'bench', 'deadlift'].map(function (l) { return '<td>' + fmt1(W.Estart[l]) + '</td>'; }).join('') + '</tr>';
     });
     var E0 = state.inputs.E, Ef = sim.Efinal;
@@ -661,6 +775,10 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
       return '<td>' + fmt1(Ef[l]) + '<span class="d">' + signed(Ef[l] - E0[l]) + '</span></td>';
     }).join('') + '</tr>');
     $('e1rm-table').innerHTML = '<thead><tr><th>Sem.</th><th>Bloc</th><th>Squat</th><th>Bench</th><th>Deadlift</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
+    var learned = Object.keys(sim.ratios).filter(function (id) { return Math.abs(sim.ratios[id] - P.EXERCISES[id].ratio) > 5e-4; });
+    $('ratios').textContent = learned.length
+      ? 'Ratios appris des variantes, en fin de plan : ' + learned.map(function (id) { return P.EXERCISES[id].name + ' ' + fmt3(sim.ratios[id]) + ' (a priori ' + fmt2(P.EXERCISES[id].ratio) + ')'; }).join(' · ') + '.'
+      : 'Ratios des variantes : a priori (high-bar 0,92, bench 2ct 0,95), tant qu\'aucun écart n\'est mesuré sur une variante validée.';
     if (!sim.log.length) {
       $('events').innerHTML = '<li class="empty">Aucune pour l\'instant. Sans « plus facile », « plus dur » ni « raté », ' +
         (sim.g > 0 ? 'seule la progression prévue fait monter l\'e1RM (+' + fmt(sim.g * 100) + ' % par semaine de charge).' : 'l\'e1RM ne bouge pas : la progression prévue est nulle à ce niveau dans cette phase.') +
@@ -668,7 +786,9 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
     } else {
       $('events').innerHTML = sim.log.slice().reverse().map(function (e) {
         var d = e.upd.after - e.upd.before;
-        return '<li><span class="when">S' + (e.w + 1) + ' · ' + DAY_LONG[e.day] + '</span><span>' + esc(e.name) + ' : ' + STATUS_LABEL[e.status] + ' → ' + LIFT_NAME[e.lift] + ' ' + fmt1(e.upd.before) + ' → ' + fmt1(e.upd.after) + ' (' + signed(d) + ')' + (e.upd.trend ? ' · tendance' : '') + '</span></li>';
+        var gap = e.status === 'easier' || e.status === 'harder' ? ' (' + GAP_LABEL[e.status][e.gap || 1].toLowerCase() + (e.gap == null ? ', par défaut' : '') + ')' : '';
+        return '<li><span class="when">S' + (e.w + 1) + ' · ' + DAY_LONG[e.day] + '</span><span>' + esc(e.name) + ' : ' + STATUS_LABEL[e.status] + gap + ' → ' + LIFT_NAME[e.lift] + ' ' + fmt1(e.upd.before) + ' → ' + fmt1(e.upd.after) + ' (' + signed(d) + ')' +
+          (e.upd.trend ? ' · tendance' : '') + (Math.abs(e.upd.r1 - e.upd.r0) > 1e-9 ? ' · ratio ' + fmt3(e.upd.r0) + ' → ' + fmt3(e.upd.r1) : '') + '</span></li>';
       }).join('');
     }
   }
@@ -680,26 +800,52 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
     var R = sim.review, box = $('review');
     if (!R) { box.hidden = true; return; }
     box.hidden = false;
-    $('review-title').textContent = 'Bilan de fin de cycle · semaine ' + (R.week + 1);
+    $('review-title').textContent = (R.first ? 'Premier bilan de cycle' : 'Bilan de fin de cycle') + ' · semaine ' + (R.week + 1);
     var rows = ['squat', 'bench', 'deadlift'].map(function (l) {
       var x = R.result.lifts[l], m = R.result.multiplier[l];
       var learn;
       if (R.g <= 0) learn = 'Rien à apprendre : progression prévue nulle';
-      else if (x.mObs == null) learn = '×' + fmt(m) + ' · pas appris : ' + R.feedback[l] + ' « plus facile » ou « plus dur » ce cycle, il en faut ' + P.LEARN.minSignals;
+      else if (R.first) learn = '×' + fmt(m) + ' · pas apprise au premier bilan : le départ est déclaré';
+      else if (x.mObs == null) learn = '×' + fmt(m) + ' · pas apprise : ' + R.feedback[l] + ' « plus facile » ou « plus dur » ce cycle, il en faut ' + P.LEARN.minSignals;
       else learn = '×' + fmt(m) + ' (mesurée ×' + (x.mObs < 0 ? '−' : '') + fmt(Math.abs(x.mObs)) + ')';
       return '<tr><td>' + LIFT_NAME[l] + '</td><td>' + fmt1(R.E1[l]) + '</td><td><span class="' + (x.below ? 'down' : 'up') + '">' + pctSigned(x.dE) + '</span></td><td>' + pctSigned(x.expected) + '</td>' +
         '<td class="dec">' + DECISION[x.decision] + '</td><td class="learn">' + learn + '</td></tr>';
     });
     $('review-table').innerHTML = '<thead><tr><th>Lift</th><th>Single S' + (R.controlWeek + 1) + '</th><th>Mesurée</th><th>Attendue</th><th class="dec">Décision</th><th class="learn">Vitesse apprise</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
     var thr = P.reviewThreshold(R.result.lifts.squat.expected);
+    var fat = 'Semaines de charge avec un signal de fatigue : ' + R.fatigueWeeks + ' sur ' + R.loadingWeeks + (R.fatigueWeeks / Math.max(1, R.loadingWeeks) >= P.REVIEW.fatigueHigh ? ' (fatigue haute).' : '.');
     $('review-note').textContent = 'Progression mesurée de l\'e1RM de départ à celui du single de contrôle, sur ' + R.predictions + ' semaines de charge prédites. ' +
-      'En dessous de ' + pctSigned(thr) + ', le volume change au cycle suivant. Semaines de charge avec un signal de fatigue : ' + R.fatigueWeeks + ' sur ' + R.loadingWeeks +
-      (R.fatigueWeeks / Math.max(1, R.loadingWeeks) >= P.REVIEW.fatigueHigh ? ' (fatigue haute).' : '.') +
-      (R.g > 0 ? ' La vitesse apprise multiplie la progression prévue du cycle suivant : ×1 = +' + fmt(R.g * 100) + ' % par semaine de charge.' : '');
+      (R.first
+        ? 'Premier bilan : le départ est un e1RM déclaré, pas un single de contrôle. Le moteur ne juge donc pas la progression et n\'apprend pas la vitesse ; seule une fatigue haute retire une série. ' + fat + ' Décochez « Premier cycle » pour voir un bilan suivant.'
+        : (Math.abs(thr) < 5e-4 ? 'Si la progression mesurée est négative' : 'En dessous de ' + pctSigned(thr)) + ', le volume change au cycle suivant. ' + fat +
+          (R.g > 0 ? ' La vitesse apprise multiplie la progression prévue du cycle suivant : ×1 = +' + fmt(R.g * 100) + ' % par semaine de charge.' : ''));
+  }
+
+  // ---------- Deload repoussé : une semaine insérée après la semaine w décale les validations des semaines suivantes
+  function rekey(fn) {
+    var out = {};
+    Object.keys(state.validations).forEach(function (k) {
+      var p = k.split('|'), w2 = fn(+p[0]);
+      if (w2 != null) { p[0] = String(w2); out[p.join('|')] = state.validations[k]; }
+    });
+    state.validations = out;
+  }
+  function acceptPush(w) {
+    rekey(function (x) { return x > w ? x + 1 : x; });
+    state.pushAt = w;
+  }
+  function cancelPush() {
+    var w = state.pushAt;
+    if (w == null) return;
+    rekey(function (x) { return x === w + 1 ? null : x > w + 1 ? x - 1 : x; });
+    if (state.week > w + 1) state.week--;
+    state.pushAt = null;
   }
 
   function render() {
-    sim = replay(state.inputs, state.validations);
+    sim = replay(state.inputs, state.validations, state.pushAt);
+    // Le bloc ne remplit plus les conditions (une validation a changé) : la semaine en plus disparaît
+    if (state.pushAt != null && !sim.pushApplied) { cancelPush(); sim = replay(state.inputs, state.validations, null); }
     if (state.week > sim.plan.length - 1) state.week = sim.plan.length - 1;
     renderStrip(); renderWeek(); renderJournal(); renderReview();
     saveState();
@@ -711,26 +857,45 @@ footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-wi
     var structural = next.phase !== cur.phase || next.goal !== cur.goal || next.tpl !== cur.tpl || next.level !== cur.level ||
       next.newAthlete !== cur.newAthlete || next.calibWeek !== cur.calibWeek;
     state.inputs = next;
-    if (structural) { state.validations = {}; }
+    if (structural) { state.validations = {}; state.pushAt = null; }
     writeForm(); render();
   });
   form.addEventListener('submit', function (e) { e.preventDefault(); });
-  $('reset').addEventListener('click', function () { state.validations = {}; render(); });
+  $('reset').addEventListener('click', function () { state.validations = {}; state.pushAt = null; render(); });
   $('prev').addEventListener('click', function () { if (state.week > 0) { state.week--; render(); } });
   $('next').addEventListener('click', function () { if (state.week < sim.plan.length - 1) { state.week++; render(); } });
   $('strip').addEventListener('click', function (e) {
     var b = e.target.closest('[data-week]');
     if (b) { state.week = +b.getAttribute('data-week'); render(); }
   });
+  $('week-push').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-push]');
+    if (!b) return;
+    var accept = b.getAttribute('data-push') === 'accept';
+    if (accept) acceptPush(state.week); else cancelPush();
+    render();
+    var again = document.querySelector('#week-push button');
+    if (again) again.focus();
+  });
   $('sessions').addEventListener('click', function (e) {
     var b = e.target.closest('.chip');
     if (!b) return;
-    var key = b.getAttribute('data-key'), st = b.getAttribute('data-status');
-    // Toucher à nouveau le bouton choisi annule la validation
-    if (state.validations[key] && state.validations[key].status === st) delete state.validations[key];
-    else state.validations[key] = { status: st };
+    var key = b.getAttribute('data-key'), sel;
+    if (b.hasAttribute('data-gap')) {
+      var n = +b.getAttribute('data-gap'), v = state.validations[key];
+      if (!v) return;
+      // Toucher à nouveau l'écart choisi revient à « sans réponse »
+      if (v.gap === n) delete v.gap; else v.gap = n;
+      sel = '.chip[data-key="' + key + '"][data-gap="' + n + '"]';
+    } else {
+      var st = b.getAttribute('data-status');
+      // Toucher à nouveau le bouton choisi annule la validation ; changer de bouton efface « de combien ? »
+      if (state.validations[key] && state.validations[key].status === st) delete state.validations[key];
+      else state.validations[key] = { status: st };
+      sel = '.chip[data-key="' + key + '"][data-status="' + st + '"]';
+    }
     render();
-    var again = document.querySelector('.chip[data-key="' + key + '"][data-status="' + st + '"]');
+    var again = document.querySelector(sel);
     if (again) again.focus();
   });
   $('sessions').addEventListener('change', function (e) {
