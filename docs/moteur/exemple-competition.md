@@ -1,5 +1,7 @@
-# Exemple complet : 16 semaines, déficit puis compétition (S 170 / B 115 / D 175)
+# Exemple : préparation de compétition sur 16 semaines (déficit puis compétition, S 170 / B 115 / D 175)
 
+> Tu n'as pas de date de compétition pour l'instant : ton programme en cours est dans [`programme-actuel.md`](./programme-actuel.md). Ce document montre ce que ferait le moteur avec une compétition, ici hypothétique.
+>
 > Programme produit par les règles de la [spécification](./specification.md). Chaque charge est calculée avec ses formules (table RPE, back-offs, arrondis). Toutes les charges sont **indicatives** : dans l'app, elles sont recalculées chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3).
 
 ---
@@ -12,13 +14,13 @@
 | Variantes (ratios a priori) | Squat high-bar 156,4 · squat pausé 147,9 · bench 2ct 109,2 · deadlift pausé 145,2 kg |
 | Nutrition | Déficit modéré (−0,5 %/sem.) en S1–S3, **diet break + deload en S4 (fêtes)**, déficit en S5–S10, **maintien en S11–S16**. Le déficit se termine à J-41, donc avant J-28 comme recommandé (§8.4) |
 | Compétition | **Hypothétique** : samedi 27 mars 2027, soit 16 semaines à partir du lundi 7 décembre 2026. Pesée IPF à 2 h |
-| Squat de compétition | Supposé low-bar (d'où le high-bar à 0,92) |
-| Lift prioritaire | **Deadlift** (D/S = 175 / 170 = 1,03, sous la plage de référence 1,05–1,25). Effets : +1 back-off sur le DL du mercredi, extension lombaire en 3 séries |
-| Ajout proposé A1 | Tirage vertical le jeudi, marqué *(ajout proposé)* |
-| Incrément | 2,5 kg |
+| Style | Squat low-bar (d'où le high-bar à 0,92), deadlift conventionnel |
+| Lift prioritaire | **Deadlift** (D/S = 175 / 170 = 1,03, sous la plage de référence 1,05–1,25). Effets : +1 back-off sur le DL du mercredi, leg curl en 3 séries (l'extension lombaire est désactivée pour l'instant) |
+| Ajout A1 | Tractions le jeudi (validé) |
+| Incrément | 2,5 kg à la barre (disques de 1,25 kg) |
 | Simplification | e1RM **constants** sur les 16 semaines. En réel, si tu progresses, toutes les charges suivent (§9) |
 
-**Contraintes respectées partout** : mouvements principaux à 4 séries de travail maximum, top set compris (dans cet exemple, seul le deadlift du mercredi atteint 4 séries, grâce au statut prioritaire) ; renforcement à 3 séries maximum.
+**Contraintes respectées partout** : mouvements principaux à 4 séries de travail maximum, top set compris (dans cet exemple, seul le deadlift du mercredi atteint 4 séries, grâce au statut prioritaire) ; renforcement à 3 séries maximum (seul le leg curl les atteint).
 
 ---
 
@@ -51,18 +53,17 @@ Pourquoi cette forme ? En déficit, le planificateur penche vers l'intensité (p
 
 | Jour | Exercice | ACC (S1–S3) | TRANS (S5–S7) | INT (S9–S11) | RÉAL (S12–S14) |
 |---|---|---|---|---|---|
-| Lun | Rowing buste appuyé | 2 × 10-12 @ RIR 1-2 | 2 × 8-12 @ RIR 1-2 | 2 × 8-10 @ RIR 1-2 | 2 × 8-10 @ RIR 2-3 |
-| Lun | Leg curl | 2 × 12-15 @ RIR 1-2 | 2 × 10-15 @ RIR 1-2 | 2 × 10-12 @ RIR 1-2 | 2 × 10-12 @ RIR 2-3 |
-| Mar | Curl marteau | 2 × 12-15 @ RIR 1-2 | 2 × 10-15 @ RIR 1-2 | 2 × 10-12 @ RIR 1-2 | 2 × 10-12 @ RIR 2-3 |
-| Mar | Élévations latérales | 2 × 15-20 @ RIR 1-2 | 2 × 12-20 @ RIR 1-2 | 2 × 12-15 @ RIR 1-2 | 2 × 12-15 @ RIR 2-3 |
-| Mar | Triceps (extension poulie / barre front) | 2 × 12-15 @ RIR 1-2 | 2 × 10-15 @ RIR 1-2 | 2 × 10-12 @ RIR 1-2 | 2 × 10-12 @ RIR 2-3 |
-| Mar | Oiseau | 2 × 15-20 @ RIR 1-2 | 2 × 12-20 @ RIR 1-2 | 2 × 12-15 @ RIR 1-2 | 2 × 12-15 @ RIR 2-3 |
-| Mer | Rowing | 2 × 10-12 @ RIR 1-2 | 2 × 8-12 @ RIR 1-2 | 2 × 8-10 @ RIR 1-2 | 2 × 8-10 @ RIR 2-3 |
-| Mer | Extension lombaire 45° *(lift prioritaire deadlift)* | 3 × 12-15 @ RIR 1-2 | 3 × 10-15 @ RIR 1-2 | 3 × 10-12 @ RIR 1-2 | 3 × 10-12 @ RIR 2-3 |
-| Jeu | Curl marteau | 2 × 12-15 @ RIR 1-2 | 2 × 10-15 @ RIR 1-2 | 2 × 10-12 @ RIR 1-2 | 2 × 10-12 @ RIR 2-3 |
-| Jeu | Élévations latérales | 2 × 15-20 @ RIR 1-2 | 2 × 12-20 @ RIR 1-2 | 2 × 12-15 @ RIR 1-2 | 2 × 12-15 @ RIR 2-3 |
-| Jeu | Triceps (extension poulie / barre front) | 2 × 12-15 @ RIR 1-2 | 2 × 10-15 @ RIR 1-2 | 2 × 10-12 @ RIR 1-2 | 2 × 10-12 @ RIR 2-3 |
-| Jeu | Tirage vertical *(ajout proposé)* | 2 × 10-12 @ RIR 1-2 | 2 × 8-12 @ RIR 1-2 | 2 × 8-10 @ RIR 1-2 | 2 × 8-10 @ RIR 2-3 |
+| Lun | Rowing buste appuyé | 2 × 10–12 @ RIR 1–2 | 2 × 8–12 @ RIR 1–2 | 2 × 8–10 @ RIR 1–2 | 2 × 8–10 @ RIR 2–3 |
+| Lun | Leg curl | 3 × 12–15 @ RIR 1–2 | 3 × 10–15 @ RIR 1–2 | 3 × 10–12 @ RIR 1–2 | 3 × 10–12 @ RIR 2–3 |
+| Mar | Curl marteau | 2 × 12–15 @ RIR 1–2 | 2 × 10–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 10–12 @ RIR 2–3 |
+| Mar | Élévations latérales | 2 × 15–20 @ RIR 1–2 | 2 × 12–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 2 × 12–15 @ RIR 2–3 |
+| Mar | Triceps | 2 × 12–15 @ RIR 1–2 | 2 × 10–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 10–12 @ RIR 2–3 |
+| Mar | Oiseau | 2 × 15–20 @ RIR 1–2 | 2 × 12–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 2 × 12–15 @ RIR 2–3 |
+| Mer | Rowing | 2 × 10–12 @ RIR 1–2 | 2 × 8–12 @ RIR 1–2 | 2 × 8–10 @ RIR 1–2 | 2 × 8–10 @ RIR 2–3 |
+| Jeu | Tractions | 2 × 6–10 @ RIR 1–2 | 2 × 6–10 @ RIR 1–2 | 2 × 5–8 @ RIR 1–2 | 2 × 5–8 @ RIR 2–3 |
+| Jeu | Curl marteau | 2 × 12–15 @ RIR 1–2 | 2 × 10–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 10–12 @ RIR 2–3 |
+| Jeu | Élévations latérales | 2 × 15–20 @ RIR 1–2 | 2 × 12–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 2 × 12–15 @ RIR 2–3 |
+| Jeu | Triceps | 2 × 12–15 @ RIR 1–2 | 2 × 10–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 10–12 @ RIR 2–3 |
 
 - **Deload** : 2 séries au maintien (S4), 1 série en déficit (S8), RIR 3–4, mêmes exercices.
 - **Affûtage (S15)** : haut du corps seulement, 1 série à RIR ≥ 3. Rien pour les jambes.
@@ -130,17 +131,17 @@ Les back-offs sont recalculées d'après ton top set **réel**. 3 séries au tot
 
 | Jour | Exercice | Rôle | Prescription | Charges indicatives |
 |---|---|---|---|---|
-| Lun | Squat high-bar | Volume | 2 × 5 @ 90 % du top set S-1 (pas de top set) | 107,5 kg |
-|  | Bench compétition | Volume | 2 × 5 @ 90 % du top set S-1 (pas de top set) | 77,5 kg |
-| Mar | Bench 2ct (pause 2 s) | Modéré | 2 × 4 @ 90 % du top set S-1 (pas de top set) | 77,5 kg |
-| Mer | Deadlift compétition | Lourd | 2 × 3 @ 90 % du top set S-1 (pas de top set) | 130 kg |
-|  | Squat pausé 2 s | Technique | 2 × 2 @ 90 % du top set S-1 (pas de top set) | 105 kg |
-| Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 2 @ 90 % du top set S-1 (pas de top set) | 77,5 kg |
-| Sam | Squat compétition | Lourd | 2 × 3 @ 90 % du top set S-1 (pas de top set) | 125 kg |
-|  | Bench compétition | Lourd | 2 × 3 @ 90 % du top set S-1 (pas de top set) | 85 kg |
-|  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 2 @ 90 % du top set S-1 (pas de top set) | 102,5 kg |
+| Lun | Squat high-bar | Volume | 2 × 5 @ 90 % de la charge prévue en S-1 (pas de top set) | 107,5 kg |
+|  | Bench compétition | Volume | 2 × 5 @ 90 % de la charge prévue en S-1 (pas de top set) | 77,5 kg |
+| Mar | Bench 2ct (pause 2 s) | Modéré | 2 × 4 @ 90 % de la charge prévue en S-1 (pas de top set) | 77,5 kg |
+| Mer | Deadlift compétition | Lourd | 2 × 3 @ 90 % de la charge prévue en S-1 (pas de top set) | 130 kg |
+|  | Squat pausé 2 s | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 105 kg |
+| Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 77,5 kg |
+| Sam | Squat compétition | Lourd | 2 × 3 @ 90 % de la charge prévue en S-1 (pas de top set) | 125 kg |
+|  | Bench compétition | Lourd | 2 × 3 @ 90 % de la charge prévue en S-1 (pas de top set) | 85 kg |
+|  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 102,5 kg |
 
-> Deload = 2 × (reps du bloc − 2) à 90 % du top set de S3, pas de top set. Le volume baisse d'environ 60 % et l'intensité de 10 %.
+> Deload = 2 × (reps du bloc − 2) à 90 % de la charge prévue en S3, pas de top set. Le volume baisse de moitié environ et l'intensité de 10 %.
 
 ### Bloc 2 · Transmutation (S5–S7) : force sur volume modéré
 
@@ -192,15 +193,15 @@ Les back-offs sont recalculées d'après ton top set **réel**. 3 séries au tot
 
 | Jour | Exercice | Rôle | Prescription | Charges indicatives |
 |---|---|---|---|---|
-| Lun | Squat high-bar | Volume | 2 × 4 @ 90 % du top set S-1 (pas de top set) | 110 kg |
-|  | Bench compétition | Volume | 2 × 4 @ 90 % du top set S-1 (pas de top set) | 80 kg |
-| Mar | Bench 2ct (pause 2 s) | Modéré | 2 × 3 @ 90 % du top set S-1 (pas de top set) | 77,5 kg |
-| Mer | Deadlift compétition | Lourd | 2 × 2 @ 90 % du top set S-1 (pas de top set) | 132,5 kg |
-|  | Squat pausé 2 s | Technique | 2 × 2 @ 90 % du top set S-1 (pas de top set) | 110 kg |
-| Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 2 @ 90 % du top set S-1 (pas de top set) | 80 kg |
-| Sam | Squat compétition | Lourd | 2 × 2 @ 90 % du top set S-1 (pas de top set) | 130 kg |
-|  | Bench compétition | Lourd | 2 × 2 @ 90 % du top set S-1 (pas de top set) | 87,5 kg |
-|  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 2 @ 90 % du top set S-1 (pas de top set) | 107,5 kg |
+| Lun | Squat high-bar | Volume | 2 × 4 @ 90 % de la charge prévue en S-1 (pas de top set) | 110 kg |
+|  | Bench compétition | Volume | 2 × 4 @ 90 % de la charge prévue en S-1 (pas de top set) | 80 kg |
+| Mar | Bench 2ct (pause 2 s) | Modéré | 2 × 3 @ 90 % de la charge prévue en S-1 (pas de top set) | 77,5 kg |
+| Mer | Deadlift compétition | Lourd | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 132,5 kg |
+|  | Squat pausé 2 s | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 110 kg |
+| Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 80 kg |
+| Sam | Squat compétition | Lourd | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 130 kg |
+|  | Bench compétition | Lourd | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 87,5 kg |
+|  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 107,5 kg |
 
 ### Bloc 3 · Intensification (S9–S11) : force maximale, retour au maintien en S11
 
@@ -399,11 +400,13 @@ Ce qui change d'une phase à l'autre : le **nombre de séries** (plancher en dé
 
 | Scénario | Structure générée | Spécificités |
 |---|---|---|
-| **Déficit, sans compét** | Cycles de 8 semaines : ACC3 → Deload → INT3 → TEST | Séries au plancher, RPE max 8,5, TEST en single @ 8,5 (jamais de max en déficit), deload toutes les 4 semaines, diet break aligné sur un deload |
+| **Déficit, sans compét** | Cycles de 8 semaines : ACC3 → Deload → INT3 → Deload | Séries au plancher, RPE max 8,5, deload toutes les 4 semaines, diet break aligné sur un deload. Pas de semaine de test : single de contrôle @ 8 en fin d'intensification. C'est ton programme actuel ([`programme-actuel.md`](./programme-actuel.md)) |
 | **Déficit + compét** | ACC3 → Deload → TRANS3 → Deload → INT3 → RÉAL3 → Affûtage → Compét (cet exemple) | Fin du déficit recommandée ≥ J-28. Sinon, déficit léger pendant RÉAL, PM sans bonus, ouvertures à 90 % |
-| **Surplus, sans compét** | Cycles de 11 semaines : ACC5 → Deload → INT4 → TEST | Séries au plafond (4), renforcement à 3 séries, RPE jusqu'à 9 (dès l'ACC en semaine 5), TEST en single @ 9 |
+| **Surplus, sans compét** | Cycles de 11 semaines : ACC5 → Deload → INT4 → Deload | Séries au plafond (4), renforcement à 3 séries, RPE jusqu'à 9 (dès l'ACC en semaine 5), single de contrôle en fin d'intensification |
 | **Surplus + compét** | ACC5 → Deload → TRANS3 → INT2 → RÉAL3 → Affûtage → Compét | Accumulation longue au début. Passage au maintien à la date calculée si la catégorie l'impose (§8.4), sinon surplus possible jusqu'au bout |
-| Maintien (bonus) | Sans compét : ACC4 → Deload → INT4 → TEST. Avec compét (16 sem.) : identique au déficit | Valeurs médianes des tables |
+| Maintien (bonus) | Sans compét : ACC4 → Deload → INT4 → Deload. Avec compét (16 sem.) : identique au déficit | Valeurs médianes des tables |
+
+Durées données pour le niveau avancé. Hors déficit, un intermédiaire a une semaine d'accumulation de plus (§7.8 de la spécification).
 
 Exemple en surplus (prépa de 16 semaines, ACC de 5 semaines), squat de compétition du samedi :
 
