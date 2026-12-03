@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Simulateur de blocs</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout : en-tête court, réglages, frise des semaines colorée par bloc, grille de séances, journal de l'e1RM.
+   Identité : craie et graphite de salle de force, bleu du disque de 20 kg en accent, disques aux couleurs IPF. */
+:root {
+  --bg: #F1F2EE; --surface: #FFFFFF; --sunk: #E7E9E3; --ink: #15181C; --muted: #59616A; --line: #D3D7CF;
+  --accent: #1F4FA8; --accent-soft: #DCE5F6; --on-accent: #FFFFFF;
+  --good: #1F7046; --good-soft: #DCEFE3; --warn: #94570A; --warn-soft: #F5E6CF; --bad: #B3261E; --bad-soft: #F7DEDC;
+  --b-acc: #CBD8EF; --b-acc-ink: #15181C; --b-trans: #93AEE0; --b-trans-ink: #15181C; --b-int: #3F68BC; --b-int-ink: #FFFFFF;
+  --b-real: #1D3A7C; --b-real-ink: #FFFFFF; --b-peak: #B3261E; --b-peak-ink: #FFFFFF; --b-deload: #E2E4DE; --b-deload-ink: #3E454C;
+  --b-calib: #DDD6EE; --b-calib-ink: #15181C;
+  --plate-25: #D3272E; --plate-20: #1F4FA8; --plate-15: #E5B21C; --plate-10: #2E8B4E; --plate-5: #F5F5F2; --plate-2-5: #1B1B1B; --plate-1-25: #B9BFC5;
+  --plate-edge: rgba(21, 24, 28, 0.45); --bar: #8E959C;
+  --font-display: "Big Shoulders Display", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111315; --surface: #191C1F; --sunk: #23272B; --ink: #ECEEEA; --muted: #A0A8AF; --line: #33383D;
+    --accent: #86A7EF; --accent-soft: #22304D; --on-accent: #0E1420;
+    --good: #66C690; --good-soft: #1B3327; --warn: #E3A953; --warn-soft: #3A2C17; --bad: #F2827A; --bad-soft: #3E201E;
+    --b-acc: #27324B; --b-acc-ink: #E6EAF2; --b-trans: #33497A; --b-trans-ink: #F2F5FB; --b-int: #4C71C2; --b-int-ink: #FFFFFF;
+    --b-real: #9DB9F4; --b-real-ink: #0E1420; --b-peak: #E5716A; --b-peak-ink: #1A0E0D; --b-deload: #2A2E32; --b-deload-ink: #B2B9BF;
+    --b-calib: #3B3552; --b-calib-ink: #ECE8F6;
+    --plate-edge: rgba(236, 238, 234, 0.5); --bar: #747B82;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111315; --surface: #191C1F; --sunk: #23272B; --ink: #ECEEEA; --muted: #A0A8AF; --line: #33383D;
+  --accent: #86A7EF; --accent-soft: #22304D; --on-accent: #0E1420;
+  --good: #66C690; --good-soft: #1B3327; --warn: #E3A953; --warn-soft: #3A2C17; --bad: #F2827A; --bad-soft: #3E201E;
+  --b-acc: #27324B; --b-acc-ink: #E6EAF2; --b-trans: #33497A; --b-trans-ink: #F2F5FB; --b-int: #4C71C2; --b-int-ink: #FFFFFF;
+  --b-real: #9DB9F4; --b-real-ink: #0E1420; --b-peak: #E5716A; --b-peak-ink: #1A0E0D; --b-deload: #2A2E32; --b-deload-ink: #B2B9BF;
+  --b-calib: #3B3552; --b-calib-ink: #ECE8F6;
+  --plate-edge: rgba(236, 238, 234, 0.5); --bar: #747B82;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5; }
+.num, .kg, td, th { font-variant-numeric: tabular-nums; }
+.page {
+  max-width: 1240px; margin: 0 auto; display: grid; gap: 30px;
+  padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page > * { min-width: 0; }
+h1, h2, h3, h4, p { margin: 0; }
+h1, h2 { font-family: var(--font-display); text-transform: uppercase; text-wrap: balance; }
+h1 { font-weight: 800; font-size: clamp(42px, 7vw, 68px); line-height: 0.92; letter-spacing: 0.01em; }
+h2 { font-weight: 700; font-size: 28px; line-height: 1; letter-spacing: 0.02em; }
+h3 { font-size: 15px; font-weight: 600; }
+h4 { font-size: 14px; font-weight: 600; line-height: 1.3; }
+.eyebrow, .label {
+  font-family: var(--font-mono); font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
+}
+.masthead { display: grid; gap: 10px; }
+.lede { color: var(--muted); max-width: 66ch; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Réglages */
+.controls {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+  display: grid; gap: 18px 22px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); align-items: start;
+}
+.field { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.field legend { padding: 0; margin-bottom: 8px; }
+.e1rm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.e1rm label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.e1rm input {
+  width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+  font-family: var(--font-display); font-weight: 700; font-size: 22px; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.seg { position: relative; display: flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; width: fit-content; max-width: 100%; }
+.seg input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.seg label { padding: 7px 12px; font-size: 13.5px; cursor: pointer; border-right: 1px solid var(--line); background: var(--surface); }
+.seg label:last-of-type { border-right: 0; }
+.seg.stack { flex-direction: column; width: 100%; }
+.seg.stack label { border-right: 0; border-bottom: 1px solid var(--line); }
+.seg.stack label:last-of-type { border-bottom: 0; }
+.seg input:checked + label { background: var(--accent); color: var(--on-accent); font-weight: 500; }
+.seg input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -4px; }
+select { padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); width: fit-content; max-width: 100%; }
+.check { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; }
+.check input { margin-top: 3px; accent-color: var(--accent); }
+.check small { display: block; color: var(--muted); font-size: 12px; }
+.reset { justify-self: start; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 13.5px; }
+.reset:hover { border-color: var(--muted); }
+
+/* Frise du plan */
+.plan { display: grid; gap: 12px; }
+.plan-head { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; }
+.plan-head p { color: var(--muted); font-size: 13.5px; }
+.strip-wrap { overflow-x: auto; padding-bottom: 4px; }
+.strip { display: flex; gap: 4px; list-style: none; margin: 0; padding: 2px; width: max-content; min-width: 100%; }
+.strip li { flex: 1 0 54px; }
+.wk {
+  width: 100%; height: 56px; border: 0; border-radius: 6px; display: grid; place-content: center; gap: 1px; padding: 0 4px;
+  font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.04em; line-height: 1.15; text-align: center;
+}
+.wk b { font-family: var(--font-display); font-size: 19px; letter-spacing: 0; font-weight: 800; }
+.wk[aria-current="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+.b-acc { background: var(--b-acc); color: var(--b-acc-ink); }
+.b-trans { background: var(--b-trans); color: var(--b-trans-ink); }
+.b-int { background: var(--b-int); color: var(--b-int-ink); }
+.b-real { background: var(--b-real); color: var(--b-real-ink); }
+.b-peak { background: var(--b-peak); color: var(--b-peak-ink); }
+.b-deload { background: var(--b-deload); color: var(--b-deload-ink); }
+.b-calib { background: var(--b-calib); color: var(--b-calib-ink); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; list-style: none; padding: 0; margin: 0; font-size: 12.5px; color: var(--muted); }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+
+/* Semaine */
+.week { display: grid; gap: 14px; }
+.week-head { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; }
+.week-title { display: grid; gap: 4px; text-align: center; }
+.nav {
+  padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 13.5px; white-space: nowrap;
+}
+.nav:disabled { opacity: 0.4; cursor: default; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12.5px;
+  background: var(--sunk); color: var(--ink);
+}
+.pill.calib { background: var(--b-calib); color: var(--b-calib-ink); }
+.pill.drift { background: var(--good-soft); color: var(--good); }
+.pill.peak { background: var(--bad-soft); color: var(--bad); }
+.estrip { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px; font-size: 13.5px; color: var(--muted); }
+.estrip strong { color: var(--ink); font-weight: 600; }
+.sessions { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 14px; align-items: start; }
+.ses { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 12px; min-width: 0; }
+.ses-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; border-bottom: 2px solid var(--ink); padding-bottom: 6px; }
+.ses-head h3 { font-family: var(--font-display); font-weight: 800; font-size: 22px; text-transform: uppercase; letter-spacing: 0.02em; }
+.jx { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.quiet { color: var(--muted); }
+.meetday { font-family: var(--font-display); font-weight: 800; font-size: 26px; text-transform: uppercase; color: var(--bad); }
+.items { display: grid; gap: 14px; }
+.item { display: grid; gap: 8px; min-width: 0; }
+.item + .item { border-top: 1px dashed var(--line); padding-top: 12px; }
+.item-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.item-head h4 { flex: 1 1 auto; min-width: 0; }
+.role { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; background: var(--sunk); color: var(--muted); }
+.role-heavy { background: var(--accent); color: var(--on-accent); }
+.role-mock, .role-opener { background: var(--bad-soft); color: var(--bad); }
+.tag { font-size: 11.5px; color: var(--muted); }
+.ebase { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); width: 100%; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; }
+.rx { display: grid; gap: 0; min-width: 0; }
+.kind { font-size: 11.5px; color: var(--muted); }
+.scheme { font-weight: 500; }
+.load { display: flex; align-items: baseline; gap: 3px; justify-content: flex-end; flex-wrap: wrap; }
+.kg { font-family: var(--font-display); font-weight: 800; font-size: 24px; line-height: 1; }
+.row.top .kg { font-size: 34px; }
+.unit { font-size: 12px; color: var(--muted); }
+.was { flex-basis: 100%; text-align: right; font-size: 11.5px; color: var(--muted); text-decoration: line-through; }
+.row.changed .kg { color: var(--accent); }
+.rule { grid-column: 1 / -1; font-size: 12px; color: var(--warn); }
+.platebox { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bar { display: inline-flex; align-items: center; height: 30px; flex: none; }
+.sleeve { width: 22px; height: 5px; background: var(--bar); border-radius: 2px 0 0 2px; }
+.collar { width: 4px; height: 12px; background: var(--bar); border-radius: 1px; }
+.plate { display: inline-block; border: 1px solid var(--plate-edge); border-radius: 2px; margin-right: 1px; }
+.p25 { background: var(--plate-25); width: 8px; height: 30px; }
+.p20 { background: var(--plate-20); width: 7px; height: 30px; }
+.p15 { background: var(--plate-15); width: 6px; height: 26px; }
+.p10 { background: var(--plate-10); width: 5px; height: 22px; }
+.p5 { background: var(--plate-5); width: 5px; height: 17px; }
+.p2-5 { background: var(--plate-2-5); width: 4px; height: 14px; }
+.p1-25 { background: var(--plate-1-25); width: 4px; height: 11px; }
+.platetxt { font-family: var(--font-mono); font-size: 11px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.validate { display: grid; gap: 6px; padding: 8px; border-radius: 8px; background: var(--sunk); }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.chip {
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; line-height: 1.4;
+}
+.chip:hover { border-color: var(--muted); }
+.chip[aria-pressed="true"] { font-weight: 600; }
+.chip.st-ok[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chip.st-easy[aria-pressed="true"] { background: var(--good-soft); border-color: var(--good); color: var(--good); }
+.chip.st-hard[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+.chip.st-fail[aria-pressed="true"] { background: var(--bad-soft); border-color: var(--bad); color: var(--bad); }
+.repsdone { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; }
+.repsdone select { padding: 3px 6px; font-size: 12.5px; }
+.effect { font-size: 12.5px; color: var(--muted); }
+.effect .up { color: var(--good); font-weight: 600; }
+.effect .down { color: var(--bad); font-weight: 600; }
+.must { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--b-calib-ink); background: var(--b-calib); padding: 1px 6px; border-radius: 4px; }
+details.acc { border-top: 1px solid var(--line); padding-top: 8px; }
+details.acc summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+details.acc ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; }
+details.acc li { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
+details.acc li .num { color: var(--muted); white-space: nowrap; }
+
+/* Journal */
+.journal { display: grid; gap: 14px; }
+.journal-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) { .journal-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); } }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; display: grid; gap: 10px; align-content: start; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+thead th { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+tr.current td { background: var(--accent-soft); }
+td .d { font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+.events { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; }
+.events li { display: grid; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.events .when { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.empty { color: var(--muted); font-size: 13px; }
+footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 6px; max-width: 80ch; }
+
+@media (max-width: 560px) {
+  .week-head { grid-template-columns: 1fr 1fr; }
+  .week-title { grid-column: 1 / -1; grid-row: 1; }
+  .nav { justify-self: stretch; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .row.changed .kg { transition: color 0.2s ease; }
+}
+</style>
+</head>
+<body>
+
+<div class="page">
+  <header class="masthead">
+    <p class="eyebrow">Moteur de programmation powerlifting · v0.3</p>
+    <h1>Simulateur de blocs</h1>
+    <p class="lede">Chaque charge sort de l'e1RM et des règles du moteur, arrondie à 2,5 kg. Validez les top sets comme dans l'app : les back-offs et l'e1RM se recalculent, et les semaines suivantes en tiennent compte.</p>
+  </header>
+
+  <form id="controls" class="controls" novalidate>
+    <fieldset class="field">
+      <legend class="label">e1RM de départ (kg)</legend>
+      <div class="e1rm">
+        <label for="e-squat">Squat<input id="e-squat" name="e-squat" type="text" inputmode="decimal" autocomplete="off"></label>
+        <label for="e-bench">Bench<input id="e-bench" name="e-bench" type="text" inputmode="decimal" autocomplete="off"></label>
+        <label for="e-deadlift">Deadlift<input id="e-deadlift" name="e-deadlift" type="text" inputmode="decimal" autocomplete="off"></label>
+      </div>
+    </fieldset>
+    <fieldset class="field">
+      <legend class="label">Phase nutritionnelle</legend>
+      <div class="seg">
+        <input type="radio" name="phase" id="ph-deficit" value="deficit"><label for="ph-deficit">Déficit</label>
+        <input type="radio" name="phase" id="ph-maintenance" value="maintenance"><label for="ph-maintenance">Maintien</label>
+        <input type="radio" name="phase" id="ph-surplus" value="surplus"><label for="ph-surplus">Surplus</label>
+      </div>
+    </fieldset>
+    <fieldset class="field">
+      <legend class="label">Objectif</legend>
+      <div class="seg stack">
+        <input type="radio" name="goal" id="goal-comp16" value="comp16"><label for="goal-comp16">Compétition dans 16 semaines</label>
+        <input type="radio" name="goal" id="goal-offseason" value="offseason"><label for="goal-offseason">Sans compétition (cycles off-season)</label>
+      </div>
+    </fieldset>
+    <fieldset class="field">
+      <legend class="label">Jours d'entraînement</legend>
+      <div class="seg">
+        <input type="radio" name="tpl" id="tpl-5" value="5"><label for="tpl-5">5 jours</label>
+        <input type="radio" name="tpl" id="tpl-4" value="4"><label for="tpl-4">4 jours</label>
+        <input type="radio" name="tpl" id="tpl-3" value="3"><label for="tpl-3">3 jours</label>
+      </div>
+    </fieldset>
+    <fieldset class="field">
+      <legend class="label">Niveau</legend>
+      <select id="level" name="level">
+        <option value="intermediate">Intermédiaire</option>
+        <option value="advanced">Avancé</option>
+        <option value="elite">Élite</option>
+      </select>
+    </fieldset>
+    <fieldset class="field">
+      <legend class="label">Nouvel athlète</legend>
+      <label class="check" for="new-athlete"><input type="checkbox" id="new-athlete" name="new-athlete"><span>Mode calibration<small>2 premières semaines : ressenti obligatoire, α&nbsp;=&nbsp;0,6</small></span></label>
+      <label class="check" for="calib-week"><input type="checkbox" id="calib-week" name="calib-week"><span>Semaine d'introduction<small>Seulement si l'e1RM est incertain</small></span></label>
+    </fieldset>
+    <button type="button" class="reset" id="reset">Effacer les validations</button>
+  </form>
+
+  <section class="plan" aria-labelledby="plan-title">
+    <div class="plan-head"><h2 id="plan-title">Le plan</h2><p id="plan-summary"></p></div>
+    <div class="strip-wrap"><ol id="strip" class="strip"></ol></div>
+    <ul class="legend">
+      <li><i class="b-acc"></i>Accumulation</li>
+      <li><i class="b-trans"></i>Transmutation</li>
+      <li><i class="b-int"></i>Intensification</li>
+      <li><i class="b-real"></i>Réalisation</li>
+      <li><i class="b-peak"></i>Mock, affûtage, compétition</li>
+      <li><i class="b-deload"></i>Deload</li>
+      <li><i class="b-calib"></i>Introduction</li>
+    </ul>
+  </section>
+
+  <section class="week">
+    <div class="week-head">
+      <button type="button" class="nav" id="prev">← Précédente</button>
+      <div class="week-title" id="week-title"></div>
+      <button type="button" class="nav" id="next">Suivante →</button>
+    </div>
+    <div class="meta" id="week-meta"></div>
+    <div class="estrip" id="week-e1rm" aria-live="polite"></div>
+    <div class="sessions" id="sessions"></div>
+  </section>
+
+  <section class="journal" aria-labelledby="journal-title">
+    <h2 id="journal-title">Journal de l'e1RM</h2>
+    <div class="journal-grid">
+      <div class="panel">
+        <p class="label">e1RM au début de chaque semaine</p>
+        <div class="table-wrap"><table id="e1rm-table"></table></div>
+      </div>
+      <div class="panel">
+        <p class="label">Validations qui ont changé l'e1RM</p>
+        <ol class="events" id="events"></ol>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p>Règles de la spécification v0.3 : table RPE de type RTS, back-offs à RPE prévu − 1 avec une marge de 2 %, progression par défaut sur les semaines de charge, lissage de l'e1RM avec α = 0,4 (0,6 en calibration et sur les singles, 0,15 si l'écart dépasse 8 %).</p>
+    <p>Simplification du simulateur : une variante (high-bar, 2ct, pausé) met à jour le lift de compétition à 50 %, avec un ratio fixe. Dans l'app, chaque variante garde son propre e1RM. Disques par côté calculés pour une barre de 20 kg, sans colliers.</p>
+  </footer>
+</div>
+
+<script src="engine.js"></script>
+<script>
+(function () {
+  'use strict';
+  var P = window.PLEngine;
+  var OPT = { inc: 2.5, buffer: 0.02, delta: 1 };
+  var STORE_KEY = 'simulateur-blocs-v1';
+  var DEFAULTS = { E: { squat: 170, bench: 115, deadlift: 180 }, phase: 'maintenance', tpl: 5, level: 'intermediate', goal: 'comp16', newAthlete: false, calibWeek: false };
+  var LIFT_NAME = { squat: 'Squat', bench: 'Bench', deadlift: 'Deadlift' };
+  var DAY_LONG = { Lun: 'Lundi', Mar: 'Mardi', Mer: 'Mercredi', Jeu: 'Jeudi', Ven: 'Vendredi', Sam: 'Samedi' };
+  var STATUS = [
+    ['as_planned', 'Comme prévu', 'st-ok'], ['easier', 'Plus facile', 'st-easy'],
+    ['harder', 'Plus dur', 'st-hard'], ['failed', 'Raté', 'st-fail'],
+  ];
+  var STATUS_LABEL = { as_planned: 'comme prévu', easier: 'plus facile', harder: 'plus dur', failed: 'raté' };
+
+  // ---------- État (rejoué à chaque changement : les e1RM se déduisent des validations)
+  function valid(s) {
+    try {
+      var i = s.inputs;
+      return i && i.E && ['deficit', 'maintenance', 'surplus'].indexOf(i.phase) >= 0 && [3, 4, 5].indexOf(i.tpl) >= 0 &&
+        ['intermediate', 'advanced', 'elite'].indexOf(i.level) >= 0 && ['comp16', 'offseason'].indexOf(i.goal) >= 0 &&
+        ['squat', 'bench', 'deadlift'].every(function (l) { return isFinite(i.E[l]) && i.E[l] >= 20 && i.E[l] <= 600; }) &&
+        s.validations && typeof s.validations === 'object';
+    } catch (e) { return false; }
+  }
+  function loadState() {
+    try {
+      var raw = window.localStorage.getItem(STORE_KEY);
+      if (!raw) return null;
+      var s = JSON.parse(raw);
+      return valid(s) ? s : null;
+    } catch (e) { return null; }
+  }
+  function saveState() {
+    try { window.localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* stockage indisponible : la page marche sans */ }
+  }
+  var state = loadState() || { inputs: JSON.parse(JSON.stringify(DEFAULTS)), validations: {}, week: 0 };
+
+  // ---------- Formats
+  function fmt(x) { return (Math.round(x * 100) / 100).toLocaleString('fr-FR', { maximumFractionDigits: 2 }); }
+  function fmt1(x) { return x.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+  function signed(d) { var r = Math.round(d * 10) / 10; return (r > 0 ? '+' : r < 0 ? '−' : '±') + fmt1(Math.abs(r)); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  // ---------- Disques par côté (barre de 20 kg, couleurs IPF)
+  var PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+  function platesPerSide(load) {
+    var rest = Math.round((load - 20) / 2 * 100) / 100;
+    if (rest < 0) return null;
+    var out = [];
+    PLATES.forEach(function (p) { while (rest >= p - 1e-9) { out.push(p); rest = Math.round((rest - p) * 100) / 100; } });
+    return rest > 1e-9 ? null : out;
+  }
+  function plateHtml(load) {
+    var ps = platesPerSide(load);
+    if (!ps) return '';
+    var txt = ps.length ? ps.map(fmt).join(' + ') + ' par côté' : 'barre seule';
+    return '<div class="platebox"><span class="bar" role="img" aria-label="Disques : ' + txt + '"><span class="sleeve"></span>' +
+      ps.map(function (p) { return '<span class="plate p' + String(p).replace('.', '-') + '"></span>'; }).join('') +
+      '<span class="collar"></span></span><span class="platetxt">' + txt + '</span></div>';
+  }
+
+  // ---------- Simulation
+  function buildPlan(inp) {
+    return P.buildPlan({ goal: inp.goal, phase: inp.phase, level: inp.level, calib: inp.calibWeek, newAthlete: inp.newAthlete });
+  }
+  function replay(inp, validations) {
+    var plan = buildPlan(inp);
+    var E = { squat: inp.E.squat, bench: inp.E.bench, deadlift: inp.E.deadlift };
+    var weeks = [], log = [];
+    for (var w = 0; w < plan.length; w++) {
+      var before = Object.assign({}, E);
+      if (w > 0) E = P.predictNextWeek(E, plan[w], inp.level, inp.phase);
+      var drift = w > 0 && P.isLoadingWeek(plan[w]) ? P.DRIFT[inp.level][inp.phase] : 0;
+      var Estart = Object.assign({}, E);
+      var nDays = P.weekSessions({ plan: plan, w: w, tpl: inp.tpl, phase: inp.phase, E: E, opt: OPT }).length;
+      var days = [];
+      for (var di = 0; di < nDays; di++) {
+        // Charges calculées avec l'état le plus récent (§3) : les validations des jours précédents comptent
+        var ses = P.weekSessions({ plan: plan, w: w, tpl: inp.tpl, phase: inp.phase, E: E, opt: OPT })[di];
+        ses.items.forEach(function (it, ii) {
+          var ratio = P.EXERCISES[it.exId].ratio;
+          it.base = E[it.lift] * ratio;
+          var t = it.lines[0];
+          if (!(t.kind === 'top' || t.kind === 'single')) return;
+          var key = w + '|' + ses.day + '|' + ii;
+          var v = validations[key] || { status: 'as_planned' };
+          var obs = P.observeTopSet(t, v.status, v.repsDone);
+          var kind = plan[w].calib ? 'calib' : t.kind === 'single' ? 'control' : 'standard';
+          var u = P.updateE1rm(E[it.lift], obs.e1rm / ratio, v.status, kind);
+          var transfer = ratio === 1 ? 1 : 0.5;
+          var after = E[it.lift] + (u.value - E[it.lift]) * transfer;
+          it.key = key; it.v = v; it.obs = obs;
+          it.mandatory = !!(plan[w].calib || t.control);
+          it.upd = { before: E[it.lift], after: after, alpha: u.alpha, dev: u.deviation, transfer: transfer };
+          if (it.lines[1] && it.lines[1].kind === 'backoff') it.boAfter = P.backoffAfter(t, it.lines[1], obs, OPT);
+          if (v.status !== 'as_planned') log.push({ w: w, day: ses.day, name: it.name, lift: it.lift, status: v.status, upd: it.upd });
+          E[it.lift] = after;
+        });
+        days.push(ses);
+      }
+      weeks.push({ wk: plan[w], before: before, Estart: Estart, Eend: Object.assign({}, E), drift: drift, days: days });
+    }
+    return { plan: plan, weeks: weeks, log: log, Efinal: E };
+  }
+
+  // ---------- Libellés
+  function weekShort(wk) {
+    if (wk.peak) return { R1: 'RÉAL', R2: 'MOCK', R3: 'RÉAL', TAPER: 'AFF.', COMP: 'COMP.' }[wk.peak];
+    return { ACC: 'ACC', TRANS: 'TRANS', INT: 'INT', DELOAD: 'DELOAD', CALIB: 'INTRO' }[wk.block];
+  }
+  function blockClass(wk) {
+    if (wk.peak) return wk.peak === 'R1' || wk.peak === 'R3' ? 'b-real' : 'b-peak';
+    return 'b-' + wk.block.toLowerCase();
+  }
+  function weekName(wk) {
+    if (wk.peak) return { R1: 'Réalisation · singles @ 8', R2: 'Réalisation · mock meet', R3: 'Réalisation · derniers singles', TAPER: 'Affûtage · ouvertures', COMP: 'Semaine de compétition' }[wk.peak];
+    if (wk.block === 'DELOAD') return 'Deload après ' + P.BLOCKS[wk.prevBlock].label.toLowerCase();
+    if (wk.block === 'CALIB') return "Semaine d'introduction";
+    return P.BLOCKS[wk.block].label + ' · semaine ' + wk.k + ' sur ' + wk.L;
+  }
+  function planSummary(plan) {
+    var parts = [], i = 0;
+    while (i < plan.length) {
+      var w = plan[i];
+      if (w.peak) { if (w.peak === 'R1') parts.push('Réalisation 3'); else if (w.peak === 'TAPER') parts.push('Affûtage'); else if (w.peak === 'COMP') parts.push('Compétition'); i++; continue; }
+      if (w.block === 'DELOAD') { parts.push('Deload'); i++; continue; }
+      if (w.block === 'CALIB') { parts.push('Introduction'); i++; continue; }
+      var j = i; while (j < plan.length && plan[j].block === w.block && !plan[j].peak) j++;
+      parts.push(P.BLOCKS[w.block].label + ' ' + (j - i)); i = j;
+    }
+    return plan.length + ' semaines : ' + parts.join(' → ');
+  }
+  function roleLabel(role) { return role === 'mock' ? 'Mock meet' : role === 'opener' ? 'Ouverture' : P.ROLE_LABEL[role]; }
+
+  // ---------- Rendu
+  var $ = function (id) { return document.getElementById(id); };
+  var form = $('controls');
+  var sim;
+
+  function writeForm() {
+    var i = state.inputs;
+    $('e-squat').value = fmt(i.E.squat); $('e-bench').value = fmt(i.E.bench); $('e-deadlift').value = fmt(i.E.deadlift);
+    $('ph-' + i.phase).checked = true; $('goal-' + i.goal).checked = true; $('tpl-' + i.tpl).checked = true;
+    $('level').value = i.level; $('new-athlete').checked = i.newAthlete; $('calib-week').checked = i.calibWeek;
+  }
+  function readForm() {
+    var i = state.inputs;
+    function num(id, fb) {
+      var v = parseFloat(String($(id).value).replace(',', '.').replace(/\s/g, ''));
+      return isFinite(v) && v >= 20 && v <= 600 ? Math.round(v * 2) / 2 : fb;
+    }
+    return {
+      E: { squat: num('e-squat', i.E.squat), bench: num('e-bench', i.E.bench), deadlift: num('e-deadlift', i.E.deadlift) },
+      phase: form.querySelector('input[name="phase"]:checked').value,
+      goal: form.querySelector('input[name="goal"]:checked').value,
+      tpl: +form.querySelector('input[name="tpl"]:checked').value,
+      level: $('level').value,
+      newAthlete: $('new-athlete').checked,
+      calibWeek: $('calib-week').checked,
+    };
+  }
+
+  function renderStrip() {
+    $('plan-summary').textContent = planSummary(sim.plan);
+    $('strip').innerHTML = sim.plan.map(function (wk, w) {
+      // Semaines de pic : le samedi de la semaine, en J-x
+      var sub = wk.peak ? { R1: 'J-28', R2: 'J-21', R3: 'J-14', TAPER: 'J-7', COMP: 'J' }[wk.peak]
+        : wk.block === 'DELOAD' || wk.block === 'CALIB' ? '' : wk.k + '/' + wk.L;
+      return '<li><button type="button" class="wk ' + blockClass(wk) + '" data-week="' + w + '" aria-current="' + (w === state.week) + '" aria-label="Semaine ' + (w + 1) + ' : ' + esc(weekName(wk)) + '"><b>' + (w + 1) + '</b><span>' + weekShort(wk) + '</span>' + (sub ? '<span>' + sub + '</span>' : '') + '</button></li>';
+    }).join('');
+  }
+
+  function renderWeek() {
+    var W = sim.weeks[state.week], wk = W.wk;
+    $('week-title').innerHTML = '<p class="label">Semaine ' + (state.week + 1) + ' sur ' + sim.plan.length + '</p><h2>' + esc(weekName(wk)) + '</h2>';
+    $('prev').disabled = state.week === 0; $('next').disabled = state.week === sim.plan.length - 1;
+    var meta = [];
+    if (P.isLoadingWeek(wk) || wk.block === 'CALIB') {
+      var r = function (role) { return fmt(P.rpeFor(role, wk.block, wk.k, wk.L, state.inputs.phase)); };
+      meta.push('<span class="pill">RPE du top set : Lourd ' + r('heavy') + ' · Volume et Modéré ' + r('volume') + ' · Technique ' + r('technique') + '</span>');
+    }
+    if (wk.block === 'DELOAD') meta.push('<span class="pill">2 × (reps du bloc − 2) à 90 % des charges prévues la semaine précédente</span>');
+    if (wk.calib) meta.push('<span class="pill calib">Mode calibration : ressenti obligatoire, α = 0,6</span>');
+    if (wk.control) meta.push('<span class="pill">Single de contrôle @ 8 sur les créneaux Lourd</span>');
+    if (wk.cycleReview) meta.push('<span class="pill">Fin de cycle : bilan et rotation des variantes</span>');
+    if (W.drift > 0) meta.push('<span class="pill drift">Progression par défaut appliquée : +' + fmt(W.drift * 100) + ' %</span>');
+    if (wk.peak) {
+      var a = P.attempts(W.Estart, state.inputs.phase, OPT);
+      meta.push('<span class="pill peak">Compétition un samedi · tentatives S ' + fmt(a.squat.opener) + ' / ' + fmt(a.squat.second) + ' / ' + fmt(a.squat.third) + ' · B ' + fmt(a.bench.opener) + ' / ' + fmt(a.bench.second) + ' / ' + fmt(a.bench.third) + ' · D ' + fmt(a.deadlift.opener) + ' / ' + fmt(a.deadlift.second) + ' / ' + fmt(a.deadlift.third) + '</span>');
+    }
+    $('week-meta').innerHTML = meta.join('');
+    $('week-e1rm').innerHTML = ['squat', 'bench', 'deadlift'].map(function (l) {
+      var d = W.Eend[l] - W.Estart[l];
+      return '<span>' + LIFT_NAME[l] + ' <strong class="num">' + fmt1(W.Estart[l]) + '</strong>' + (Math.abs(d) >= 0.05 ? ' → <strong class="num">' + fmt1(W.Eend[l]) + '</strong> (' + signed(d) + ')' : '') + '</span>';
+    }).join('');
+    $('sessions').innerHTML = W.days.map(function (ses) { return renderSession(ses, wk); }).join('');
+  }
+
+  function renderSession(ses, wk) {
+    var when = ses.j != null ? '<span class="jx">' + (ses.j === 0 ? 'Jour J' : 'J-' + ses.j) + '</span>' : '';
+    var head = '<header class="ses-head"><h3>' + DAY_LONG[ses.day] + '</h3>' + when + '</header>';
+    if (ses.special === 'rest') return '<article class="ses">' + head + '<p class="quiet">Repos</p></article>';
+    if (ses.special === 'meet') return '<article class="ses">' + head + '<p class="meetday">Compétition</p></article>';
+    var acc = '';
+    if (ses.acc && ses.acc.length) {
+      acc = '<details class="acc"><summary>Renforcement · ' + ses.acc.length + ' exercice' + (ses.acc.length > 1 ? 's' : '') + '</summary><ul>' +
+        ses.acc.map(function (x) {
+          var reps = x.reps[0] === x.reps[1] ? x.reps[0] : x.reps[0] + '–' + x.reps[1];
+          return '<li><span>' + esc(x.name) + '</span><span class="num">' + x.sets + ' × ' + reps + ' · RIR ' + x.rir + '</span></li>';
+        }).join('') + '</ul></details>';
+    }
+    return '<article class="ses">' + head + '<div class="items">' + ses.items.map(renderItem).join('') + '</div>' + acc + '</article>';
+  }
+
+  function loadBlock(load) { return '<div class="load"><span class="kg">' + fmt(load) + '</span><span class="unit">kg</span></div>'; }
+  function plainRow(kind, scheme, load) {
+    return '<div class="row"><div class="rx"><span class="kind">' + kind + '</span><span class="scheme">' + scheme + '</span></div>' + loadBlock(load) + plateHtml(load) + '</div>';
+  }
+
+  function renderItem(it) {
+    var lines = it.lines, t = lines[0], body = '';
+    if (t.kind === 'top' || t.kind === 'single') {
+      var kind = t.kind === 'single' ? (t.control ? 'Single de contrôle' : 'Single') : 'Top set';
+      body += '<div class="row top"><div class="rx"><span class="kind">' + kind + '</span><span class="scheme">' + t.n + ' × ' + t.reps + ' @ RPE ' + fmt(t.rpe) + '</span></div>' + loadBlock(t.load) + plateHtml(t.load) + '</div>';
+      body += renderValidation(it, t);
+      if (lines[1]) body += renderBackoff(it, lines[1]);
+    } else if (t.kind === 'straight') {
+      body += plainRow('Séries droites', t.n + ' × ' + t.reps + ' @ RPE ' + fmt(t.rpe), t.load);
+    } else if (t.kind === 'deload') {
+      body += plainRow('Deload · 90 % de ' + fmt(t.planned) + ' kg', t.n + ' × ' + t.reps, t.load);
+    } else if (t.kind === 'mock') {
+      body += plainRow('Ouverture · RPE 7 environ', '1 × 1', t.load) + plainRow('2e essai · RPE 9 au plus', '1 × 1', t.second);
+    } else if (t.kind === 'opener') {
+      body += plainRow('Ouverture · RPE 7 au plus', '1 × 1', t.load) + plainRow('Puis', lines[1].n + ' × ' + lines[1].reps + ' à −10 %', lines[1].load);
+    } else if (t.kind === 'pct') {
+      body += plainRow(Math.round(t.pct * 100) + ' % de l\'ouverture', t.n + ' × ' + t.reps, t.load);
+    }
+    var note = it.note ? '<span class="tag">' + esc(it.note) + '</span>' : '';
+    var base = it.role === 'mock' || it.role === 'opener' || t.kind === 'pct' ? '' : '<span class="ebase">e1RM ' + fmt1(it.base) + ' kg</span>';
+    return '<section class="item"><header class="item-head"><h4>' + esc(it.name) + '</h4><span class="role role-' + it.role + '">' + roleLabel(it.role) + '</span>' + note + base + '</header>' + body + '</section>';
+  }
+
+  function renderValidation(it, t) {
+    var st = it.v.status;
+    var chips = STATUS.map(function (s) {
+      return '<button type="button" class="chip ' + s[2] + '" data-key="' + it.key + '" data-status="' + s[0] + '" aria-pressed="' + (st === s[0]) + '">' + s[1] + '</button>';
+    }).join('');
+    var reps = '';
+    if (st === 'failed') {
+      var done = it.v.repsDone == null ? Math.max(0, t.reps - 1) : it.v.repsDone, opts = '';
+      for (var r = t.reps - 1; r >= 0; r--) opts += '<option value="' + r + '"' + (r === done ? ' selected' : '') + '>' + r + '</option>';
+      reps = '<label class="repsdone" for="rd-' + it.key.replace(/\|/g, '-') + '">Reps réussies <select id="rd-' + it.key.replace(/\|/g, '-') + '" data-key="' + it.key + '">' + opts + '</select></label>';
+    }
+    var u = it.upd, effect;
+    if (st === 'as_planned') effect = 'RPE ' + fmt(t.rpe) + ' confirmé : la prédiction de l\'e1RM tient, rien ne bouge.';
+    else {
+      var d = u.after - u.before;
+      effect = 'RPE retenu ' + fmt(it.obs.rpe) + ' · e1RM du jour ' + fmt1(it.obs.e1rm) + ' → ' + LIFT_NAME[it.lift] + ' ' + fmt1(u.before) + ' → ' + fmt1(u.after) +
+        ' <span class="' + (d >= 0 ? 'up' : 'down') + '">' + signed(d) + '</span> · α ' + fmt(u.alpha) +
+        (u.transfer < 1 ? ' · variante : transfert de 50 %' : '') + (Math.abs(u.dev) > 0.08 ? ' · écart de plus de 8 % : l\'app demande confirmation' : '');
+    }
+    var must = it.mandatory ? ' <span class="must">Ressenti obligatoire</span>' : '';
+    return '<div class="validate"><div class="chips">' + chips + must + '</div>' + reps + '<p class="effect">' + effect + '</p></div>';
+  }
+
+  function renderBackoff(it, bo) {
+    var a = it.boAfter || bo;
+    var changed = a.load !== bo.load || a.n !== bo.n;
+    var rule = { 2: 'Plus dur que prévu : une back-off de moins.', 3: 'Beaucoup plus dur que prévu : une seule back-off, à −10 % du top set.', 4: 'Plus facile : back-offs recalculées plus lourdes, jamais de série en plus.', 5: 'Top set raté : arrêt de l\'exercice, ou cette back-off au choix.' }[a.rule];
+    var scheme = a.rule === 3 || a.rule === 5 ? a.n + ' × ' + a.reps + ' à −10 %' : a.n + ' × ' + a.reps + ' @ RPE ' + fmt(a.rpe);
+    var label = a.n > 1 ? 'Back-offs' : 'Back-off';
+    return '<div class="row' + (changed ? ' changed' : '') + '"><div class="rx"><span class="kind">' + label + '</span><span class="scheme">' + scheme + '</span></div>' +
+      '<div class="load"><span class="kg">' + fmt(a.load) + '</span><span class="unit">kg</span>' + (changed ? '<span class="was">prévu : ' + bo.n + ' × ' + fmt(bo.load) + ' kg</span>' : '') + '</div>' +
+      plateHtml(a.load) + (changed && rule ? '<p class="rule">' + rule + '</p>' : '') + '</div>';
+  }
+
+  function renderJournal() {
+    var rows = sim.weeks.map(function (W, w) {
+      return '<tr class="' + (w === state.week ? 'current' : '') + '"><td>S' + (w + 1) + '</td><td>' + weekShort(W.wk) + '</td>' +
+        ['squat', 'bench', 'deadlift'].map(function (l) { return '<td>' + fmt1(W.Estart[l]) + '</td>'; }).join('') + '</tr>';
+    });
+    var E0 = state.inputs.E, Ef = sim.Efinal;
+    rows.push('<tr><td>Fin</td><td></td>' + ['squat', 'bench', 'deadlift'].map(function (l) {
+      return '<td>' + fmt1(Ef[l]) + '<span class="d">' + signed(Ef[l] - E0[l]) + '</span></td>';
+    }).join('') + '</tr>');
+    $('e1rm-table').innerHTML = '<thead><tr><th>Sem.</th><th>Bloc</th><th>Squat</th><th>Bench</th><th>Deadlift</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
+    if (!sim.log.length) {
+      $('events').innerHTML = '<li class="empty">Aucune pour l\'instant. Tout validé « comme prévu » : seule la progression par défaut fait monter l\'e1RM. Choisissez « plus facile », « plus dur » ou « raté » sur un top set pour voir la correction.</li>';
+    } else {
+      $('events').innerHTML = sim.log.slice().reverse().map(function (e) {
+        var d = e.upd.after - e.upd.before;
+        return '<li><span class="when">S' + (e.w + 1) + ' · ' + DAY_LONG[e.day] + '</span><span>' + esc(e.name) + ' : ' + STATUS_LABEL[e.status] + ' → ' + LIFT_NAME[e.lift] + ' ' + fmt1(e.upd.before) + ' → ' + fmt1(e.upd.after) + ' (' + signed(d) + ')</span></li>';
+      }).join('');
+    }
+  }
+
+  function render() {
+    sim = replay(state.inputs, state.validations);
+    if (state.week > sim.plan.length - 1) state.week = sim.plan.length - 1;
+    renderStrip(); renderWeek(); renderJournal();
+    saveState();
+  }
+
+  // ---------- Événements
+  form.addEventListener('change', function () {
+    var next = readForm(), cur = state.inputs;
+    var structural = next.phase !== cur.phase || next.goal !== cur.goal || next.tpl !== cur.tpl || next.level !== cur.level ||
+      next.newAthlete !== cur.newAthlete || next.calibWeek !== cur.calibWeek;
+    state.inputs = next;
+    if (structural) { state.validations = {}; }
+    writeForm(); render();
+  });
+  form.addEventListener('submit', function (e) { e.preventDefault(); });
+  $('reset').addEventListener('click', function () { state.validations = {}; render(); });
+  $('prev').addEventListener('click', function () { if (state.week > 0) { state.week--; render(); } });
+  $('next').addEventListener('click', function () { if (state.week < sim.plan.length - 1) { state.week++; render(); } });
+  $('strip').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-week]');
+    if (b) { state.week = +b.getAttribute('data-week'); render(); }
+  });
+  $('sessions').addEventListener('click', function (e) {
+    var b = e.target.closest('.chip');
+    if (!b) return;
+    var key = b.getAttribute('data-key'), st = b.getAttribute('data-status');
+    if (st === 'as_planned') delete state.validations[key];
+    else state.validations[key] = { status: st };
+    render();
+    var again = document.querySelector('.chip[data-key="' + key + '"][data-status="' + st + '"]');
+    if (again) again.focus();
+  });
+  $('sessions').addEventListener('change', function (e) {
+    var s = e.target.closest('select[data-key]');
+    if (!s) return;
+    var key = s.getAttribute('data-key');
+    if (state.validations[key]) state.validations[key].repsDone = +s.value;
+    render();
+    var again = document.getElementById(s.id);
+    if (again) again.focus();
+  });
+
+  writeForm();
+  render();
+})();
+</script>
+</body>
+</html>
