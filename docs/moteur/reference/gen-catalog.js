@@ -217,6 +217,14 @@ const dlTable = (() => {
   });
   return s;
 })();
+// Baisse de volume du deload (séries × reps des principaux), template 5 jours
+const dropOf = (b, L) => {
+  const plan = [{ block: b, k: L, L }, { block: 'DELOAD', k: 1, L: 1, prevBlock: b, prevL: L }];
+  const v = (w) => P.volumeOf(P.weekSessions({ plan, w, tpl: 5, phase: PH, E, opt }));
+  return Math.round(100 * (1 - v(1) / v(0)));
+};
+const drops = { ACC: dropOf('ACC', 4), TRANS: dropOf('TRANS', 3), INT: dropOf('INT', 3) };
+const pctTxt = (x) => fr(Math.round(x * 10000) / 100).replace(/,?0+$/, '') + ' %';
 const calibWk = { block: 'CALIB', k: 1, L: 1 };
 const calibTable = (() => {
   let s = '| Créneau | Prescription | Charges |\n|---|---|---|\n';
@@ -229,7 +237,7 @@ const calibTable = (() => {
 
 const md = `# Blocs et templates prêts à l'emploi (exemple : S 170 / B 115 / D 180)
 
-> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.3), sans retouche à la main.
+> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.4), sans retouche à la main.
 >
 > **Hypothèses** : e1RM squat 170, bench 115, deadlift 180 · phase **maintien** (les différences en déficit et en surplus sont au §6) · niveau intermédiaire · disques de 1,25 kg, donc sauts de 2,5 kg · e1RM supposés constants pour la lisibilité (en vrai, ils bougent à chaque validation, §8).
 
@@ -249,7 +257,7 @@ La charge n'est **jamais figée à l'avance** : le moteur la recalcule à chaque
 
 1. **e1RM vivant** : recalculé à chaque top set, au lieu d'un 1RM testé une fois et vite périmé ;
 2. **RPE cible** : la charge du jour suit la forme du jour (back-offs recalculées après le top set) ;
-3. **progression par défaut, corrigée par la validation** : l'app fait progresser toute seule, et les boutons « plus facile », « plus dur » et « raté » corrigent.
+3. **progression prévue, corrigée et apprise** : l'app fait progresser toute seule, les boutons « plus facile », « plus dur » et « raté » corrigent chaque semaine, et le moteur apprend ta vitesse réelle à chaque fin de cycle (voir [progression.md](./progression.md)).
 
 ## 2. Les e1RM de départ (variantes comprises)
 
@@ -307,11 +315,10 @@ Les back-offs sont recalculées d'après le top set réellement validé. Comme e
 
 **Par défaut, aucune semaine n'est ajoutée.** Pour un nouvel athlète, les **2 premières semaines du premier bloc** servent de calibration :
 
-- l'app demande le ressenti sur chaque top set (plus facile, comme prévu, plus dur ou raté) au lieu de le laisser en option ;
-- l'e1RM se recale plus vite (α = 0,6 au lieu de 0,4) ;
+- chaque top set validé pèse plus dans l'e1RM (α = 0,6 au lieu de 0,4), qui se recale donc plus vite ;
 - la vague RPE commence bas (top sets à RPE 7 en maintien), donc ces semaines sont prudentes par construction.
 
-**Semaine d'introduction (CALIB), en option** : seulement si l'e1RM est incertain (vieux max, reprise après plusieurs semaines d'arrêt). Les top sets sont à RPE 7 au plus, avec moins de séries. La prudence vient du RPE cible, pas d'une charge minorée en cachette : le RPE affiché correspond toujours à la charge, sinon « plus facile » ferait baisser l'e1RM.
+**Semaine d'introduction (CALIB), en option** : seulement si l'e1RM est incertain (vieux max, reprise après plusieurs semaines d'arrêt). Elle **remplace** la 1re semaine du premier bloc : le plan ne s'allonge pas, et le bloc reprend à sa semaine 2. Les top sets sont à RPE 7 au plus, avec moins de séries. La prudence vient du RPE cible, pas d'une charge minorée en cachette : le RPE affiché correspond toujours à la charge, sinon « plus facile » ferait baisser l'e1RM.
 
 ${calibTable}
 ### 4.2 Accumulation (ACC, 3 à 6 semaines selon le plan, ici 4)
@@ -351,7 +358,7 @@ ${ctrl}
 
 \`2 × max(2 ; reps du bloc − 2)\` à **90 % de la charge prévue la dernière semaine du bloc**, sans top set.
 
-- Le volume baisse d'environ moitié et l'intensité de 10 %.
+- Le volume (séries × reps) baisse de ${drops.ACC} % après l'accumulation, ${drops.TRANS} % après la transmutation et ${drops.INT} % après l'intensification, car les reps baissent aussi. L'intensité baisse de 10 %.
 - Toutes les séances restent : elles sont juste plus courtes.
 - Le renforcement passe à ${P.ACC_SETS[PH].DELOAD} séries à RIR 3–4.
 
@@ -393,6 +400,8 @@ ${peakTable(3)}
 ### 4.8 Semaine de compétition
 
 ${peakTable(4)}
+> Les charges en % de l'ouverture sont **arrondies vers le bas** : à partir de J-6, rien ne doit dépasser 85 % de l'ouverture (INV-10).
+
 **Avec 3 ou 4 jours d'entraînement**, les mêmes ancres sont placées sur le jour disponible le plus proche, de préférence la veille :
 
 ${anchorTable()}
@@ -417,7 +426,7 @@ ${phaseTable()}
 
 ${planTable()}
 - **Nouvel athlète** : aucune semaine en plus, les 2 premières semaines servent de calibration (§4.1). La semaine d'introduction n'est ajoutée que si l'e1RM est incertain.
-- **Hors prépa** : chaque cycle se termine par un deload et un bilan (rotation des variantes, volume, poids). Le cycle suivant repart sur les e1RM à jour.
+- **Hors prépa** : chaque cycle se termine par un deload et un bilan (vitesse de progression, volume, rotation des variantes, poids). Le cycle suivant repart sur les e1RM à jour.
 - **Compétition planifiée** : le moteur construit le plan à rebours depuis la date (§7.5 de la spec). Les prépas de 4 à 24 semaines sont gérées.
 
 ---
@@ -426,7 +435,7 @@ ${planTable()}
 
 ### Ce que fait l'athlète
 
-Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète tape **✓** quand c'est fait. Sur le top set seulement, trois boutons optionnels permettent de corriger : **plus facile**, **plus dur**, **raté**. On ne demande pas de RPE chiffré : estimer ses répétitions en réserve est plus fiable près de l'échec et sur les charges lourdes, donc sur le top set, pas sur les back-offs. Pendant les 2 semaines de calibration et sur les singles de contrôle, le ressenti est demandé à chaque top set : c'est toujours un seul geste.
+Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète tape **✓** quand c'est fait. Sur le top set, quatre boutons, sans choix présélectionné : **comme prévu**, **plus facile**, **plus dur**, **raté**. C'est un seul geste, et c'est lui qui permet au moteur de suivre et d'apprendre ta progression. On ne demande pas de RPE chiffré : estimer ses répétitions en réserve est plus fiable près de l'échec et sur les charges lourdes, donc sur le top set, pas sur les back-offs. Après ${P.NUDGE_STREAK} top sets de suite « comme prévu » sur un lift, l'app rappelle à quoi servent les autres boutons.
 
 **Exemple** : squat du samedi, accumulation S1, top set ${val.top.reps} @ ${fr(val.top.rpe)} à **${fr(val.top.load)} kg**, puis ${val.bo.n} back-offs prévues à ${fr(val.bo.load)} kg.
 
@@ -436,16 +445,16 @@ ${val.table}
 | Moment | Action automatique |
 |---|---|
 | Inscription | e1RM déduits de séries récentes (charge × reps @ RPE) ; template choisi selon les jours disponibles ; 2 semaines en mode calibration |
-| Chaque dimanche | Génération de la semaine : bloc, RPE, séries, charges |
+| Chaque dimanche | e1RM prédit pour la semaine, puis génération : bloc, RPE, séries, charges |
 | Avant la séance | Échauffements générés ; check-in de forme facultatif (« normal » par défaut) |
 | Après le top set | Back-offs recalculées depuis le top set validé |
 | Fin de séance | e1RM mis à jour ; double progression du renforcement |
 | Fin de semaine | Signaux de fatigue analysés : RPE allégé, séries retirées ou deload avancé |
-| Fin de bloc | Volume adaptatif (±1 série), deload repoussé ou avancé |
-| Fin de cycle | Bilan, rotation des variantes, proposition de diet break ou de changement de phase |
+| Fin de bloc | Deload repoussé ou avancé |
+| Fin de cycle | Bilan d'un single de contrôle au suivant : vitesse de progression apprise, volume adaptatif (±1 série), rotation des variantes, proposition de diet break ou de changement de phase |
 | Compétition | Plan à rebours, ouvertures, 2e et 3e essais recalculés en direct |
 
-**Progression par défaut.** Quand tout est validé « comme prévu », l'app suppose une petite progression : **+0,2 %/semaine au maintien** pour un intermédiaire (+0,3 % en surplus, 0 en déficit). Les boutons « plus facile », « plus dur » et « raté » corrigent cette hypothèse. Ainsi, même un athlète qui ne fait que valider progresse, et une progression trop optimiste se corrige d'elle-même.
+**Progression prévue.** Chaque semaine de charge, l'app prévoit une petite progression : **+${pctTxt(P.DRIFT.intermediate.maintenance)} au maintien** pour un intermédiaire (+${pctTxt(P.DRIFT.intermediate.surplus)} en surplus, +${pctTxt(P.DRIFT.intermediate.deficit)} en sèche, 0 en déficit agressif). Les boutons « plus facile », « plus dur » et « raté » corrigent cette prévision chaque semaine, et le bilan de cycle apprend ta vraie vitesse, lift par lift (facteur de 0 à 2) : si tu progresses vite, tes charges montent plus vite. Vitesses réalistes, projections et simulations : [progression.md](./progression.md).
 `;
 
 fs.writeFileSync(OUT, md);

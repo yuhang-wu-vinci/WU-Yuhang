@@ -8,12 +8,13 @@ Le cœur de l'app est un **moteur de programmation** : il génère et ajuste le 
 
 | Document | Contenu |
 |---|---|
-| [Spécification du moteur](docs/moteur/specification.md) | Règles complètes : invariants (≤ 4 séries par mouvement principal top set compris, ≤ 3 séries en renforcement), périodisation par blocs, cycles off-season sans semaine de test, rotation des variantes, modulation selon la nutrition, prescription RPE, autorégulation, estimation de l'e1RM, gestion de la fatigue, module compétition, modèle de données, cas de test et programmes de référence |
+| [Spécification du moteur](docs/moteur/specification.md) | Règles complètes : invariants (≤ 4 séries par mouvement principal top set compris, ≤ 3 séries en renforcement), périodisation par blocs, cycles off-season sans semaine de test, rotation des variantes, modulation selon la nutrition, prescription RPE, autorégulation, estimation de l'e1RM, vitesse de progression prévue et apprise, bilan de cycle, gestion de la fatigue, module compétition, modèle de données, cas de test et programmes de référence |
 | [Blocs et templates](docs/moteur/blocs-et-templates.md) | Tous les blocs (calibration, accumulation, transmutation, intensification, deload, réalisation, affûtage, compétition) et les templates 3, 4 et 5 jours, avec les charges calculées pour S 170 / B 115 / D 180, plus la validation en un geste |
-| [Moteur de référence](docs/moteur/reference/README.md) | Implémentation JavaScript des règles (fonctions pures), ses tests, le générateur du catalogue et un simulateur interactif |
-| [Programme en cours](docs/moteur/programme-actuel.md) | Le programme réel : sèche sans compétition, 2 cycles de 8 semaines à partir du lundi 7 décembre 2026, charges en kg et RPE prévu pour S 170 / B 115 / D 175 |
+| [Progression](docs/moteur/progression.md) | À quelle vitesse un intermédiaire peut progresser selon la recherche, d'où viennent les « 10 kg par bloc », comment le moteur prévoit puis apprend ta vitesse, projections pour S 170 / B 115 / D 180, simulations et audit de cohérence |
+| [Moteur de référence](docs/moteur/reference/README.md) | Implémentation JavaScript des règles (fonctions pures), ses tests, l'audit de toutes les combinaisons de plans, les simulations de progression, les générateurs des documents et un simulateur interactif |
+| [Programme en cours](docs/moteur/programme-actuel.md) | Le programme réel : sèche sans compétition, 2 cycles de 8 semaines à partir du lundi 7 décembre 2026, charges en kg et RPE prévu pour S 170 / B 115 / D 175, calculés avec le moteur v0.4 |
 | [Exemple de préparation de compétition](docs/moteur/exemple-competition.md) | Préparation de 16 semaines (déficit puis compétition) générée avec les mêmes règles, avec les variantes surplus / maintien / sans compétition |
 
 ## État
 
-Phase de conception : la logique du moteur est spécifiée (v0.3). Un moteur de référence en JavaScript vérifie les règles par des tests et génère le catalogue des blocs. L'app mobile n'est pas encore implémentée.
+Phase de conception : la logique du moteur est spécifiée (v0.4). Un moteur de référence en JavaScript la vérifie par des tests, un audit de toutes les combinaisons de plans et des simulations de progression, et génère les documents. L'app mobile n'est pas encore implémentée.

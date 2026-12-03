@@ -1,5 +1,7 @@
 // Vérifie le moteur de référence contre les cas de test de la spécification (§16)
 // et contre les charges déjà publiées. Usage : node test.js
+const fs = require('fs');
+const path = require('path');
 const P = require('./engine.js');
 let fails = 0, checks = 0;
 function eq(label, got, exp) {
@@ -52,9 +54,10 @@ eq('Exemple S12 (R1)', peakLoads(0), [['Lun', 'J-33', [[142.5, 135], [97.5, 92.5
 eq('Exemple S13 (R2)', peakLoads(1), [['Lun', 'J-26', [[142.5, 135], [97.5, 92.5]]], ['Mar', 'J-25', [[92.5, 87.5]]], ['Mer', 'J-24', [[150], [125]]], ['Jeu', 'J-23', [[97.5]]], ['Sam', 'J-21', [[[155, 162.5]], [[105, 110]], [[160, 167.5]]]]]);
 eq('Exemple S14 (R3)', peakLoads(2), [['Lun', 'J-19', [[140], [97.5, 92.5]]], ['Mar', 'J-18', [[92.5, 87.5]]], ['Mer', 'J-17', [[147.5], [125]]], ['Jeu', 'J-16', [[97.5]]], ['Sam', 'J-14', [[160, 140], [107.5, 95]]]]);
 eq('Exemple S15 (affûtage)', peakLoads(3), [['Lun', 'J-12', [[145], [100]]], ['Mar', 'J-11', [[92.5]]], ['Mer', 'J-10', [[160, 145]]], ['Jeu', 'J-9', [[97.5]]], ['Sam', 'J-7', [[155, 140], [105, 95]]]]);
-eq('Exemple S16 (compét.)', peakLoads(4), [['Lun', 'J-5', [[125], [90]]], ['Mer', 'J-3', [[115], [90], [112.5]]], ['Jeu', 'J-2', [[77.5]]]]);
+// Semaine de compétition : charges plafonnées à 85 % de l'ouverture, donc arrondies vers le bas (§9.5, INV-10)
+eq('Exemple S16 (compét.)', peakLoads(4), [['Lun', 'J-5', [[122.5], [87.5]]], ['Mer', 'J-3', [[115], [87.5], [110]]], ['Jeu', 'J-2', [[77.5]]]]);
 
-// ---- Programme en cours (déficit, D 175) : singles de contrôle S7 et deload S8
+// ---- Programme en cours (déficit, D 175) : singles de contrôle S7 et deload S8, à e1RM constant
 const int3 = [1, 2, 3].map(k => ({ block: 'INT', k, L: 3, control: k === 3 }));
 const s7 = P.weekSessions({ plan: int3, w: 2, tpl: 5, phase: 'deficit', E: E175, opt });
 const heavy7 = s7.flatMap(s => s.items.filter(it => it.role === 'heavy').map(it => [it.exId, it.lines[0].kind, it.lines[0].load, it.lines[1].load]));
@@ -62,6 +65,33 @@ eq('Programme S7', heavy7, [['deadlift', 'single', 162.5, 147.5], ['squat', 'sin
 const s8 = P.weekSessions({ plan: [{ block: 'DELOAD', k: 1, L: 1, prevBlock: 'INT', prevL: 3 }], w: 0, tpl: 5, phase: 'deficit', E: E175, opt });
 const sq8 = s8.flatMap(s => s.items.filter(it => it.exId === 'squat' || it.exId === 'deadlift').map(it => [it.exId, it.lines[0].n, it.lines[0].reps, it.lines[0].load]));
 eq('Programme S8', sq8, [['deadlift', 2, 2, 137.5], ['squat', 2, 2, 135]]);
+
+// ---- Programme en cours, tel que publié : les 72 créneaux de S1 à S8 (charges indicatives du document) sont ceux
+// du moteur, avec le deadlift prioritaire, le diet break de S4 et la prédiction de +0,1 % par semaine de charge en sèche
+function docWeeks(file) {
+  const weeks = {}; let cur = null;
+  fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split('\n').forEach((line) => {
+    const h = line.match(/^#### S(\d+) — /); if (h) { cur = +h[1]; weeks[cur] = []; return; }
+    if (cur && /^#{2,3} /.test(line)) cur = null;
+    if (cur && /^\| (Lun|Mar|Mer|Jeu|Sam|)\s*\|/.test(line) && !/Jour/.test(line)) {
+      const cells = line.split('|').map((c) => c.trim());
+      weeks[cur].push({ ex: cells[2], loads: (cells[5].match(/\d+(,\d+)?(?= kg)/g) || []).map((x) => +x.replace(',', '.')) });
+    }
+  });
+  return weeks;
+}
+{
+  const doc = docWeeks('programme-actuel.md');
+  const plan = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  let Ew = Object.assign({}, E175), diff = [], slots = 0;
+  for (let w = 0; w < 8; w++) {
+    if (w > 0) Ew = P.predictNextWeek(Ew, plan[w], 'intermediate', 'deficit');
+    const got = P.weekSessions({ plan, w, tpl: 5, phase: w === 3 ? 'maintenance' : 'deficit', E: Ew, opt, mods: { priorityLift: 'deadlift' } })
+      .flatMap((s) => s.items.map((it) => it.lines.map((l) => l.load)));
+    got.forEach((g, i) => { slots++; const d = doc[w + 1][i]; if (!d || JSON.stringify(g) !== JSON.stringify(d.loads)) diff.push('S' + (w + 1) + ' ' + (d ? d.ex : '?') + ' ' + JSON.stringify(g)); });
+  }
+  eq('Programme en cours S1–S8 (' + slots + ' créneaux)', diff, []);
+}
 
 // ---- Validation en un geste
 const top = { kind: 'top', n: 1, reps: 5, rpe: 7, load: 132.5 };
@@ -87,6 +117,56 @@ let Ed = { squat: 170, bench: 115, deadlift: 180 };
 const next = cyc.concat([{ block: 'ACC', k: 1, L: 5 }]);
 for (let w = 1; w < next.length; w++) Ed = P.predictNextWeek(Ed, next[w], 'intermediate', 'maintenance');
 eq('T26 drift sur un cycle', +Ed.squat.toFixed(1), 173.1);
+
+// ---- v0.4 : modulateurs, vague figée, progression, apprentissage, bilan de cycle, validateur
+const E180_ = { squat: 170, bench: 115, deadlift: 180 };
+const accW = { block: 'ACC', k: 1, L: 3 };
+const t06 = P.loadingSlot('deadlift', 'heavy', accW, 'deficit', E175, opt, { priorityLift: 'deadlift' });
+eq('T06 deadlift prioritaire : 4 séries, leg curl à 3', [t06.reduce((a, l) => a + l.n, 0), P.accessoryFor('leg_curl', accW, 'deficit', 99, { priorityLift: 'deadlift' }).sets], [4, 3]);
+const saved = P.ACC_SETS.deficit.ACC; P.ACC_SETS.deficit.ACC = 4;
+const v07 = P.validatePlan({ plan: P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' }), tpl: 5, phase: 'deficit', E: E180_, opt });
+P.ACC_SETS.deficit.ACC = saved;
+eq('T07 renforcement à 4 séries → INV-02', v07.errors.some((e) => e.id === 'INV-02'), true);
+const int3w = { block: 'INT', k: 3, L: 3, wavePhase: 'deficit' };
+eq('T14 vague figée en déficit, séries du maintien', [P.loadingSlot('squat', 'heavy', int3w, 'maintenance', E180_, opt)[0].rpe,
+  P.loadingSlot('squat_hb', 'volume', int3w, 'maintenance', E180_, opt).reduce((a, l) => a + l.n, 0),
+  P.loadingSlot('squat_hb', 'volume', int3w, 'deficit', E180_, opt).reduce((a, l) => a + l.n, 0)], [8.5, 3, 2]);
+eq('Arrondi vers le bas des charges plafonnées', [P.roundDown(124, 2.5), P.roundDown(89.25, 2.5), P.roundDown(122.5, 2.5), P.roundLoad(124, 2.5)], [122.5, 87.5, 122.5, 125]);
+const acc2 = { block: 'ACC', k: 2, L: 3 };
+eq('Prédiction : +0,1 % en sèche, 0 en déficit agressif, 0 vers un deload', [
+  +P.predictNextWeek(E180_, acc2, 'intermediate', 'deficit').squat.toFixed(2),
+  P.predictNextWeek(E180_, acc2, 'intermediate', 'deficit', { aggressive: true }).squat,
+  P.predictNextWeek(E180_, { block: 'DELOAD', k: 1, L: 1, prevBlock: 'ACC', prevL: 3 }, 'intermediate', 'maintenance').squat,
+  +P.predictNextWeek(E180_, acc2, 'intermediate', 'surplus', { multiplier: { squat: 2 } }).squat.toFixed(2)], [170.17, 170, 170, 170.85]);
+eq('Tendance : 2e « plus facile » de suite → α 0,6', [P.updateE1rm(170, 175, 'easier', 'standard', 'easier').alpha, P.updateE1rm(170, 175, 'easier', 'standard', 'harder').alpha,
+  P.updateE1rm(170, 175, 'easier', 'standard', 'as_planned').alpha, P.updateE1rm(170, 150, 'failed', 'standard', 'harder').alpha, P.updateE1rm(170, 150, 'failed', 'standard', null).alpha], [0.6, 0.4, 0.4, 0.4, 0.15]);
+eq('Rappel après 6 « comme prévu » de suite', [P.needsFeedbackNudge(Array(6).fill('as_planned')), P.needsFeedbackNudge(Array(5).fill('as_planned')), P.needsFeedbackNudge(['easier'].concat(Array(5).fill('as_planned')))], [true, false, false]);
+const shape = ['deficit', 'maintenance', 'surplus'].map((ph) => P.cycleShape('intermediate', ph));
+eq('Cycles off-season (semaines, dont de charge)', shape.map((c) => [c.weeks, c.loading]), [[8, 6], [11, 9], [12, 10]]);
+eq('Progression attendue par an, intermédiaire (%)', ['deficit', 'maintenance', 'surplus'].map((ph) => +(100 * P.expectedPerYear('intermediate', ph)).toFixed(1)), [4, 8.9, 11.4]);
+const pj = P.projection(E180_, { level: 'intermediate', phase: 'maintenance', weeks: 52 });
+eq('Projection 1 an au maintien : squat bas / milieu / haut', [pj.squat.low, pj.squat.mid, pj.squat.high].map((x) => +x.toFixed(1)), [177.4, 185.1, 193.1]);
+{
+  const g = P.driftFor('intermediate', 'maintenance'), base = { level: 'intermediate', phase: 'maintenance', loadingWeeks: 9, fatigueIndex: 0 };
+  const E1 = (rate) => { const o = {}; P.LIFTS.forEach((l) => { o[l] = E180_[l] * Math.pow(1 + rate, 9); }); return o; };
+  const fast = P.cycleReview(Object.assign({ E0: E180_, E1: E1(2 * g), state: {} }, base));
+  eq('Apprentissage : 2 fois plus vite que prévu → facteur 1,5, on garde le volume', [+fast.multiplier.squat.toFixed(6), fast.lifts.squat.decision], [1.5, 'keep']);
+  const blind = P.cycleReview(Object.assign({ E0: E180_, E1: E1(2 * g), signals: { squat: 0, bench: 1, deadlift: 2 }, state: {} }, base));
+  eq('Apprentissage seulement avec au moins 2 « plus facile » ou « plus dur »', [blind.multiplier.squat, blind.multiplier.bench, +blind.multiplier.deadlift.toFixed(6)], [1, 1, 1.5]);
+  const flat = P.cycleReview(Object.assign({ E0: E180_, E1: E180_, state: {} }, base));
+  eq('Bilan : stagnation sans fatigue au maintien → +1 série, facteur 0,5', [flat.lifts.squat.decision, flat.volumeOffset.squat, flat.multiplier.squat], ['add_set', 1, 0.5]);
+  const tired = P.cycleReview(Object.assign({}, base, { E0: E180_, E1: E180_, fatigueIndex: 0.5, state: { volumeOffset: { squat: 1 } } }));
+  eq('Bilan : stagnation avec fatigue → −1 série', [tired.lifts.squat.decision, tired.volumeOffset.squat], ['remove_set', 0]);
+  const cut = P.cycleReview({ E0: E180_, E1: E180_, loadingWeeks: 6, level: 'intermediate', phase: 'deficit', fatigueIndex: 0, state: {} });
+  eq('Bilan : stagnation sans fatigue en sèche → RPE +0,5', [cut.lifts.squat.decision, cut.rpeBonus.squat, cut.volumeOffset.squat], ['rpe_bonus', 0.5, 0]);
+  const surplus = P.cycleReview({ E0: E180_, E1: E1(0.003), loadingWeeks: 10, level: 'intermediate', phase: 'surplus', fatigueIndex: 0, state: {} });
+  eq('Bilan : progression conforme en surplus sans fatigue → +1 série', surplus.lifts.squat.decision, 'add_set');
+}
+const p0 = P.buildPlan({ goal: 'offseason', phase: 'maintenance', level: 'intermediate' });
+const p1 = P.buildPlan({ goal: 'offseason', phase: 'maintenance', level: 'intermediate', calib: true });
+eq('Semaine d\'introduction : remplace la S1 sans allonger le plan', [p1.length - p0.length, p1[0].block, p1[0].replaces, p1[1].block, p1[1].k], [0, 'CALIB', 'ACC', 'ACC', 2]);
+eq('Validateur : cycle type sans erreur ni avertissement', (() => { const r = P.validatePlan({ plan: p0, tpl: 5, phase: 'maintenance', E: E180_, opt }); return [r.errors.length, r.warnings.length]; })(), [0, 0]);
+eq('Volume adaptatif du deadlift sur ses créneaux Technique', P.adaptiveRoles(5).deadlift, ['technique']);
 
 // ---- Cohérence du RPE affiché : sur tout créneau à top set, « plus facile » fait monter l'e1RM et « plus dur » le fait baisser
 const E180 = { squat: 170, bench: 115, deadlift: 180 };

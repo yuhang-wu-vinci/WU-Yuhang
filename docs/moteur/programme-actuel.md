@@ -1,6 +1,6 @@
 # Programme en cours : sèche, sans compétition
 
-> Calculé avec les règles de la [spécification](./specification.md) (v0.2) et tes réponses. Les charges sont **indicatives** : l'app les recalcule chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3). Le cycle 1 est détaillé semaine par semaine. Le cycle 2 reprend la même structure, avec une variante changée.
+> Calculé avec le [moteur de référence](./reference/README.md) (spécification v0.4) et tes réponses. Les charges sont **indicatives** : l'app les recalcule chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3). Celles de ce document supposent que tu valides chaque top set « comme prévu » : le moteur prévoit alors une progression de +0,1 % de ton e1RM par semaine de charge, même en sèche (§11.3). Le cycle 1 est détaillé semaine par semaine. Le cycle 2 reprend la même structure, avec une variante changée.
 
 ---
 
@@ -144,7 +144,7 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 | Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 4 @ RPE 6,5 | 87,5 kg |
 | Sam | Squat compétition | Lourd | 1 × 5 @ RPE 8,5 + 2 × 5 @ RPE 7,5 | 140 kg → 132,5 kg (−5,4 %) |
 |  | Bench compétition | Lourd | 1 × 5 @ RPE 8,5 + 2 × 5 @ RPE 7,5 | 95 kg → 90 kg (−5,3 %) |
-|  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 4 @ RPE 6,5 | 115 kg |
+|  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 4 @ RPE 6,5 | 117,5 kg |
 
 ### S4 · Deload et diet break (fêtes)
 
@@ -160,9 +160,9 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 | Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 77,5 kg |
 | Sam | Squat compétition | Lourd | 2 × 3 @ 90 % de la charge prévue en S-1 (pas de top set) | 125 kg |
 |  | Bench compétition | Lourd | 2 × 3 @ 90 % de la charge prévue en S-1 (pas de top set) | 85 kg |
-|  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 102,5 kg |
+|  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 105 kg |
 
-> Deload : 2 séries par exercice, sans top set, à 90 % de la charge prévue la semaine précédente, avec la même fréquence. Le volume baisse de moitié environ, l'intensité de 10 %.
+> Deload : 2 séries par exercice, sans top set, à 90 % de la charge prévue la semaine précédente, avec la même fréquence. Le volume (séries × reps) baisse de 55 %, l'intensité de 10 %.
 
 ### Bloc 2 · Intensification (S5–S7)
 
@@ -172,8 +172,8 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 |---|---|---|---|---|
 | Lun | Squat high-bar | Volume | 1 × 5 @ RPE 7 + 1 × 5 @ RPE 6 | 122,5 kg → 117,5 kg (−4,1 %) |
 |  | Bench compétition | Volume | 1 × 5 @ RPE 7 + 1 × 5 @ RPE 6 | 90 kg → 85 kg (−5,6 %) |
-| Mar | Bench 2ct (pause 2 s) | Modéré | 1 × 4 @ RPE 7 + 1 × 4 @ RPE 6 | 87,5 kg → 82,5 kg (−5,7 %) |
-| Mer | Deadlift compétition | Lourd | 1 × 3 @ RPE 7,5 + 3 × 3 @ RPE 6,5 | 147,5 kg → 140 kg (−5,1 %) |
+| Mar | Bench 2ct (pause 2 s) | Modéré | 1 × 4 @ RPE 7 + 1 × 4 @ RPE 6 | 90 kg → 85 kg (−5,6 %) |
+| Mer | Deadlift compétition | Lourd | 1 × 3 @ RPE 7,5 + 3 × 3 @ RPE 6,5 | 150 kg → 142,5 kg (−5 %) |
 |  | Squat pausé 2 s | Technique | 2 × 3 @ RPE 6,5 | 122,5 kg |
 | Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 3 @ RPE 6,5 | 90 kg |
 | Sam | Squat compétition | Lourd | 1 × 3 @ RPE 7,5 + 2 × 3 @ RPE 6,5 | 145 kg → 137,5 kg (−5,2 %) |
@@ -187,7 +187,7 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 | Lun | Squat high-bar | Volume | 1 × 5 @ RPE 7,5 + 1 × 5 @ RPE 6,5 | 125 kg → 117,5 kg (−6 %) |
 |  | Bench compétition | Volume | 1 × 5 @ RPE 7,5 + 1 × 5 @ RPE 6,5 | 92,5 kg → 87,5 kg (−5,4 %) |
 | Mar | Bench 2ct (pause 2 s) | Modéré | 1 × 4 @ RPE 7,5 + 1 × 4 @ RPE 6,5 | 90 kg → 85 kg (−5,6 %) |
-| Mer | Deadlift compétition | Lourd | 1 × 3 @ RPE 8 + 3 × 3 @ RPE 7 | 150 kg → 142,5 kg (−5 %) |
+| Mer | Deadlift compétition | Lourd | 1 × 3 @ RPE 8 + 3 × 3 @ RPE 7 | 152,5 kg → 145 kg (−4,9 %) |
 |  | Squat pausé 2 s | Technique | 2 × 3 @ RPE 7 | 125 kg |
 | Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 3 @ RPE 7 | 92,5 kg |
 | Sam | Squat compétition | Lourd | 1 × 3 @ RPE 8 + 2 × 3 @ RPE 7 | 147,5 kg → 140 kg (−5,1 %) |
@@ -205,7 +205,7 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 |  | Squat pausé 2 s | Technique | 2 × 3 @ RPE 7 | 125 kg |
 | Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 3 @ RPE 7 | 92,5 kg |
 | Sam | Squat compétition | Lourd | 1 × 1 @ RPE 8 (single de contrôle) + 2 × 3 @ RPE 7,5 | 157,5 kg → 142,5 kg (−9,5 %) |
-|  | Bench compétition | Lourd | 1 × 1 @ RPE 8 (single de contrôle) + 2 × 3 @ RPE 7,5 | 105 kg → 95 kg (−9,5 %) |
+|  | Bench compétition | Lourd | 1 × 1 @ RPE 8 (single de contrôle) + 2 × 3 @ RPE 7,5 | 107,5 kg → 97,5 kg (−9,3 %) |
 |  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 3 @ RPE 7 | 122,5 kg |
 
 > **S7, singles de contrôle** : mercredi pour le deadlift, samedi pour le squat et le bench. Les back-offs restent celles d'une semaine normale. L'app met ton e1RM à jour avec ces singles, et tout le cycle 2 est calculé à partir de là.
@@ -219,11 +219,11 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 | Lun | Squat high-bar | Volume | 2 × 3 @ 90 % de la charge prévue en S-1 (pas de top set) | 115 kg |
 |  | Bench compétition | Volume | 2 × 3 @ 90 % de la charge prévue en S-1 (pas de top set) | 82,5 kg |
 | Mar | Bench 2ct (pause 2 s) | Modéré | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 82,5 kg |
-| Mer | Deadlift compétition | Lourd | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 137,5 kg |
+| Mer | Deadlift compétition | Lourd | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 140 kg |
 |  | Squat pausé 2 s | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 112,5 kg |
 | Jeu | Bench 2ct (pause 2 s) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 82,5 kg |
 | Sam | Squat compétition | Lourd | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 135 kg |
-|  | Bench compétition | Lourd | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 90 kg |
+|  | Bench compétition | Lourd | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 92,5 kg |
 |  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 110 kg |
 
 > **Bilan** : progression de tes e1RM, poids et vitesse de perte, fatigue, douleurs. L'app te propose ensuite de continuer la sèche ou de passer au maintien, et annonce les changements de variantes.
@@ -240,10 +240,10 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 | Sem. | Bloc | Deadlift en déficit (samedi, Technique) | Charge indicative |
 |---|---|---|---|
 | S9 | Accumulation 1 | 2 × 4 @ RPE 6 | 127,5 kg |
-| S10 | Accumulation 2 | 2 × 4 @ RPE 6,5 | 127,5 kg |
-| S11 | Accumulation 3 | 2 × 4 @ RPE 6,5 | 127,5 kg |
-| S12 | Deload | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 115 kg |
-| S13 | Intensification 1 | 2 × 3 @ RPE 6,5 | 132,5 kg |
+| S10 | Accumulation 2 | 2 × 4 @ RPE 6,5 | 130 kg |
+| S11 | Accumulation 3 | 2 × 4 @ RPE 6,5 | 130 kg |
+| S12 | Deload | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 117,5 kg |
+| S13 | Intensification 1 | 2 × 3 @ RPE 6,5 | 135 kg |
 | S14 | Intensification 2 | 2 × 3 @ RPE 7 | 135 kg |
 | S15 | Intensification 3 | 2 × 3 @ RPE 7 | 135 kg |
 | S16 | Deload | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 122,5 kg |
@@ -284,7 +284,7 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 
 - Le volume reste stable, dans la plage prévue pour une sèche : squat 6–10, bench 8–12 et deadlift 4–6 séries par semaine.
 - Le 6 au deadlift vient du statut prioritaire.
-- Les deloads coupent environ la moitié du volume, car les reps baissent aussi.
+- Les deloads coupent 43 à 55 % du volume (séries × reps), car les reps baissent aussi.
 
 ---
 
@@ -316,8 +316,9 @@ Projection à −0,5 %/sem. pendant les semaines de déficit :
 **Single de contrôle en S7**
 
 - Squat prévu : 157,5 kg @ RPE 8.
-- Noté à **RPE 7** : e1RM du jour = 176,6 → e1RM lissé de 170 à **173,9 kg** (α = 0,6). Le top set de squat de S9 passe de 135 à **140 kg**.
-- Noté à **RPE 9** : e1RM du jour = 164,9 → e1RM lissé à **166,9 kg**. Le top set de S9 descend à **132,5 kg**.
+- Ton e1RM prévu à ce moment : 170,9 kg (170 plus la progression attendue de 5 semaines de charge).
+- Noté à **RPE 7** : e1RM du jour = 176,6 → e1RM lissé à **174,3 kg** (α = 0,6). Le top set de squat de S9 passe de 137,5 à **140 kg**.
+- Noté à **RPE 9** : e1RM du jour = 164,9 → e1RM lissé à **167,3 kg**. Le top set de S9 descend de 137,5 à **135 kg**.
 
 **Sèche qui va trop vite**
 

@@ -318,15 +318,16 @@ Les back-offs sont recalculées d'après ton top set **réel**. 3 séries au tot
 
 | Jour | Exercice | Rôle | Prescription | Charges indicatives |
 |---|---|---|---|---|
-| Lun (J-5) | Squat compétition | Technique | 2 × 2 @ 80 % de l'ouverture | 125 kg |
-|  | Bench compétition | Technique | 2 × 2 @ 85 % de l'ouverture (commandes) | 90 kg |
+| Lun (J-5) | Squat compétition | Technique | 2 × 2 @ 80 % de l'ouverture | 122,5 kg |
+|  | Bench compétition | Technique | 2 × 2 @ 85 % de l'ouverture (commandes) | 87,5 kg |
 | Mar (J-4) | **Repos (mobilité légère)** | | | |
 | Mer (J-3) | Squat compétition | Technique | 1 × 2 @ 75 % de l'ouverture | 115 kg |
-|  | Bench compétition | Technique | 2 × 1 @ 85 % de l'ouverture (commandes) | 90 kg |
-|  | Deadlift compétition | Technique | 1 × 2 @ 70 % de l'ouverture — optionnel | 112,5 kg |
+|  | Bench compétition | Technique | 2 × 1 @ 85 % de l'ouverture (commandes) | 87,5 kg |
+|  | Deadlift compétition | Technique | 1 × 2 @ 70 % de l'ouverture — optionnel | 110 kg |
 | Jeu (J-2) | Bench compétition | Technique | 2 × 1 @ 75 % de l'ouverture — optionnel | 77,5 kg |
 | Sam (J) | **COMPÉTITION (J)** | | | |
 
+> Cette semaine, les charges sont **arrondies vers le bas** : à partir de J-6, rien ne doit dépasser 85 % de l'ouverture (INV-10, §9.5). Un bench à 90 kg ferait 85,7 % d'une ouverture à 105 kg.
 
 ---
 
