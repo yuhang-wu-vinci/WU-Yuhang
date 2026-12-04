@@ -368,6 +368,82 @@ function chain(pl) {
   eq('T43 de 2 à 60 semaines, 3 phases, 3 niveaux : durée exacte, sans semaine ajoutée, sans erreur du validateur', bad, []);
 }
 
+// =====================================================================================================
+// v0.6 · Lot 1 : poids, phases et calendrier (§7.10, §8.2 à §8.5)
+// =====================================================================================================
+const r4 = (x) => (x == null ? null : +x.toFixed(4));
+const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) => ({ day: d, kg: kg0 * Math.pow(1 + rate, d / 7) }));
+{
+  const t = P.weightTrend(daily(-0.005, 21), 20);
+  const sparse = daily(-0.005, 21).filter((x) => x.day % 3 === 0);   // 2 à 3 pesées par semaine
+  eq('T44 tendance du poids : moyenne sur 7 jours, vitesse de la semaine, de la semaine d\'avant et sur 2 semaines', [r4(t.avg7), r4(t.rate), r4(t.prevRate), r4(t.rate2)], [81.3043, -0.005, -0.005, -0.005]);
+  eq('T44 moins de 4 pesées sur 7 jours : pas de moyenne, pas de vitesse', [P.weightTrend(sparse, 20).avg7, P.weightTrend(sparse, 20).rate2], [null, null]);
+  eq('T44 une date « AAAA-MM-JJ » vaut un jour', P.dayOf('2026-12-07') - P.dayOf('2026-11-30'), 7);
+}
+{
+  const st = (rate, extra) => P.nutritionStatus(Object.assign({ declared: 'deficit', trend: P.weightTrend(daily(rate, 21), 20) }, extra));
+  const s05 = st(-0.005), s09 = st(-0.009), s12 = st(-0.012);
+  eq('T45 sèche à −0,5 / −0,9 / −1,2 %/sem. : agressive, F4', [[s05.aggressive, s05.F4], [s09.aggressive, s09.F4], [s12.aggressive, s12.F4]], [[false, false], [true, false], [true, true]]);
+  const oneWeek = P.nutritionStatus({ declared: 'deficit', trend: { rate: -0.016, prevRate: -0.004, rate2: -0.01 } });
+  eq('T45 F4 aussi sur une seule semaine à plus de 1,5 %', oneWeek.F4, true);
+  eq('T45 un déficit agressif n\'est levé qu\'au début d\'un bloc (INV-09)', [st(-0.005, { prevAggressive: true }).aggressive, st(-0.005, { prevAggressive: true, blockStart: true }).aggressive], [true, false]);
+  const notes = (declared, rate, targetRate) => P.nutritionStatus({ declared, targetRate, trend: P.weightTrend(daily(rate, 21), 20) }).notes;
+  eq('T45 notes neutres, jamais de proposition de phase (§8.5)', [notes('deficit', 0.0005), notes('maintenance', -0.007), notes('surplus', 0.006, 0.0025), notes('surplus', -0.001, 0.0025)],
+    [['deficit-stable'], ['maintenance-losing'], ['surplus-fast'], ['surplus-stable']]);
+}
+{
+  const ok = P.weighInProjection({ classLimit: 83, weighIn: '2h', avg7: 82.3, rate: 0, weeksToJ7: 8 });
+  const late = P.weighInProjection({ classLimit: 83, weighIn: '2h', avg7: 86, rate: -0.002, weeksToJ7: 8 });
+  eq('T46 pesée −83 kg à 2 h : cible à J-7 = 84,245 kg ; 82,3 kg stable : dans la cible', [r4(ok.target), ok.ok, ok.options.length], [84.245, true, 0]);
+  eq('T46 86 kg à −0,2 %/sem., 8 semaines : 84,63 kg projetés → accélérer à −0,26 %/sem. (faisable), passer en −93, ou accepter',
+    [r4(late.projected), late.ok, late.options.map((x) => x.id), r4(late.options[0].rate), late.options[0].feasible, late.options[1].classLimit], [84.6336, false, ['accelerate', 'change_class', 'accept'], -0.0026, true, 93]);
+  eq('T46 rappel de prépa en sèche à J-28 et J-14, une information sans changement de phase', [P.deficitReminder(35, 'deficit'), P.deficitReminder(28, 'deficit'), P.deficitReminder(10, 'deficit'), P.deficitReminder(10, 'maintenance')], [null, 'J-28', 'J-14', null]);
+}
+{
+  eq('T47 score IPF GL (classic, hommes) : 550 kg à 82,5 kg = 76,37 ; 460 kg (S 170 / B 115 / D 175) à 82,3 kg = 63,95', [+P.glPoints(550, 82.5).toFixed(2), +P.glPoints(460, 82.3).toFixed(2)], [76.37, 63.95]);
+}
+{
+  const ch = P.setPhase({ timeline: [{ start: 0, type: 'deficit', targetRate: -0.005 }], type: 'maintenance', day: 17 });
+  eq('T48 changement de phase décidé le jour 17 : effet le lundi suivant (jour 21) ; sortie de sèche → lissage réactif jusqu\'au jour 34',
+    [ch.start, ch.from, ch.to, ch.reactiveUntil, P.phaseAt(ch.timeline, 20), P.phaseAt(ch.timeline, 21)], [21, 'deficit', 'maintenance', 34, 'deficit', 'maintenance']);
+  const line = P.loadingSlot('squat', 'heavy', { block: 'ACC', k: 1, L: 3 }, 'maintenance', E175, opt)[0];
+  const st0 = { E: E175, ratios: {}, prev: {}, lastComp: {}, reactiveUntil: ch.reactiveUntil };
+  const inWin = P.applyTopSet(st0, { exId: 'squat', line, status: 'easier', day: 23 });
+  const after = P.applyTopSet(st0, { exId: 'squat', line, status: 'easier', day: 40 });
+  eq('T48 « plus facile » dans les 2 semaines après la sèche : α = 0,6 (0,4 ensuite) ; l\'état garde sa fenêtre', [inWin.update.alpha, after.update.alpha, inWin.st.reactiveUntil], [0.6, 0.4, 34]);
+  const cut = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  const frozen = P.freezeWave(cut, 1, 'deficit');
+  const sq = (pl, w, ph) => P.weekSessions({ plan: pl, w, tpl: 5, phase: ph, E: E175, opt }).find((s) => s.day === 'Sam').items[0].lines[0];
+  eq('T49 sèche → surplus à la S2 : l\'ACC garde sa vague de sèche (RPE 8 en S2, pas 8,5), l\'INT prend celle du surplus (8,5 en INT S2, 8 en sèche)',
+    [frozen.map((w) => w.wavePhase || '-').join(' '), sq(frozen, 1, 'surplus').rpe, sq(cut, 1, 'surplus').rpe, sq(frozen, 5, 'surplus').rpe, sq(cut, 5, 'deficit').rpe], ['- deficit deficit deficit - - - -', 8, 8.5, 8.5, 8]);
+}
+{
+  const chain1 = (pl) => pl.map((w) => (w.off ? 'OFF' : w.block === 'DELOAD' ? 'D' : w.block[0] + w.k + '/' + w.L) + (w.control ? '*' : '') + (w.busy ? '!' : '')).join(' ');
+  const cut = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  const val = (pl, ph) => P.validatePlan({ plan: pl, tpl: 5, phase: ph, E: E175, opt }).errors.map((e) => e.id);
+  const a = P.placeDeloads(cut, [{ w: 2, kind: 'busy' }], 'deficit'), b = P.placeDeloads(cut, [{ w: 4, kind: 'busy' }], 'deficit');
+  eq('T50 examens en S3 : le deload est avancé (ACC2 → Deload → INT4) ; en S5 : il est retardé (ACC4 → Deload → INT2) ; plans valides',
+    [chain1(a.plan), a.notes[0].action, val(a.plan, 'deficit'), chain1(b.plan), b.notes[0].action, val(b.plan, 'deficit')],
+    ['A1/2 A2/2 D I1/4 I2/4 I3/4 I4/4* D', 'deload_advanced', [], 'A1/4 A2/4 A3/4 A4/4 D I1/2 I2/2* D', 'deload_delayed', []]);
+  const busy = P.placeDeloads(cut, [{ w: 5, kind: 'busy' }], 'deficit').plan;
+  const ses = P.weekSessions({ plan: busy, w: 5, tpl: 5, phase: 'deficit', E: E175, opt, mods: { priorityLift: 'deadlift' } });
+  const normal = P.weekSessions({ plan: cut, w: 5, tpl: 5, phase: 'deficit', E: E175, opt, mods: { priorityLift: 'deadlift' } });
+  const sets = (ss) => ss.map((s) => s.items.map((it) => it.lines.reduce((x, l) => x + l.n, 0)).join('+') + '|' + s.acc.map((x) => x.sets).join('+')).join(' ');
+  const rpes = (ss) => ss.map((s) => s.items.map((it) => it.lines[0].rpe).join('/')).join(' ');
+  eq('T50 examens en S6, sans deload à une semaine : séries au plancher, renforcement −1 série, RPE inchangés',
+    [sets(normal), sets(ses), rpes(ses) === rpes(normal)], ['2+2|2+3 2|2+2+2+2 4+2|2 2|2+2+2+2 3+3+2|', '2+2|1+2 2|1+1+1+1 2+2|1 2|1+1+1+1 2+2+2|', true]);
+  const off = P.placeDeloads(cut, [{ w: 5, kind: 'off' }], 'deficit').plan;
+  const rp = (w) => P.weekSessions({ plan: off, w, tpl: 5, phase: 'deficit', E: E175, opt }).find((s) => s.day === 'Sam').items[0];
+  eq('T50 pas de salle en S6 : semaine insérée, reprise à RPE −1 et séries au plancher, RPE −1 jusqu\'à la fin du bloc (INV-09), plan valide',
+    [chain1(off), [rp(6).lines[0].rpe, rp(6).lines.reduce((x, l) => x + l.n, 0)], rp(7).lines[0].rpe, val(off, 'deficit')],
+    ['A1/3 A2/3 A3/3 D I1/3 OFF I2/3 I3/3* D', [7, 2], 7, []]);
+  const comp = P.buildPlan({ goal: 'comp16', phase: 'deficit', level: 'intermediate' });
+  const c1 = P.placeDeloads(comp, [{ w: 1, kind: 'off' }], 'deficit'), c2 = P.placeDeloads(comp, [{ w: 9, kind: 'off' }], 'deficit');
+  eq('T50 prépa de 16 semaines : pas de salle en S2 → la TRANS perd une semaine, la date ne bouge pas ; en S10 → semaine perdue',
+    [chain1(c1.plan).split(' ').slice(0, 8).join(' '), c1.plan.length, val(c1.plan, 'deficit'), c2.notes[0].action, c2.plan.length, val(c2.plan, 'deficit')],
+    ['A1/3 OFF A2/3 A3/3 D T1/2 T2/2 D', 16, [], 'week_lost', 16, []]);
+}
+
 // ---- Plans
 ['deficit', 'maintenance', 'surplus'].forEach(ph => {
   ['offseason', 'comp16'].forEach(goal => {

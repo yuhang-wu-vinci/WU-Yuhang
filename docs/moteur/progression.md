@@ -232,6 +232,8 @@ INV-03 (échauffements) n'est pas vérifié : le moteur de référence ne génè
 | PLANIFICATEUR | Planificateur, de 2 à 60 semaines : durée exacte, sans semaine ajoutée, sans erreur du validateur (3 phases × 3 niveaux × 3 templates) | 1 593 | OK |
 | DE-COMBIEN | « De combien ? » : plus l'écart déclaré est grand, plus l'e1RM bouge, dans le bon sens, y compris en tendance et en calibration ; variantes : 50 % vers le lift, ratio corrigé dans sa plage et dans le bon sens | 10 044 | OK |
 | PREMIER-BILAN | Premier bilan : facteur appris inchangé, aucune série ajoutée, une série retirée seulement si la fatigue est haute | 90 | OK |
+| CALENDRIER | Calendrier : deload déplacé ou semaine allégée, semaine sans salle insérée ou perdue ; plans valides, compétition et pic inchangés | 1 878 | OK |
+| SECHE-AGRESSIVE | Déficit agressif mesuré : activé à n'importe quelle semaine, levé au début d'un bloc, jamais plus de +0,5 RPE d'une semaine à l'autre (INV-09) | 6 600 | OK |
 
 **Règles souples** : aucun avertissement sur les plans sans modulateur, aucun sur toutes les combinaisons. Les plages de séries hebdomadaires (§8.1) ne sont vérifiées que sur le volume de base : le volume adaptatif et le déficit agressif les déplacent volontairement.
 

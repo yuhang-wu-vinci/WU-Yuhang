@@ -59,7 +59,7 @@
 6. **Compétition optionnelle, dans toutes les phases.** Le plan est construit à rebours depuis le jour J, avec des règles exprimées en J-x : mock meet, derniers lourds, ouvertures et choix des tentatives.
 7. **La spécificité augmente à l'approche de la compétition.** Les variantes glissent vers le mouvement de compétition (high-bar → squat compét., 2ct → bench avec commandes, DL pausé → mock meet). Hors préparation, elles tournent entre les cycles, de façon ciblée (§5.6).
 8. **Un e1RM par exercice, variantes comprises.** Il est lissé, et les ratios variante/compétition sont appris à partir des données réelles. Entre deux séances, il suit une vitesse de progression prévue : les validations la corrigent chaque semaine, et le moteur l'apprend pour chaque athlète et chaque lift à chaque fin de cycle (§11.3).
-9. **Détection de fatigue multi-signaux.** La réponse est graduée, de la série jusqu'à la nutrition (§12.5) : micro-ajustement d'abord, deload réactif si nécessaire. Le volume s'adapte aussi d'un cycle à l'autre selon la réponse de l'athlète (§12.3).
+9. **Détection de fatigue multi-signaux.** La réponse est graduée, de la série jusqu'au deload (§12.5) : micro-ajustement d'abord, deload réactif si nécessaire. La nutrition reste la décision de l'athlète : le moteur la mesure et l'informe, il ne propose jamais de changer de phase (§8.5). Le volume s'adapte aussi d'un cycle à l'autre selon la réponse de l'athlète (§12.3).
 10. **Piloté par la configuration et explicable.** Toutes les tables vivent dans une config versionnée. Chaque décision du moteur porte une `raison` lisible par l'athlète.
 
 Ces choix reprennent ce qui marche chez les meilleurs programmes et coachs (RTS, Juggernaut, Sheiko, Renaissance Periodization, Barbell Medicine, Stronger By Science, 3DMJ), ainsi que la recherche récente : voir §17.
@@ -85,8 +85,8 @@ Ces choix reprennent ce qui marche chez les meilleurs programmes et coachs (RTS,
 | **Cycle** (off-season) | Accumulation → Deload → Intensification → Deload, répété tant qu'aucune compétition n'est planifiée (§7.6). |
 | **Single de contrôle** | Single @ 8 qui remplace le top set Lourd la dernière semaine d'intensification d'un cycle. Il mesure l'e1RM sans semaine de test (§7.6). |
 | **Vitesse de progression** (`g`) | Progression prévue de l'e1RM par semaine de charge, apprise pour chaque athlète et chaque lift (§11.3). |
-| **Bilan de cycle** | Revue de fin de cycle : progression d'un single de contrôle au suivant, apprentissage de la vitesse, volume adaptatif, variantes, nutrition (§7.6, §12.3). |
-| **Diet break** | 1 à 2 semaines au maintien pendant une sèche, alignées sur un deload (§8.5). |
+| **Bilan de cycle** | Revue de fin de cycle : progression d'un single de contrôle au suivant, apprentissage de la vitesse, volume adaptatif, variantes, poids (§7.6, §12.3). |
+| **Diet break** | 1 à 2 semaines au maintien pendant une sèche. C'est l'athlète qui le décide ; le moteur le cale alors sur un deload (§8.5). |
 | **Affûtage** (taper) | Réduction du volume avant la compétition, en gardant l'intensité. |
 | **Mock meet** | Compétition simulée à J-21 : ouverture puis 2e essai, avec les commandes officielles. |
 | **J-x** | Nombre de jours avant la compétition (J = jour de compétition). |
@@ -170,7 +170,10 @@ flowchart LR
 | Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5). Autres séries : simple enregistrement | `onSetValidated` |
 | Fin de séance | e1RM mis à jour (§11.3) ; double progression du renforcement (§9.7) | `updateState` |
 | Fin de bloc | Volume adaptatif (§12.3) ; deload repoussé ou avancé (§7.7) | `weeklyReview` |
-| Fin de cycle | Bilan : apprentissage de la vitesse, volume adaptatif, rotation des variantes, proposition de phase nutritionnelle (§7.6, §11.3, §12.3, §5.6, §8.5) | `cycleReview` |
+| Pesée | Moyenne sur 7 jours, vitesse sur 2 semaines, déficit agressif mesuré, F4, notes (§8.2, §8.3) | `weightTrend`, `nutritionStatus` |
+| Fin de cycle | Bilan : apprentissage de la vitesse, volume adaptatif, rotation des variantes, point sur le poids (§7.6, §11.3, §12.3, §5.6, §8.5) | `cycleReview` |
+| Changement de phase (par l'athlète) | Effet le lundi suivant, vague du bloc figée, lissage réactif 2 semaines après une sèche (§8.5) | `setPhase`, `freezeWave` |
+| Calendrier (examens, voyage, vacances) | Deload déplacé, semaine allégée ou semaine sans salle insérée (§7.10) | `placeDeloads` |
 | Compétition | Tentatives, puis 2e et 3e essais recalculés en direct (§13.3) | `selectAttempts`, `nextAttempt` |
 
 L'athlète n'intervient que pour valider ses séries. Il *peut* en faire plus (saisir le détail d'une série, répondre au check-in, changer ses jours ou sa phase nutritionnelle), mais rien de tout cela n'est obligatoire.
@@ -195,7 +198,7 @@ L'athlète n'intervient que pour valider ses séries. Il *peut* en faire plus (s
 | `utilise le RPE` | oui · non | Si non : échelle guidée. La validation en un geste ne demande pas de connaître le RPE (§10.5) |
 | `lift prioritaire` | aucun · S · B · D | Proposé par le moteur (§6.4), validé par l'athlète |
 | `points faibles` | liste (§5.5) | Choix des variantes |
-| `indisponibilités` | plages de dates | Déplacement des deloads dessus si possible |
+| `calendrier` | semaines chargées (examens, déplacement) ou sans salle (vacances) | Deload déplacé dessus si possible, sinon semaine allégée ou insérée (§7.10) |
 
 ### 4.2 Performances de départ
 
@@ -555,8 +558,8 @@ En v0.4, la répartition était proportionnelle, puis bornée, et rejetée si la
 
 **Étape 4 — post-traitement.**
 
-- Un deload est déplacé sur une indisponibilité proche (± 1 semaine) si les invariants le permettent.
-- Le diet break est aligné sur un deload.
+- Calendrier : un deload est déplacé sur une semaine chargée ou sans salle proche (± 1 semaine) si les invariants le permettent (§7.10).
+- Un diet break décidé par l'athlète est aligné sur un deload.
 - Les semaines spéciales sont taguées : mock meet, ouvertures.
 
 **Résultats de l'algorithme** (identiques pour tous les niveaux jusqu'à 20 semaines ; au-delà, les cycles off-season insérés sont ceux du niveau de l'athlète, §7.6) :
@@ -601,9 +604,8 @@ Les meilleurs programmes procèdent de la même façon : RTS et Barbell Medicine
 2. **Deload de fin de cycle et bilan.** Le cycle se termine par un vrai deload (§7.7). Pendant ce deload, le moteur fait le bilan du cycle (`cycleReview`, §15) :
    - progression de l'e1RM d'un single de contrôle au suivant, comparée à la progression attendue, et apprentissage de la vitesse de l'athlète (§11.3), à partir du 2e bilan : le premier n'a pas de single de contrôle précédent ;
    - indice de fatigue et volume adaptatif (§12.3) ;
-   - poids moyen, vitesse de perte et écart à la catégorie visée (§8.4) ;
-   - rotation des variantes (§5.6) ;
-   - proposition d'un diet break ou d'un changement de phase (§8.5).
+   - poids moyen, vitesse de perte et écart à la catégorie visée (§8.4), affichés sans proposition : la phase reste la décision de l'athlète (§8.5) ;
+   - rotation des variantes (§5.6).
 
    Le cycle suivant repart en ACC, avec ses RPE bas, sur les e1RM à jour.
 3. **Test de max sur demande.** Si l'athlète veut connaître son vrai max, le moteur le traite comme une compétition à domicile, avec un mini-peak (§13.5).
@@ -627,7 +629,7 @@ Les meilleurs programmes procèdent de la même façon : RTS et Barbell Medicine
   - **INT** : décision à l'avant-dernière semaine ; la semaine répétée passe avant celle du single de contrôle, qui reste la dernière du cycle, pour que les bilans comparent toujours des singles pris au même moment.
   - **Avec les cycles d'un intermédiaire** : après ACC3 ou INT3 en sèche (ACC4, INT4) ; après INT4 seulement au maintien et en surplus (INT5), car ACC5 et ACC6 sont déjà au maximum d'INV-08. Dans l'audit, 192 fins de bloc sur 219 le permettent ; les 27 autres sont refusées par INV-08 (T20, `canPushDeload`, `pushDeload`).
 - **Deload avancé** : si la fatigue monte, un deload réactif arrive plus tôt (§12.2).
-- Le diet break (§8.5) est aligné sur un deload chaque fois que possible.
+- Un diet break décidé par l'athlète (§8.5) est aligné sur un deload chaque fois que possible.
 
 **Pourquoi ce format.** Dans l'enquête de Rogerson et al. (2024) auprès de 246 athlètes de force et de physique, le deload est surtout planifié à l'avance, parfois combiné à l'autorégulation. Il est déclenché quand la performance stagne ou quand les courbatures et les douleurs articulaires augmentent, et les athlètes gardent en général les mêmes exercices. Coleman et al. (2024) ont comparé une semaine d'arrêt complet, au milieu de 9 semaines d'entraînement, à un entraînement continu : l'arrêt n'a rien changé à l'hypertrophie et a freiné les gains de force du bas du corps. D'où un deload actif : on réduit le volume, on garde la fréquence et une intensité modérée.
 
@@ -655,7 +657,7 @@ Le moteur ne repose pas sur une seule recette. Il combine plusieurs leviers, cha
 | **Variation dirigée** | Une variante qui ne fait plus progresser est remplacée entre deux cycles (§5.6). | RP, RTS |
 | **Double progression** | Renforcement : les reps d'abord, puis la charge (§9.7). Tractions : les reps, puis 1,25 kg de lest. | Helms, *The Muscle and Strength Pyramid* |
 | **Ajustement d'une semaine à l'autre** | Les charges de la semaine suivante tiennent compte des séries réalisées. Deux validations de suite dans le même sens accélèrent la correction (§11.3). | Stronger By Science |
-| **Récupération** | Deload planifié et flexible, readiness, diet break (§7.7, §10.1, §8.5). | Juggernaut, RP, 3DMJ |
+| **Récupération** | Deload planifié, flexible et calé sur le calendrier, check-in, série témoin (§7.7, §7.10, §10.1, §10.2). | Juggernaut, RP, 3DMJ |
 | **Phase nutritionnelle** | Le surplus pousse le volume et le RPE ; le déficit vise d'abord le maintien de la force, avec une petite progression prévue (§8.1, §11.3). | 3DMJ / Helms |
 
 **Pas d'échec sur les principaux.** D'après les méta-régressions de Robinson et al. (2024), les gains de force restent comparables sur une large plage de répétitions en réserve, alors que l'hypertrophie augmente quand on s'approche de l'échec. D'où la répartition : principaux entre RPE 6 et 9 (INV-04), renforcement plus près de l'échec (RIR 1–2, voire 0 sur l'isolation en surplus).
@@ -667,7 +669,33 @@ Le moteur ne repose pas sur une seule recette. Il combine plusieurs leviers, cha
 1. Chercher la cause : fatigue (§12), sèche trop rapide (§8.2), sommeil ou stress (readiness, §10.1).
 2. Au bilan de cycle : +1 série si la fatigue est basse (+0,5 de plafond RPE en sèche), −1 si elle est haute. La vitesse prévue s'aligne sur la vitesse mesurée (§11.3, §12.3).
 3. Changer la variante du créneau concerné (§5.6).
-4. Revoir la nutrition : diet break ou fin de la sèche (§8.5).
+4. Montrer le poids et sa vitesse : la nutrition est la décision de l'athlète (§8.5). Le moteur ne propose ni diet break ni fin de sèche.
+
+### 7.10 Calendrier : examens, voyages, vacances (v0.6)
+
+L'athlète peut marquer des semaines à l'avance. Deux sortes :
+
+- **semaine chargée** (examens, déplacement, travail) : il s'entraîne, mais avec moins de temps et une moins bonne récupération ;
+- **semaine sans salle** (vacances, voyage) : aucune séance.
+
+Le moteur (`placeDeloads`) traite chaque semaine marquée dans cet ordre :
+
+1. **Un deload à une semaine près glisse dessus**, si INV-08 le permet. Il essaie d'abord le deload d'après (avancé d'une semaine : le bloc d'avant perd sa dernière semaine, le bloc d'après en gagne une), puis celui d'avant (retardé). Chaque bloc garde au moins 2 semaines, le single de contrôle reste la dernière semaine d'INT, et les numéros de semaine sont recalculés, donc la vague aussi (§7.3). Une semaine sans salle qui tombe sur un deload le remplace : c'est un deload passif.
+2. **Sinon, une semaine chargée est allégée** : tous les créneaux principaux au plancher de 2 séries, −1 série de renforcement (au moins 1). Les RPE et les charges ne changent pas : la séance est plus courte, pas plus facile.
+3. **Sinon, une semaine sans salle est insérée.** Sans compétition, la suite du plan glisse d'une semaine et le bloc reprend où il s'était arrêté. Avec compétition, la date ne bouge pas : le premier bloc de charge à venir qui a au moins 3 semaines en perd une (jamais RÉAL ni l'affûtage). S'il n'y en a pas, la semaine est perdue. Dans les deux cas, la semaine qui suit est une **semaine de reprise** (§14).
+
+Une semaine sans salle remet à zéro le compteur d'INV-08, comme un deload. Les semaines de pic (RÉAL, affûtage, compétition) ne bougent jamais.
+
+**Exemple (cycle en sèche, ACC3 → Deload → INT3 → Deload)** :
+
+| Semaine marquée | Résultat |
+|---|---|
+| Examens en S3 | Deload avancé : ACC2 → Deload → INT4 (INT4 tient dans INV-08 : 4 semaines en sèche) |
+| Examens en S5 | Deload retardé : ACC4 → Deload → INT2 |
+| Examens en S6 | Pas de deload à une semaine : S6 allégée (séries au plancher, renforcement −1) |
+| Vacances en S6 | Semaine insérée ; S7 = reprise de l'INT à sa semaine 2, RPE −1 jusqu'à la fin du bloc ; le cycle fait 9 semaines |
+
+Dans l'audit, 1 878 placements (toutes les semaines de 36 cycles off-season et de 24 prépas, seules ou par deux) donnent tous un plan valide, sans déplacer la compétition ni les semaines de pic.
 
 ---
 
@@ -693,37 +721,53 @@ Le moteur ne repose pas sur une seule recette. Il combine plusieurs leviers, cha
 
 ### 8.2 Intensité de la phase
 
-| Mesure (moyenne 7 j) | Classement | Effets supplémentaires |
+| Mesure (moyennes sur 7 jours, §8.3) | Classement | Effets supplémentaires |
 |---|---|---|
-| Perte de 0 à 0,75 %/sem. | Déficit standard | Table 8.1 |
-| Perte > 0,75 %/sem. | **Déficit agressif** | −1 série Volume/Modéré (plancher 2), Δ back-off 1,5, RPE max −0,5, alerte |
-| Perte > 1 %/sem. pendant 2 semaines | Signal F4 | Voir §12 ; le moteur propose de remonter les calories |
-| Gain > 2 × la cible en surplus | Surplus trop rapide | Alerte « prise de gras », entraînement inchangé |
+| Perte de 0 à 0,75 %/sem. **sur 2 semaines** | Déficit standard | Table 8.1 |
+| Perte > 0,75 %/sem. **sur 2 semaines** | **Déficit agressif** | −1 série Volume/Modéré (plancher 2), Δ back-off 1,5, RPE max −0,5, note |
+| Perte > 1 %/sem. deux semaines de suite, ou > 1,5 % en une semaine | Signal F4 (§12.1) | Compte dans le score de fatigue, double en sèche (§12.2) ; note |
+| Gain > 2 × la cible en surplus | Surplus trop rapide | Note « prise de gras », entraînement inchangé |
 
-**Phase déclarée et phase mesurée.** Le moteur module selon la phase *déclarée*. Si la phase *mesurée* (vitesse de poids) diverge pendant 2 semaines, il le signale, par exemple : « déficit déclaré mais poids stable ». Une option permet de basculer automatiquement sur la phase mesurée.
+**Le classement se fait sur 2 semaines (v0.6).** Le poids du matin varie d'un jour à l'autre : chez de jeunes soldats pesés chaque jour, une variation sur trois atteint 0,5 kg (Edholm, Adam et Best, 1974). Il est aussi plus haut en début de semaine, après le week-end (Orsama et al., 2014). Une vitesse mesurée sur une seule semaine est donc trop bruitée pour classer une sèche. Simulation (`simulate.js`, 4 000 sèches par vitesse, 15 % de pesées oubliées) :
+
+| Vitesse réelle | Classée agressive (vitesse d'une semaine, v0.5) | Classée agressive (vitesse sur 2 semaines, v0.6) | F4 |
+|---|---|---|---|
+| −0,25 %/sem. | 4,4 % des semaines | 0,0 % | 0,0 % |
+| −0,5 %/sem. | 20,2 % | **4,2 %** | 0,0 % |
+| −0,75 %/sem. (seuil) | 49,8 % | 49,8 % | 1,7 % |
+| −1 %/sem. | 80,0 % | **94,9 %** | 20,2 % |
+| −1,25 %/sem. | 94,8 % | 100 % | 69,7 % |
+
+Sur 2 semaines, une sèche normale à −0,5 %/sem. n'est presque plus jamais prise pour une sèche agressive, et une vraie sèche agressive est mieux détectée.
+
+**Activé tout de suite, levé au début d'un bloc.** Le classement agressif s'applique dès la semaine suivante : il ne fait que baisser le RPE et le volume. Il n'est levé qu'au début d'un bloc : le lever en cours de bloc ferait monter le RPE de 1 en une semaine (vague + 0,5 de RPE max rendu), ce qu'interdit INV-09. L'audit le vérifie en activant le déficit agressif à chaque semaine des plans en sèche (`SECHE-AGRESSIVE`).
+
+**Phase déclarée et phase mesurée.** Le moteur module selon la phase *déclarée*. Si le poids mesuré diverge sur 2 semaines, il l'affiche comme une note neutre, par exemple « sèche déclarée, mais poids stable ou en hausse sur 2 semaines ». La bascule automatique sur la phase mesurée, possible en v0.5, est retirée : seul l'athlète change de phase (§8.5).
 
 ### 8.3 Suivi du poids de corps
 
-- Pesée quotidienne recommandée (le matin, à jeun), puis moyenne mobile sur 7 jours.
-- `vitesse(sem N) = (moy7(N) − moy7(N−1)) / moy7(N−1)`.
-- La vitesse alimente F4 (§12.1) et la projection de catégorie (§8.4).
+- Pesée quotidienne recommandée (le matin, à jeun), puis moyenne sur 7 jours. Il faut **au moins 4 pesées** dans la fenêtre, sinon la semaine n'a pas de moyenne (v0.6).
+- `vitesse(sem N) = (moy7(N) − moy7(N−1)) / moy7(N−1)` ; `vitesse sur 2 semaines = (moy7(N) / moy7(N−2))^(1/2) − 1`, par semaine.
+- La vitesse d'une semaine alimente F4 (§12.1). La vitesse sur 2 semaines classe le déficit (§8.2) et sert aux notes et à la projection de catégorie (§8.4).
+- Fonctions du moteur : `weightTrend`, `nutritionStatus` (T44, T45).
 
 ### 8.4 Catégorie de poids et pesée
 
 - **Catégories IPF** : hommes −59 / −66 / −74 / −83 / −93 / −105 / −120 / +120 ; femmes −47 / −52 / −57 / −63 / −69 / −76 / −84 / +84.
 - **Poids cible à J-7** = limite × (1 + marge aiguë). Par défaut, la marge est de **1,5 % pour une pesée à 2 h** et de **3 % pour une pesée à 24 h**. Au-delà, le moteur affiche une alerte et recommande un accompagnement diététique.
-- **Projection** : `PC(J-7) = PC_moy7 × (1 + vitesse)^semaines`. Si la projection dépasse la cible, le moteur alerte et propose trois options : accélérer (sans dépasser 1 %/sem.), changer de catégorie, ou accepter.
-- **Fin du déficit** recommandée **à J-28 ou avant**, pour que la Réalisation se fasse au maintien, et **à J-14 au plus tard**. Si le déficit doit continuer pendant la Réalisation : déficit léger seulement (≤ 0,5 %/sem.), bonus d'affûtage du PM à 0 (§13.3) et ouvertures à 90 %.
-- **Surplus avec catégorie** : le passage au maintien est daté à la première semaine où la projection dépasserait la cible.
-- **Score IPF GL** (formule officielle) affiché pour comparer des scénarios de catégorie.
+- **Projection** : `PC(J-7) = PC_moy7 × (1 + vitesse)^semaines`, avec la vitesse sur 2 semaines. Si la projection dépasse la cible, le moteur l'affiche avec trois options, que l'athlète choisit : accélérer (la vitesse nécessaire est calculée, et marquée faisable si elle ne dépasse pas 1 %/sem.), changer de catégorie, ou accepter (`weighInProjection`, T46). Exemple : 86 kg à −0,2 %/sem., 8 semaines avant J-7, catégorie −83 kg (cible 84,245 kg) : 84,63 kg projetés ; il faudrait −0,26 %/sem.
+- **Rappel à J-28 et à J-14** si la sèche continue (`deficitReminder`) : la Réalisation se fait mieux au maintien. C'est une information : le moteur ne change pas la phase (§8.5). Si l'athlète garde le déficit pendant la Réalisation : bonus d'affûtage du PM à 0 (§13.3) et ouvertures à 90 %.
+- **Surplus avec catégorie** : le moteur signale la première semaine où la projection dépasserait la cible. L'athlète décide.
+- **Score IPF GL**, formule officielle de l'IPF depuis le 1er mai 2020 : `points = total × 100 / (A − B·e^(−C·PC))`, avec A, B et C selon le sexe, le mouvement (total ou bench seul) et l'équipement (`glPoints`). Exemple : S 170 / B 115 / D 175 = 460 kg à 82,3 kg, en classic, font **63,95 points** (T47).
 
 ### 8.5 Transitions de phase
 
-- Un changement de phase prend effet **la semaine suivante**. Le bloc n'est pas réinitialisé : seules les séries et le renforcement changent, la vague RPE reste figée (§7.3).
-- **Diet break** : 1 à 2 semaines au maintien toutes les 6 à 12 semaines de déficit, alignées sur un deload. Dans l'essai ICECAP (Peos et al., 2021), une sèche entrecoupée de semaines au maintien a donné la même perte de gras et la même conservation de la masse maigre qu'un déficit continu, avec moins de faim. La sèche dure un peu plus longtemps sans être moins efficace. Le moteur la fait coïncider avec un deload : manger au maintien pendant la semaine la plus légère aide à récupérer.
-- **Déficit sans date de fin** : à chaque bilan de cycle (§7.6), le moteur affiche le poids moyen sur 7 jours, la vitesse de perte, l'écart à la catégorie visée et l'évolution des e1RM. Il propose de passer au maintien quand l'objectif de sèche est atteint, ou quand les e1RM restent sous le seuil du bilan (§12.3) deux bilans de suite.
-- **Sortie de déficit** : l'e1RM remonte souvent vite (glycogène, récupération). Le lissage devient plus réactif pendant 2 semaines (α = 0,6 au lieu de 0,4).
-- Avec compétition, le planificateur propose une timeline nutritionnelle compatible avec la catégorie et la date (§8.4).
+- **Seul l'athlète change de phase (décision de la v0.6).** Le moteur ne propose jamais de finir une sèche, de faire un diet break ou de changer de phase, y compris quand la fatigue monte (§12.2). Il mesure et il affiche ; l'athlète décide.
+- Un changement de phase prend effet **le lundi suivant** (`setPhase`, T48). Le bloc n'est pas réinitialisé : seules les séries et le renforcement changent, la vague RPE du bloc en cours et de son deload reste celle de la phase du début du bloc (`freezeWave`, T49). Le cycle suivant prend la forme de la nouvelle phase (§7.6).
+- **Diet break** : si l'athlète en décide un, le moteur le cale sur un deload : manger au maintien pendant la semaine la plus légère aide à récupérer. Dans l'essai ICECAP (Peos et al., 2021), une sèche entrecoupée de semaines au maintien a donné la même perte de gras et la même conservation de la masse maigre qu'un déficit continu, avec moins de faim.
+- **Déficit sans date de fin** : à chaque bilan de cycle (§7.6), le moteur affiche le poids moyen sur 7 jours, la vitesse sur 2 semaines, l'écart à la catégorie visée et l'évolution des e1RM. Il ne propose pas de passer au maintien : en v0.5, il le proposait quand les e1RM restaient sous le seuil du bilan deux bilans de suite.
+- **Sortie de déficit** : l'e1RM remonte souvent vite (glycogène, récupération). Pendant 2 semaines, le lissage est aussi réactif qu'en tendance (α = 0,6 au lieu de 0,4) : `setPhase` renvoie la fin de cette fenêtre (`reactiveUntil`), que `applyTopSet` applique (T48).
+- Avec compétition, le moteur montre la projection de pesée et ses options (§8.4) ; la timeline nutritionnelle reste celle de l'athlète.
 
 ---
 
@@ -1017,7 +1061,7 @@ Les signaux sont évalués chaque semaine, et en continu pour F6.
 | 0 sur tout le bloc, dérive RPE ≤ 0, readiness moyenne ≥ 0 et aucun e1RM en baisse | Le moteur propose de repousser le deload planifié d'une semaine (§7.7) |
 | 1 | Semaine suivante : RPE −0,5 sur les rôles Lourd, Volume et Modéré |
 | 2 | Semaine suivante : −1 série Volume/Modéré et RPE −0,5. Si le score reste ≥ 2 une 2e semaine → deload réactif |
-| ≥ 3 | Deload réactif la semaine suivante. En déficit, le moteur propose aussi d'aligner un diet break sur ce deload |
+| ≥ 3 | Deload réactif la semaine suivante. Le moteur ne propose pas de diet break (v0.6) : la nutrition reste la décision de l'athlète (§8.5) |
 | F6 (quel que soit le score) | Substitution du mouvement douloureux (§12.4) et −1 série sur le pattern |
 
 - **Retour sur la vague après un RPE −0,5** : le RPE d'un créneau remonte de +0,5 au plus par semaine (INV-09). Comme la vague monte elle aussi de 0,5 par semaine, le créneau reste en général 0,5 sous la vague jusqu'à la fin du bloc ; le bloc suivant repart normalement. La v0.4 ne le précisait pas, et un retour direct sur la vague aurait fait +1 RPE en une semaine.
@@ -1075,7 +1119,7 @@ Le moteur répond au niveau le plus bas qui suffit, et ne monte d'un cran que si
 | 4. Semaine | Score de fatigue 1 ou 2 | Score 1 : RPE −0,5. Score 2 : RPE −0,5 et −1 série Volume/Modéré (§12.2) | Gestion de la fatigue (RP) |
 | 5. Deload | Score ≥ 3, ou ≥ 2 deux semaines de suite | Deload réactif (§12.2) | Juggernaut, RP |
 | 6. Cycle | Au bilan : indice de fatigue élevé, progression sous le seuil | −1 série au cycle suivant (§12.3), rotation de variante (§5.6) | Volume adaptatif (RP) |
-| 7. Nutrition | F4, déficit agressif, e1RM en baisse pendant la sèche | Ralentir la sèche, diet break, passage au maintien (§8.2, §8.5) | 3DMJ / Helms ; essai ICECAP |
+| 7. Information | F4, déficit agressif, e1RM en baisse pendant la sèche | Le moteur affiche la vitesse de perte, le signal F4 et les e1RM. La nutrition reste la décision de l'athlète : pas de proposition de diet break ni de fin de sèche (§8.5) | 3DMJ / Helms ; essai ICECAP |
 
 Dans l'autre sens, quand c'est trop simple : « plus facile » et « de combien ? » recalent les charges dès la séance suivante (§10.5), la série témoin permet de prendre 2,5 % de plus sur le top set (§10.2), la zone Vert + autorise +0,5 RPE sur le top set (§10.1), le bilan apprend une vitesse plus rapide (§11.3), un cycle sans fatigue mais sous l'attendu gagne une série (§12.3), et le deload peut être repoussé d'une semaine (§7.7).
 
@@ -1157,10 +1201,10 @@ Option « stratégie de total » : le 3e deadlift peut être choisi pour atteind
 | Événement | Règle |
 |---|---|
 | **1 séance manquée** | Le créneau Lourd d'un lift qui n'a pas encore été travaillé lourd cette semaine est reporté sur la séance suivante, à la place de son créneau Technique, dans le respect d'INV-07. Le reste de la séance est abandonné. |
-| **Semaine perdue** | Semaine de reprise : RPE −1, séries au plancher, e1RM × 0,97. Le bloc reprend où il s'était arrêté. |
+| **Semaine perdue** | Semaine de reprise : séries au plancher et e1RM × 0,97. Le RPE baisse de 1, créneaux Technique compris, et cette baisse reste jusqu'à la fin du bloc : remonter de 1 la semaine suivante violerait INV-09 (v0.6, `markReprise`). Le bloc reprend où il s'était arrêté. Une semaine sans salle connue à l'avance est placée par le calendrier (§7.10). |
 | **Absence ≥ 14 jours** | e1RM × 0,95, semaine de reprise, bloc relancé à sa semaine 1. Le bilan de ce cycle est traité comme un premier bilan, sans apprentissage de la vitesse (§12.3). Avec compétition : re-planification. |
 | **Date de compétition modifiée** | Re-planification à partir de la semaine en cours. L'historique est conservé. |
-| **Phase nutritionnelle modifiée** | Modulateurs appliqués dès la semaine suivante. La vague RPE du bloc reste figée. |
+| **Phase nutritionnelle modifiée** | Par l'athlète seulement (§8.5). Modulateurs appliqués dès le lundi suivant. La vague RPE du bloc en cours et de son deload reste figée (`freezeWave`). |
 | **Compétition dans moins de 3 semaines** | Mode « peak express » : RÉAL → Affûtage → Compét uniquement. |
 | **Nouvel utilisateur** | Mode calibration sur les 2 premières semaines de charge : le ressenti des top sets pèse plus, α = 0,6 (§10.5). Aucune semaine n'est ajoutée. Échelle RPE guidée (descriptions et vidéos) si l'athlète ne connaît pas le RPE. Semaine d'introduction CALIB seulement si l'e1RM est incertain (§7.2). |
 | **Échecs répétés sur un même créneau** | e1RM du créneau −2,5 % et flag technique. |
@@ -1404,7 +1448,7 @@ rotation:
 
 ## 16. Cas de test de référence
 
-Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14, T16 à T18, T20 à T35 et T37 à T43 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur des modules qu'il n'implémente pas encore : tentatives en direct (T12, T13), readiness (T15) et renforcement (T19).
+Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14, T16 à T18, T20 à T35 et T37 à T50 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur des modules qu'il n'implémente pas encore : tentatives en direct (T12, T13), readiness (T15) et renforcement (T19).
 
 | # | Entrée | Attendu |
 |---|---|---|
@@ -1451,6 +1495,13 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T41 | Premier bilan, maintien, e1RM de départ sous-estimé de 8 % (E1 = 1,08 × E0), FI = 0 | m reste **1** (la v0.4 donnait **2**), volume gardé ; avec ΔE = 0 : gardé si FI = 0, **−1 série** si FI = 0,5 |
 | T42 | Top sets à 9 et 8,5 pour 8 prévu, e1RM −3 % au squat et −3,1 % au bench sur 14 j, intermédiaire | F1 et F2 → score **3** en sèche (F1 double), **2** au maintien. Deux échecs et −4,5 % sur un lift : F1, F2, F5 → **4** en sèche |
 | T43 | Planificateur | Les **30 cases** du tableau du §7.5 ; W = 15 en sèche : **ACC3 → Deload → TRANS3 → Deload → INT2 → RÉAL3 → Affût. → Compét** (la v0.4 ajoutait 10 semaines CALIB) ; W = 24, intermédiaire : cycle du niveau puis prépa de **16 / 13 / 12** semaines ; de 2 à 60 semaines × 3 phases × 3 niveaux : durée exacte, aucune semaine ajoutée, aucune erreur du validateur |
+| T44 | Pesées quotidiennes de 82,3 kg à −0,5 %/sem. pendant 21 jours | Moyenne sur 7 jours **81,30 kg** ; vitesse −0,5 %/sem. sur 1 et sur 2 semaines. Une pesée tous les 3 jours (moins de 4 par fenêtre) : **pas de moyenne** |
+| T45 | Sèches à −0,5, −0,9 et −1,2 %/sem. | Agressive : **non / oui / oui** ; F4 : **non / non / oui**. Une semaine à −1,6 % : F4. Déficit agressif à −0,5 %/sem. : gardé en cours de bloc, **levé au début du bloc suivant**. Notes neutres : sèche à +0,05 %/sem. → « poids stable » ; maintien à −0,7 % → « en baisse » ; surplus à +0,6 % pour +0,25 % visé → « trop rapide » ; à −0,1 % → « stable » |
+| T46 | Pesée −83 kg 2 h avant | Cible à J-7 : 83 × 1,015 = **84,245 kg**. 82,3 kg stables : dans la cible. 86 kg à −0,2 %/sem., 8 semaines : **84,63 kg** projetés → accélérer (**−0,26 %/sem.**, faisable), passer en −93 kg, ou accepter. Rappels en sèche à **J-28** et **J-14** |
+| T47 | Score IPF GL, classic, hommes | 550 kg à 82,5 kg : **76,37** ; S 170 / B 115 / D 175 = 460 kg à 82,3 kg : **63,95** |
+| T48 | Sèche → maintien décidé le jour 17 | Effet le **jour 21** (lundi suivant) ; « plus facile » le jour 23 : α = **0,6** ; le jour 40 : α = 0,4 |
+| T49 | Sèche → surplus en S2 du cycle off-season (ACC3, Deload, INT3, Deload) | L'ACC garde sa vague de sèche : RPE **8** en S2 (8,5 en surplus) ; l'INT prend celle du surplus : **8,5** en INT S2 (8 en sèche) |
+| T50 | Calendrier, cycle off-season en sèche (ACC3 → D → INT3* → D) | Examens en S3 : **ACC2 → D → INT4*** ; en S5 : **ACC4 → D → INT2*** ; en S6 : séries au plancher, renforcement −1 série, RPE inchangés. Pas de salle en S6 : **ACC3 → D → INT1 → OFF → INT2 → INT3* → D**, reprise à RPE −1 et 2 séries, RPE −1 jusqu'à la fin de l'INT. Prépa de 16 semaines : pas de salle en S2 → la TRANS passe de 3 à 2 semaines, date inchangée ; en S10 → semaine perdue. Plans valides |
 
 ---
 
@@ -1482,6 +1533,8 @@ Le moteur combine des pratiques de coaching établies et des résultats de reche
 - **Dose minimale pour la force** : chez des hommes entraînés, une série de 6–12 reps à 70–85 % du 1RM, 2 à 3 fois par semaine, suffit à faire progresser le 1RM, sans être optimale (Androulakis-Korakakis et al., 2020, *Sports Medicine*).
 - **Deload** : pratiques des athlètes de force et de physique (Rogerson et al., 2024, *Sports Medicine – Open*). Une semaine d'arrêt complet freine la force du bas du corps, sans bénéfice pour l'hypertrophie (Coleman et al., 2024, *PeerJ*).
 - **Diet breaks** : même perte de gras et même conservation de la masse maigre qu'un déficit continu, avec moins de faim (essai ICECAP, Peos et al., 2021, *Medicine & Science in Sports & Exercise*).
+- **Variations du poids de corps** : chez 140 jeunes soldats pesés chaque jour, un tiers des variations d'un jour à l'autre atteignent 0,5 kg, et 6 % atteignent 1 kg (Edholm, Adam et Best, 1974, *Annals of Human Biology*). Le poids monte à partir du samedi et redescend à partir du mardi (Orsama et al., 2014, *Obesity Facts*). D'où la moyenne sur 7 jours et le classement de la sèche sur 2 semaines (§8.2, §8.3).
+- **Score IPF GL** : formule et coefficients publiés par l'IPF, en vigueur depuis le 1er mai 2020 (§8.4).
 - **Autorégulation contre charges fixes** : chez des athlètes, l'autorégulation (RPE, vitesse, APRE) développe un peu plus la force maximale que des charges fixes (Zhang et al., 2021, *Frontiers in Physiology*). Autoréguler la charge fait au moins aussi bien que des pourcentages standardisés (Hickmott et al., 2022, *Sports Medicine – Open*). À séries et reps égales, le RPE a donné des gains de force au squat et au bench au moins égaux à ceux des pourcentages, avec un léger avantage non significatif (Helms et al., 2018, *Frontiers in Physiology*).
 - **Périodisation** : à volume égal, un programme périodisé fait plus progresser le 1RM qu'un programme non périodisé, et l'ondulation fait mieux que la périodisation linéaire chez les pratiquants entraînés (Moesgaard et al., 2022, *Sports Medicine*). Le moteur combine les deux : des blocs, et une ondulation dans la semaine grâce aux rôles.
 - **Précision du RIR** : en moyenne, on sous-estime d'environ une répétition le nombre de reps qu'il reste, et l'estimation est plus précise près de l'échec et sur les séries lourdes (Halperin et al., 2022, *Sports Medicine*). D'où le ressenti demandé seulement sur les top sets (§10.5).
@@ -1541,7 +1594,7 @@ La semaine TEST est supprimée (§7.6). Elle est remplacée par le single de con
 
 ### 18.5 Questions restantes (non bloquantes)
 
-1. **Objectif de fin de sèche** : un poids visé, ou une date ? Sans réponse, le moteur propose le maintien au bilan de cycle (§8.5).
+1. ~~**Objectif de fin de sèche**~~ : réglée en v0.6. Le moteur ne propose pas de fin de sèche : seul l'athlète change de phase (§8.5).
 2. **Matériel** : SSB, blocs, élastiques ? Cela ouvre des variantes dans les pools (§5.6).
 3. **Fédération et pesée** pour une future compétition. Par défaut : FFForce/IPF, pesée 2 h avant.
 4. **Tractions** : combien de reps au poids du corps aujourd'hui ? Cela fixe le point de départ : élastique, poids du corps ou lest.

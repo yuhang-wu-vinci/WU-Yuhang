@@ -219,6 +219,37 @@ const SCENARIOS = [
   { id: 'E2', group: 'E', label: 'Baisse de force de −5 % en semaine 13 (maladie, manque de sommeil)', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: true, step: { week: 13, size: -0.05 } } },
 ];
 
+// ---------- v0.6 · Bruit des pesées (§8.2, §8.3) : quelle vitesse classe une sèche « agressive » sans réagir au bruit ?
+// Pesées quotidiennes avec un bruit de 0,5 % du poids (chez de jeunes soldats pesés chaque jour, un tiers des variations d'un
+// jour à l'autre atteignent 0,5 kg : Edholm, Adam et Best, 1974), un poids plus haut en début de semaine (+0,35 % le dimanche
+// et le lundi, la moitié le samedi : le poids monte à partir du samedi et redescend à partir du mardi, Orsama et al., 2014)
+// et 15 % de pesées oubliées. Pour chaque vitesse réelle : part des semaines classées « agressives » avec la vitesse d'une
+// seule semaine (§8.3, v0.5) et avec la vitesse sur 2 semaines (v0.6), et part des semaines avec le signal F4.
+const WEIGHT_RATES = [-0.0025, -0.005, -0.006, -0.0075, -0.009, -0.01, -0.0125, -0.015];
+function weightNoise(N, opts) {
+  opts = Object.assign({ sd: 0.005, weekly: 0.0035, miss: 0.15, kg: 82.3 }, opts || {});
+  return WEIGHT_RATES.map((rateW) => {
+    const r = rng(1234 + Math.round(-rateW * 1e5));
+    let n = 0, one = 0, two = 0, f4 = 0;
+    for (let i = 0; i < N; i++) {
+      const logs = [];
+      for (let d = 0; d < 35; d++) {
+        if (r() < opts.miss) continue;
+        const dow = d % 7, wk = dow === 6 || dow === 0 ? opts.weekly : dow === 5 ? opts.weekly / 2 : 0;
+        logs.push({ day: d, kg: opts.kg * Math.pow(1 + rateW, d / 7) * (1 + wk + opts.sd * gauss(r)) });
+      }
+      const t = P.weightTrend(logs, 34);
+      if (t.rate == null || t.rate2 == null || t.prevRate == null) continue;
+      n++;
+      if (t.rate < -P.WEIGHT.aggressive) one++;
+      const s = P.nutritionStatus({ declared: 'deficit', trend: t });
+      if (s.measuredAggressive) two++;
+      if (s.F4) f4++;
+    }
+    return { rate: rateW, oneWeek: one / n, twoWeeks: two / n, F4: f4 / n, n };
+  });
+}
+
 function runAll(N) {
   return SCENARIOS.map((sc) => {
     const base = Object.assign({ E0 }, sc.o);
@@ -237,6 +268,8 @@ if (require.main === module) {
       (v.reconvergedMedian != null ? `, recalage en ${v.reconvergedMedian} sem.` : '');
     console.log(`${s.id} ${s.label} (${s.weeks} sem.)\n   ${line('v0.5', s.v05)}\n   ${line('v0.4', s.v04)}`);
   });
+  console.log('\nv0.6 · Bruit des pesées : part des semaines classées « sèche agressive » (> 0,75 %/sem.) et F4');
+  weightNoise(4000).forEach((x) => console.log(`   vitesse réelle ${(x.rate * 100).toFixed(2)} %/sem. : agressive sur 1 semaine ${pc(x.oneWeek)}, sur 2 semaines ${pc(x.twoWeeks)}, F4 ${pc(x.F4)}`));
   console.log(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
 }
-module.exports = { simulate, runScenario, runAll, yearPlan, SCENARIOS, ENGINES, E0, OFF_RATIOS, USER_RATE, EARLY_WEEKS, TOO_EASY, repsMax };
+module.exports = { simulate, runScenario, runAll, yearPlan, SCENARIOS, ENGINES, E0, OFF_RATIOS, USER_RATE, EARLY_WEEKS, TOO_EASY, repsMax, rng, gauss, weightNoise, WEIGHT_RATES };

@@ -343,6 +343,65 @@ function runAudit() {
     check('PREMIER-BILAN', 'Premier bilan : facteur appris inchangé, aucune série ajoutée, une série retirée seulement si la fatigue est haute', n, f, ex);
   }
 
+  // ---------- 13. v0.6 · Calendrier (§7.10) : examens et semaines sans salle, à toutes les semaines de tous les plans
+  {
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; };
+    const plans = [];
+    PHASES.forEach((phase) => LEVELS.forEach((level) => CALIBS.forEach((cal) => plans.push({ phase, plan: P.buildPlan(Object.assign({ goal: 'offseason', phase, level }, cal)), tag: `off-season ${phase} ${level} ${JSON.stringify(cal)}` }))));
+    PHASES.forEach((phase) => [6, 8, 10, 12, 14, 16, 20, 24].forEach((W) => plans.push({ phase, plan: P.buildPlan({ goal: 'comp', weeks: W, phase, level: 'intermediate' }), tag: `prépa ${W} sem. ${phase}` })));
+    plans.forEach(({ phase, plan, tag }) => {
+      const comp = plan.some((x) => !!x.peak);
+      const cals = [];
+      plan.forEach((wk, w) => ['busy', 'off'].forEach((kind) => cals.push([{ w, kind }])));
+      for (let w = 0; w + 3 < plan.length; w++) cals.push([{ w, kind: 'busy' }, { w: w + 3, kind: 'off' }]);
+      cals.forEach((cal) => {
+        n++;
+        const r = P.placeDeloads(plan, cal, phase);
+        const v = P.validatePlan({ plan: r.plan, tpl: 5, phase, E: PROFILES[1].E });
+        const where = `${tag} ${JSON.stringify(cal)}`;
+        if (v.errors.length) fail(`${where} : ${v.errors[0].id} ${v.errors[0].msg}`);
+        if (comp && (r.plan.length !== plan.length || r.plan.findIndex((x) => x.block === 'COMP') !== plan.findIndex((x) => x.block === 'COMP'))) fail(`${where} : la compétition a bougé`);
+        if (comp && JSON.stringify(r.plan.filter((x) => x.peak).map((x) => x.peak)) !== JSON.stringify(plan.filter((x) => x.peak).map((x) => x.peak))) fail(`${where} : semaines de pic modifiées`);
+        if (!comp && Math.abs(r.plan.length - plan.length) > cal.length) fail(`${where} : ${r.plan.length} semaines`);
+        const controls = r.plan.filter((x) => x.control).length;
+        if (controls !== plan.filter((x) => x.control).length) fail(`${where} : ${controls} singles de contrôle`);
+        cal.forEach((c) => {
+          const x = r.plan[c.w];
+          const okBusy = x && (x.block === 'DELOAD' || x.busy || x.peak || !P.isLoadingWeek(x));
+          const okOff = x && (x.off || x.peak);
+          if (c.kind === 'busy' ? !okBusy : !okOff) fail(`${where} : semaine ${c.w + 1} ni allégée ni déplacée`);
+        });
+      });
+    });
+    check('CALENDRIER', 'Calendrier : deload déplacé ou semaine allégée, semaine sans salle insérée ou perdue ; plans valides, compétition et pic inchangés', n, f, ex);
+  }
+
+  // ---------- 14. v0.6 · Déficit agressif mesuré (§8.2) : il peut s'activer à n'importe quelle semaine, il n'est levé qu'au
+  // début d'un bloc ; le RPE d'un créneau ne monte jamais de plus de 0,5 d'une semaine à l'autre (INV-09)
+  {
+    let n = 0, f = 0, ex = null;
+    const plans = LEVELS.map((level) => P.buildPlan({ goal: 'offseason', phase: 'deficit', level }))
+      .concat([8, 12, 16].map((W) => P.buildPlan({ goal: 'comp', weeks: W, phase: 'deficit', level: 'intermediate' })));
+    plans.forEach((plan, pi) => TPLS.forEach((tpl) => {
+      for (let a = 0; a < plan.length; a++) {
+        // Activé à la semaine a, levé au premier début de bloc qui suit (simulation de nutritionStatus)
+        const aggr = plan.map((wk, w) => w >= a && !(w > a && plan.slice(a + 1, w + 1).some((x) => P.isLoadingWeek(x) && x.k === 1)));
+        const weeks = plan.map((wk, w) => P.weekSessions({ plan, w, tpl, phase: 'deficit', E: PROFILES[1].E, mods: { aggressive: aggr[w] } }));
+        for (let w = 1; w < plan.length; w++) {
+          const A = plan[w - 1], B = plan[w];
+          if (!P.isLoadingWeek(A) || !P.isLoadingWeek(B) || A.block !== B.block || B.k === 1) continue;
+          weeks[w].forEach((s, si) => s.items.forEach((it, ii) => {
+            n++;
+            const p = weeks[w - 1][si].items[ii].lines[0], c = it.lines[0];
+            if (c.rpe - p.rpe > 0.5 + 1e-9) { f++; if (!ex) ex = `plan ${pi} ${tpl} j, agressif dès S${a + 1} : S${w + 1} ${it.exId} RPE ${p.rpe} → ${c.rpe}`; }
+          }));
+        }
+      }
+    }));
+    check('SECHE-AGRESSIVE', 'Déficit agressif mesuré : activé à n\'importe quelle semaine, levé au début d\'un bloc, jamais plus de +0,5 RPE d\'une semaine à l\'autre (INV-09)', n, f, ex);
+  }
+
   out.ms = Date.now() - t0;
   out.hardErrors = Object.values(out.errors).reduce((a, b) => a + b.count, 0) + out.checks.reduce((a, c) => a + c.failures, 0);
   return out;
