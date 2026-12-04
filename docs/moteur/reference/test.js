@@ -631,6 +631,112 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
     [['A1/3 A2/3 R3 TAPER COMP', 'A1/3 A2/3 I1/2 I2/2 R2 R3 TAPER COMP', 'A1/3 A2/3 D T1/3 T2/3 T3/3 D I1/3 I2/3 I3/3 R2 R3 TAPER COMP'], [true, false, false], [false, false, true], [[], [], []]]);
 }
 
+// ---- v0.6, lot 4 : charges (§9.3, §9.5, §9.6, §9.7, §11.4, §11.5, §11.6)
+{
+  const cut = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  const comp = P.buildPlan({ goal: 'comp16', phase: 'deficit', level: 'intermediate' });
+  const val = (pl, o) => P.validatePlan({ plan: pl, tpl: 5, phase: 'deficit', E: E175, opt: o || opt }).errors.map((e) => e.id + ' S' + e.week + ' ' + e.msg);
+  const wu = (w) => w.map((x) => [x.load, x.reps].concat(x.witness ? ['T'] : []));
+  const ses = P.weekSessions({ plan: cut, w: 0, tpl: 5, phase: 'deficit', E: E175, opt });
+  const it = (d, exId) => ses.find((s) => s.day === d).items.find((x) => x.exId === exId);
+  const ctrl = { exId: 'squat', lift: 'squat', lines: P.loadingSlot('squat', 'heavy', { block: 'INT', k: 3, L: 3, control: true }, 'deficit', E175, opt) };
+  const mock = P.weekSessions({ plan: comp, w: 12, tpl: 5, phase: 'deficit', E: E175, opt }).find((s) => s.day === 'Sam').items[0];
+  eq('T68 échauffements : squat 135 kg (barre, 40 à 90 %, série témoin à 122,5 kg) ; deadlift 140 kg (60 kg au moins, sans barre à vide) ; DL pausé 115 kg (62,5 fusionné avec 60) ; single de contrôle 157,5 kg (+ 95 %), même lift déjà échauffé (dès 55 %) ; bench 50 kg (40 % fusionné avec la barre) ; mock (+ 95 %) ; plans valides (INV-03)',
+    [wu(P.warmup(it('Sam', 'squat'), { E: E175, opt })), P.witnessSet(it('Sam', 'squat').lines[0], opt).load, wu(P.warmup(it('Mer', 'deadlift'), { E: E175, opt })), wu(P.warmup(it('Sam', 'dl_paused'), { E: E175, opt })),
+      wu(P.warmup(ctrl, { E: E175, opt })), wu(P.warmup(ctrl, { E: E175, opt, warm: true })),
+      wu(P.warmup({ exId: 'bench', lift: 'bench', lines: [{ kind: 'top', n: 1, reps: 5, rpe: 7, load: 50 }] }, { E: E175, opt })), wu(P.warmup(mock, { E: E175, opt })).slice(-3), val(cut), val(comp)],
+    [[[20, 8], [55, 5], [75, 3], [95, 2], [107.5, 1], [122.5, 1, 'T']], 122.5, [[60, 5], [77.5, 3], [97.5, 2], [112.5, 1], [125, 1, 'T']], [[60, 5], [80, 2], [92.5, 1], [102.5, 1]],
+      [[20, 8], [62.5, 5], [87.5, 3], [110, 2], [125, 1], [142.5, 1, 'T'], [150, 1]], [[87.5, 3], [110, 2], [125, 1], [142.5, 1, 'T'], [150, 1]],
+      [[20, 8], [27.5, 3], [35, 2], [40, 1], [45, 1, 'T']], [[122.5, 1], [137.5, 1, 'T'], [145, 1]], [], []]);
+
+  // T69 : incrément par lift (§9.5)
+  const oi = { inc: { squat: 2.5, bench: 1, deadlift: 2.5 }, buffer: 0.02, delta: 1 };
+  const sI = P.weekSessions({ plan: cut, w: 0, tpl: 5, phase: 'deficit', E: E175, opt: oi });
+  const lds = (ss, d, exId) => ss.find((s) => s.day === d).items.find((x) => x.exId === exId).lines.map((l) => l.load);
+  let thrown = false; try { P.incOf(null, oi); } catch (e) { thrown = true; }
+  eq('T69 incrément de 1 kg au bench, 2,5 kg ailleurs : bench du samedi 92 puis 87 kg (92,5 puis 87,5), 2ct du jeudi 86 kg, ouverture 103 kg ; squat inchangé ; échauffements au kilo ; plans valides ; un incrément par lift sans lift → erreur',
+    [lds(sI, 'Sam', 'bench'), lds(sI, 'Jeu', 'bench_2ct'), P.attempts(E175, 'deficit', oi).bench.opener, lds(sI, 'Sam', 'squat'), P.warmup(sI[4].items[1], { E: E175, opt: oi }).map((x) => x.load), val(cut, oi), val(comp, oi), thrown],
+    [[92, 87], [86], 103, [135, 127.5], [20, 37, 51, 64, 74, 83], [], [], true]);
+
+  // T70 : buffer de fatigue appris (§9.3)
+  const bo = it('Sam', 'squat').lines[1];
+  let st = { E: Object.assign({}, E175), buffers: {} }; const seq = [];
+  for (let i = 0; i < 5; i++) { st = P.applyBackoffs(st, { exId: 'squat', line: Object.assign({ rule: 1 }, bo), sets: [{ status: 'harder' }, { status: 'harder' }] }).st; seq.push(st.buffers.squat); }
+  const boAt = (b) => P.loadingSlot('squat', 'heavy', cut[0], 'deficit', E175, Object.assign({}, opt, { buffers: { squat: b } }))[1].load;
+  eq('T70 back-offs 2 × 5 @ 6,5 à 127,5 kg validées « plus dur » : buffer 3, 4, 5, 6 %, puis 6 % (plafond) ; « à la limite » : 4 % d\'un coup ; ✓ : 2 % ; back-off à −10 % (règle 3) : rien ; « plus facile » deux fois depuis 1 % : 0 ; back-offs 127,5 / 125 / 122,5 kg à 2, 4 et 6 % ; bench inchangé',
+    [seq, P.learnBuffer(0.02, Object.assign({ rule: 1 }, bo), [{ status: 'harder', gap: 2 }]), P.learnBuffer(0.02, bo, [{ status: 'as_planned' }, { status: 'as_planned' }]),
+      P.learnBuffer(0.02, Object.assign({ rule: 3 }, bo), [{ status: 'harder', gap: 2 }]), P.learnBuffer(0.01, bo, [{ status: 'easier' }, { status: 'easier' }]),
+      [0.02, 0.04, 0.06].map(boAt), lds(P.weekSessions({ plan: cut, w: 0, tpl: 5, phase: 'deficit', E: E175, opt: Object.assign({}, opt, { buffers: { squat: 0.06 } }) }), 'Sam', 'bench')],
+    [[0.03, 0.04, 0.05, 0.06, 0.06], 0.04, 0.02, 0.02, 0, [127.5, 125, 122.5], [92.5, 87.5]]);
+
+  // T71 : séries droites (§11.4)
+  const sp = it('Mer', 'squat_paused').lines[0];
+  const st0 = { E: Object.assign({}, E175), ratios: {}, prev: {}, lastComp: { squat: 5 } };
+  const a1 = P.applyStraightSet(st0, { exId: 'squat_paused', line: sp, status: 'easier', day: 9 });
+  const a0 = P.applyStraightSet(Object.assign({}, st0, { lastComp: {} }), { exId: 'squat_paused', line: sp, status: 'easier', day: 9 });
+  const a2 = P.applyStraightSet(a1.st, { exId: 'squat_paused', line: sp, status: 'easier', day: 16 });
+  const aT = P.applyStraightSet(st0, { exId: 'squat_paused', line: sp, status: 'easier', day: 9, transfer: true });
+  const next = P.weekSessions({ plan: cut, w: 0, tpl: 5, phase: 'deficit', E: E175, opt, ratios: a2.st.ratios });
+  eq('T71 squat pausé 2 × 4 @ 6 à 115 kg « plus facile », squat mesuré 4 jours plus tôt : ratio 0,87 → 0,8736, E squat inchangé ; sans squat récent : rien ; 2e « plus facile » : tendance (α 0,6), 0,8778, créneau à 117,5 kg à la même semaine du bloc ; règle candidate : E squat 170,35 et ratio 0,8709 ; « comme prévu » : rien',
+    [[sp.n, sp.reps, sp.rpe, sp.load], a1.mode, +a1.dV.toFixed(2), r4(a1.st.ratios.squat_paused), a1.st.E.squat, a0.mode, a0.st.ratios, a2.update.alpha, r4(a2.st.ratios.squat_paused), lds(next, 'Mer', 'squat_paused'),
+      aT.mode, +aT.st.E.squat.toFixed(2), r4(aT.st.ratios.squat_paused), P.applyStraightSet(st0, { exId: 'squat_paused', line: sp, status: 'as_planned', day: 9 }).mode, P.RULES.straightTransfer],
+    [[2, 4, 6, 115], 'ratio', 0.6, 0.8736, 170, 'none', {}, 0.6, 0.8778, [117.5], 'transfer+ratio', 170.35, 0.8709, 'none', false]);
+
+  // T72 : courbe reps-% personnelle (§11.5)
+  // Séries saisies en détail par un athlète de pente s, avec la table du moteur (s0 = 1) et un e1RM juste : chaque semaine,
+  // bench 7 @ 7, 5 @ 7,5 et 3 @ 8 ; RPE réel = reps + 10 − (1 + (n − 1) / s)
+  const gen = (sv, weeks) => [].concat.apply([], Array.from({ length: weeks }, (_, w) => [[7, 7], [5, 7.5], [3, 8]].map(([reps, target]) => {
+    const n = reps + 10 - target;
+    return { day: 7 * w + (reps === 7 ? 0 : reps === 5 ? 5 : 2), reps, target, rpe: reps + 10 - (1 + (n - 1) / sv) };
+  })));
+  const fits = [0.8, 1, 1.2].map((sv) => P.fitRpeCurve(gen(sv, 12), 1));
+  const oneTap = gen(1.2, 12).map((x) => Object.assign({}, x, { rpe: x.target + Math.round(x.rpe - x.target) }));
+  const benchSam = (sv) => P.loadingSlot('bench', 'heavy', cut[0], 'deficit', E175, Object.assign({}, opt, { curves: { bench: sv } })).map((l) => l.load);
+  eq('T72 courbe : %(5 ; 8) = 81,1 % (s = 1), 78,1 % (s = 1,2), 84,2 % (s = 0,8) ; un single à RPE 10 reste à 100 % ; pente retrouvée sur 36 séries saisies : 0,8 / 1 / 1,2 (β = −0,25 / 0 / 0,167) ; 20 séries : rien ; écarts arrondis au RPE entier : s = 1,25 ; bench du samedi à s = 1,2 : 87,5 puis 82,5 kg ; à 0,8 : 95 puis 90 kg ; règle désactivée par défaut',
+    [[1, 1.2, 0.8].map((sv) => r4(P.pct(5, 8, sv))), P.pct(1, 10, 1.3), fits.map((f) => f.s), fits.map((f) => r4(f.beta)), P.fitRpeCurve(gen(1.2, 6).slice(0, 20), 1), P.fitRpeCurve(oneTap, 1).s, benchSam(1.2), benchSam(0.8), P.RULES.rpeCurve],
+    [[0.811, 0.7812, 0.8422], 1, [0.8, 1, 1.2], [-0.25, 0, 0.1667], null, 1.25, [87.5, 82.5], [95, 90], false]);
+
+  // T19 et T73 : double progression du renforcement (§9.7)
+  const accW1 = cut[0];
+  const pu = P.accessoryFor('pullup', accW1, 'deficit', 99, {}, opt, { load: 0, target: 10 });
+  const t19 = P.accessoryNext('pullup', { load: 0, target: 10 }, pu, { done: true }, opt);
+  eq('T19 tractions lestées en ACC (6–10) : 2 × 10 au poids du corps, RIR 1–2 → +1,25 kg, retour à 6 reps', [pu.reps, t19.change, t19.state.load, t19.state.target], [[6, 10], 'load_up', 1.25, 6]);
+  const rc = (s0) => P.accessoryFor('row_chest', accW1, 'deficit', 99, {}, opt, s0);
+  let s1 = { load: 24, target: 10 }; const ladder = [];
+  for (let i = 0; i < 4; i++) { const pr = rc(s1); const r = P.accessoryNext('row_chest', s1, pr, { done: true }, opt); ladder.push(pr.target + ' à ' + pr.load + ' → ' + r.change); s1 = r.state; }
+  const tri = P.accessoryNext('triceps', { load: 8, target: 15 }, P.accessoryFor('triceps', accW1, 'deficit', 99, {}, opt, { load: 8, target: 15 }), { done: true }, opt);
+  const intW = cut.find((w) => w.block === 'INT');
+  const triInt = P.accessoryFor('triceps', intW, 'deficit', 99, {}, opt, { load: 9, target: 15 });
+  const dlW = cut.find((w) => w.block === 'DELOAD');
+  eq('T73 rowing haltères 24 kg (10–12) validé ✓ : 10, 11, 12 reps, puis 26 kg et 10 ; 12 et 9 reps → 22 kg (−5 %, au moins un pas) ; triceps à la poulie, 15 reps ✓ → cran 9 et 12 reps ; en INT (10–12) : 12 reps visées ; deload : rien ne change',
+    [ladder, P.accessoryNext('row_chest', { load: 24, target: 11 }, rc({ load: 24, target: 11 }), { reps: [12, 9] }, opt).state, [tri.state.load, tri.state.target, P.ACC_UNIT.cable],
+      [triInt.reps, triInt.target], P.accessoryNext('row_chest', s1, rc ? P.accessoryFor('row_chest', dlW, 'deficit', 99, {}, opt, s1) : null, { done: true }, opt).change],
+    [['10 à 24 → reps_up', '11 à 24 → reps_up', '12 à 24 → load_up', '10 à 26 → reps_up'], { load: 22, target: 10, level: 0, top: null }, [9, 12, 'cran'], [[10, 12], 12], 'none']);
+
+  // T74 : tractions sans lest (profil, §9.7)
+  const ou = Object.assign({}, opt, { pullups: { weighted: false } });
+  let ps = { target: 10 }; const pl = [];
+  for (let i = 0; i < 4; i++) { const pr = P.accessoryFor('pullup', accW1, 'deficit', 99, {}, ou, ps); const r = P.accessoryNext('pullup', ps, pr, { done: true }, ou); pl.push(pr.name + ' ' + pr.reps.join('–') + ' : ' + pr.target + ' → ' + r.change); ps = r.state; }
+  const below = P.accessoryNext('pullup', { target: 6 }, P.accessoryFor('pullup', accW1, 'deficit', 99, {}, ou, { target: 6 }), { reps: [4, 3] }, ou);
+  const down = P.accessoryNext('pullup', { target: 6, level: 1 }, P.accessoryFor('pullup', accW1, 'deficit', 99, {}, ou, { target: 6, level: 1 }), { reps: [5, 4] }, ou);
+  eq('T74 tractions sans lest : 10 reps ✓ → plage 6–11, puis 6–12, puis tempo (descente en 3 s) en 6–10 ; en INT : 6–10 (5–8 avec lest) ; deload : 5 reps, rien ne change ; 4 et 3 reps : 4 visées ; tempo à 5 et 4 reps : retour aux tractions, 10 visées',
+    [pl, P.accessoryFor('pullup', intW, 'deficit', 99, {}, ou).reps, P.accessoryFor('pullup', intW, 'deficit', 99, {}, opt).reps, P.accessoryFor('pullup', dlW, 'deficit', 99, {}, ou).reps,
+      [below.change, below.state.target], [down.change, down.state.level, down.state.target]],
+    [['Tractions 6–10 : 10 → range_up', 'Tractions 6–11 : 11 → range_up', 'Tractions 6–12 : 12 → level_up', 'Tractions tempo (descente en 3 s) 6–10 : 6 → reps_up'],
+      [6, 10], [5, 8], [5, 5], ['below_range', 4], ['level_down', 0, 10]]);
+
+  // T75 : option VBT (§11.6)
+  const pairs = Array.from({ length: 12 }, (_, i) => ({ day: 2 * i, rpe: 7 + (i % 4) * 0.5, v: 0.62 - 0.025 * (i % 4) }));
+  const cal = P.vbtCalibrate(pairs);
+  const hist = [0.55, 0.56, 0.54, 0.55].map((v) => ({ load: 92.5, reps: 5, v }));
+  const tops = [{ target: 7.5, rpe: 7.5, lift: 'bench', slow: true }, { target: 7.5, rpe: 7.5, lift: 'bench', slow: true }];
+  eq('T75 VBT : 8 couples → pas calibré ; 12 couples sur 22 jours, RPE 7 à 8,5 → calibré (−0,05 m/s par RPE) ; top set à 0,50 m/s pour 0,55 en moyenne → −9 %, plus lent ; 0,53 → non ; deux top sets de bench plus lents, validés « comme prévu » → F2 au bench ; back-off 16 % plus lente → arrêt, sans calibration → on continue',
+    [P.vbtCalibrate(pairs.slice(0, 8)).ok, cal.ok, r4(cal.b), P.vbtSlow(hist, { load: 92.5, reps: 5, v: 0.5 }, cal).slow, r4(P.vbtSlow(hist, { load: 92.5, reps: 5, v: 0.5 }, cal).drop), P.vbtSlow(hist, { load: 92.5, reps: 5, v: 0.53 }, cal).slow,
+      P.vbtSlow(hist, { load: 92.5, reps: 5, v: 0.5 }, { ok: false }).slow, [P.fatigueSignals({ tops }).F2, JSON.stringify(P.fatigueSignals({ tops }).lifts)], P.fatigueSignals({ tops: tops.map((t) => Object.assign({}, t, { slow: false })) }).F2,
+      P.backoffCheck(bo, { status: 'as_planned', v: 0.42, v0: 0.5, calibrated: true }).reason, P.backoffCheck(bo, { status: 'as_planned', v: 0.42, v0: 0.5 }).action],
+    [false, true, -0.05, true, 0.0909, false, false, [true, '{"F2":["bench"]}'], false, 'velocity', 'continue']);
+}
+
 // ---- Plans
 ['deficit', 'maintenance', 'surplus'].forEach(ph => {
   ['offseason', 'comp16'].forEach(goal => {

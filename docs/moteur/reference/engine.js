@@ -18,9 +18,10 @@
 // v0.6, lot 3 : décision hebdomadaire (RPE −0,5, −1 série, deload réactif avancé, inséré ou à la place d'une semaine,
 // §12.2), fatigue par lift et deload partiel (§12.6), séance manquée, manque de temps, semaine perdue, absence,
 // compétition annoncée ou déplacée et peak express (§14).
-// Pas encore implémenté : rotation des variantes (§5.6),
-// échauffements (§9.6), buffer de fatigue appris (§9.3), tentatives en direct (§13.3), double progression du
-// renforcement (§9.7), incrément par lift.
+// v0.6, lot 4 : échauffements et série témoin dans la rampe (§9.6, INV-03), incrément par lift (§9.5), buffer de fatigue
+// appris par exercice (§9.3), retours sur les back-offs et les séries droites (§11.4), courbe reps-% personnelle (§11.5),
+// double progression du renforcement et tractions sans lest (§9.7), option VBT (§11.6).
+// Pas encore implémenté : rotation des variantes (§5.6), tentatives en direct (§13.3).
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PLEngine = factory();
@@ -36,8 +37,17 @@
     9: 76.2, 9.5: 75.1, 10: 73.9, 10.5: 72.3, 11: 70.7, 11.5: 69.4, 12: 68.0,
     12.5: 66.7, 13: 65.3, 13.5: 64.0, 14: 62.6, 14.5: 61.3, 15: 60.0,
   };
-  function pct(reps, rpe) {
+  // s (v0.6, §11.5) : pente de la courbe reps-% de l'athlète, %_athlète(n) = %_RTS(1 + s × (n − 1)). s = 1 (défaut) : la
+  // table telle quelle. Sinon, interpolation linéaire entre les demi-points, prolongée au-delà de n = 15 par la dernière pente.
+  function tableAt(x) {
+    if (x <= 1) return RPE_TABLE[1];
+    if (x >= 15) return RPE_TABLE[15] + (x - 15) * (RPE_TABLE[15] - RPE_TABLE[14.5]) / 0.5;
+    const lo = Math.floor(x * 2 + 1e-9) / 2, hi = lo + 0.5;
+    return RPE_TABLE[lo] + (RPE_TABLE[hi] - RPE_TABLE[lo]) * (x - lo) / 0.5;
+  }
+  function pct(reps, rpe, s) {
     const n = Math.round((reps + 10 - rpe) * 2) / 2;
+    if (s != null && s !== 1) return tableAt(1 + s * (n - 1)) / 100;
     const v = RPE_TABLE[n];
     if (v === undefined) throw new Error('Table RPE : n = ' + n + ' hors table');
     return v / 100;
@@ -88,15 +98,16 @@
 
   // ---------- Renforcement (§9.7, §8.1). assoc : renforcement associé au lift prioritaire (§6.4) ;
   // optional : premier coupé quand le temps manque (§14, v0.6)
+  // equip (v0.6, §9.7) : ce qui donne le pas de la double progression (haltères, barre, machine, poulie, poids du corps)
   const ACCESSORIES = {
-    row_chest: { name: 'Rowing buste appuyé', type: 'compound' },
-    row: { name: 'Rowing', type: 'compound' },
-    leg_curl: { name: 'Leg curl', type: 'isolation', lower: true, assoc: 'deadlift' },
-    hammer: { name: 'Curl marteau', type: 'isolation', optional: true },
-    lateral: { name: 'Élévations latérales', type: 'light', optional: true },
-    triceps: { name: 'Triceps', type: 'isolation', assoc: 'bench' },
-    rear_delt: { name: 'Oiseau', type: 'light', optional: true },
-    pullup: { name: 'Tractions', type: 'bodyweight' },
+    row_chest: { name: 'Rowing buste appuyé', type: 'compound', equip: 'dumbbell' },
+    row: { name: 'Rowing', type: 'compound', equip: 'barbell' },
+    leg_curl: { name: 'Leg curl', type: 'isolation', lower: true, assoc: 'deadlift', equip: 'machine' },
+    hammer: { name: 'Curl marteau', type: 'isolation', optional: true, equip: 'dumbbell' },
+    lateral: { name: 'Élévations latérales', type: 'light', optional: true, equip: 'dumbbell' },
+    triceps: { name: 'Triceps', type: 'isolation', assoc: 'bench', equip: 'cable' },
+    rear_delt: { name: 'Oiseau', type: 'light', optional: true, equip: 'dumbbell' },
+    pullup: { name: 'Tractions', type: 'bodyweight', equip: 'bodyweight' },
   };
   const ACC_REPS = {
     compound: { ACC: [10, 12], TRANS: [8, 12], INT: [8, 10], REAL: [8, 10] },
@@ -243,20 +254,39 @@
     return E[EXERCISES[exId].lift] * ratioOf(exId, ratios);
   }
 
-  // Top set + back-offs (§9.2, §9.3) ; back-off = e1RM du jour × %(reps, RPE − Δ) × (1 − b)
+  // ---------- Options résolues pour un exercice (v0.6)
+  // opt.inc : un nombre, ou un incrément par lift { squat, bench, deadlift } (§9.5) ; opt.buffers { exId: b } : buffers de
+  // fatigue appris (§9.3), opt.buffer sinon ; opt.curves { lift: s } : pentes de la courbe reps-% (§11.5), 1 sinon.
+  // Les fonctions de charge reçoivent les options résolues (optFor) : incrément, buffer et pente de l'exercice.
+  function incOf(lift, opt) {
+    const inc = opt && opt.inc;
+    if (inc == null) return 2.5;
+    if (typeof inc === 'number') return inc;
+    if (lift == null || inc[lift] == null) throw new Error('Incrément par lift : lift ' + lift + ' inconnu (passer optFor(exId, opt))');
+    return inc[lift];
+  }
+  function optFor(exId, opt) {
+    const base = (opt && opt.base) || opt || {};
+    const lift = EXERCISES[exId].lift;
+    const b = base.buffers && base.buffers[exId] != null ? base.buffers[exId] : base.buffer;
+    const sv = base.curves && base.curves[lift] != null ? base.curves[lift] : 1;
+    return Object.assign({}, base, { inc: incOf(lift, base), buffer: b == null ? 0.02 : b, s: sv, lift: lift, exId: exId, base: base });
+  }
+
+  // Top set + back-offs (§9.2, §9.3) ; back-off = e1RM du jour × %(reps, RPE − Δ) × (1 − b). opt : options résolues.
   function topBackoff(e, topReps, topRpe, boReps, boRpe, nBo, opt) {
-    const inc = opt.inc, b = opt.buffer;
-    const top = roundLoad(e * pct(topReps, topRpe), inc);
-    const eDay = top / pct(topReps, topRpe);
+    const inc = opt.inc, b = opt.buffer, sv = opt.s;
+    const top = roundLoad(e * pct(topReps, topRpe, sv), inc);
+    const eDay = top / pct(topReps, topRpe, sv);
     const lines = [{ kind: 'top', n: 1, reps: topReps, rpe: topRpe, load: top }];
     if (nBo > 0) {
-      const bo = Math.min(roundLoad(eDay * pct(boReps, boRpe) * (1 - b), inc), top - inc);
+      const bo = Math.min(roundLoad(eDay * pct(boReps, boRpe, sv) * (1 - b), inc), top - inc);
       lines.push({ kind: 'backoff', n: nBo, reps: boReps, rpe: boRpe, load: bo });
     }
     return lines;
   }
   function straight(e, n, reps, rpe, opt) {
-    return [{ kind: 'straight', n: n, reps: reps, rpe: rpe, load: roundLoad(e * pct(reps, rpe), opt.inc) }];
+    return [{ kind: 'straight', n: n, reps: reps, rpe: rpe, load: roundLoad(e * pct(reps, rpe, opt.s), opt.inc) }];
   }
 
   // Créneau d'un bloc de charge (CALIB, ACC, TRANS, INT). La vague suit la phase figée au début du bloc (§7.3).
@@ -273,6 +303,7 @@
     return (a && a[lift]) || 0;
   }
   function loadingSlot(exId, role, wk, phase, E, opt, mods) {
+    opt = optFor(exId, opt);
     const block = wk.block, lift = EXERCISES[exId].lift;
     const m = liftMods(mods, lift);
     const e = e1rmOf(exId, E, opt.ratios);
@@ -297,10 +328,11 @@
   // (semaine prevK du bloc prevBlock de prevL semaines ; un deload planifié suit la dernière, prevK = prevL ;
   // un deload réactif suit la semaine où la fatigue est apparue, §12.2)
   function deloadSlot(exId, role, wk, phase, E, opt, mods) {
+    opt = optFor(exId, opt);
     const m = liftMods(mods, EXERCISES[exId].lift);
     const prevReps = BLOCKS[wk.prevBlock].reps[role];
     const prevRpe = rpeFor(role, wk.prevBlock, wk.prevK || wk.prevL, wk.prevL, wk.wavePhase || phase, m);
-    const planned = roundLoad(e1rmOf(exId, E, opt.ratios) * pct(prevReps, prevRpe), opt.inc);
+    const planned = roundLoad(e1rmOf(exId, E, opt.ratios) * pct(prevReps, prevRpe, opt.s), opt.inc);
     return [{ kind: 'deload', n: 2, reps: Math.max(2, prevReps - 2), load: roundLoad(0.9 * planned, opt.inc), planned: planned }];
   }
 
@@ -308,12 +340,13 @@
   function attempts(E, phase, opt) {
     const out = {};
     LIFTS.forEach(function (lift) {
+      const o = optFor(lift, opt), inc = o.inc;
       const bonus = phase === 'deficit' ? 0 : 0.01;
       const pm = E[lift] * (1 + bonus);
-      const opener = roundDown((phase === 'deficit' ? 0.90 : 0.91) * pm, opt.inc);
-      const second = roundLoad(0.96 * pm, opt.inc);
-      const third = roundLoad(pm, opt.inc);
-      const mock2 = Math.min(second, roundLoad(E[lift] * pct(1, 9), opt.inc));
+      const opener = roundDown((phase === 'deficit' ? 0.90 : 0.91) * pm, inc);
+      const second = roundLoad(0.96 * pm, inc);
+      const third = roundLoad(pm, inc);
+      const mock2 = Math.min(second, roundLoad(E[lift] * pct(1, 9, o.s), inc));
       out[lift] = { pm: pm, opener: opener, second: second, third: third, mock2: mock2 };
     });
     return out;
@@ -348,6 +381,7 @@
 
   function peakSlot(entry, peak, phase, E, opt) {
     const exId = entry[0], role = entry[1], type = entry[2];
+    opt = optFor(exId, opt);
     const e = e1rmOf(exId, E, opt.ratios);
     const lift = EXERCISES[exId].lift;
     const att = attempts(E, phase, opt)[lift];
@@ -504,17 +538,31 @@
     return weeks;
   }
 
-  function accessoryFor(accId, wk, phase, dayOffset, mods) {
+  // opt.pullups (v0.6, profil) : { weighted: false } pour des tractions sans lest (§9.7). state (v0.6) : état de la double
+  // progression de cet exercice ({ load, target, level, top }, accessoryNext) ; il ajoute à la prescription les reps visées,
+  // la charge et, pour les tractions sans lest, le niveau. Sans état ni option, la prescription est celle de la v0.5.
+  function accessoryFor(accId, wk, phase, dayOffset, mods, opt, state) {
     const a = ACCESSORIES[accId];
+    const pu = isUnweightedPullup(accId, opt);
+    const st = state || null;
+    const range = function (r) { return pu ? [PULLUP.range[0], (st && st.top) || PULLUP.range[1]] : r; };
+    const withState = function (x, frozen) {
+      if (pu) { const lv = (st && st.level) || 0; x.name = PULLUP.levels[lv]; x.level = lv; }
+      if (frozen) x.frozen = true;
+      if (!st) return x;
+      if (st.load != null) { x.load = st.load; x.unit = ACC_UNIT[a.equip]; }
+      if (!frozen) x.target = st.target == null ? x.reps[0] : pu ? Math.min(st.target, x.reps[1]) : Math.min(x.reps[1], Math.max(x.reps[0], st.target));
+      return x;
+    };
     if (wk.block === 'DELOAD') {
-      const r = a.type === 'bodyweight' ? 5 : ACC_REPS[a.type].ACC[0];
-      return { accId: accId, name: a.name, sets: ACC_SETS[phase].DELOAD, reps: [r, r], rir: '3–4' };
+      const r = a.type === 'bodyweight' ? PULLUP.deload : ACC_REPS[a.type].ACC[0];
+      return withState({ accId: accId, name: a.name, sets: ACC_SETS[phase].DELOAD, reps: [r, r], rir: '3–4' }, !!(st || pu));
     }
     if (wk.block === 'COMP') return null;
     if (wk.block === 'TAPER') {
       // §13.1 et INV-11 : haut du corps seulement, 1 série, rien à partir de J-7
       if (a.lower || dayOffset <= 7) return null;
-      return { accId: accId, name: a.name, sets: 1, reps: ACC_REPS[a.type].REAL, rir: '2–3' };
+      return withState({ accId: accId, name: a.name, sets: 1, reps: range(ACC_REPS[a.type].REAL), rir: '2–3' }, !!(st || pu));
     }
     const bk = wk.block === 'CALIB' ? 'ACC' : wk.block;
     let sets = wk.block === 'CALIB' ? 2 : ACC_SETS[phase][bk];
@@ -522,12 +570,68 @@
     if (mods && a.assoc && mods.priorityLift === a.assoc) sets = Math.min(3, sets + 1);
     // Semaine chargée (§7.10) ou semaine de reprise (§14) : −1 série de renforcement, au moins 1
     if (wk.floorSets) sets = Math.max(1, sets - 1);
-    return { accId: accId, name: a.name, sets: sets, reps: ACC_REPS[a.type][bk], rir: bk === 'REAL' ? '2–3' : '1–2' };
+    return withState({ accId: accId, name: a.name, sets: sets, reps: range(ACC_REPS[a.type][bk]), rir: bk === 'REAL' ? '2–3' : '1–2' }, false);
+  }
+  // ---------- Double progression du renforcement (§9.7, v0.6)
+  // Pas de charge : haltères +2 kg, barre +2,5 kg (l'incrément de l'athlète), machine et poulie +1 cran, lest +1,25 kg.
+  const ACC_STEP = { dumbbell: 2, machine: 1, cable: 1, bodyweight: 1.25 };
+  const ACC_UNIT = { dumbbell: 'kg', barbell: 'kg', machine: 'cran', cable: 'cran', bodyweight: 'kg de lest' };
+  // Tractions sans lest (profil) : plage 6–10 dans tous les blocs. Quand toutes les séries sont en haut de plage au RIR visé,
+  // le haut de plage monte d'une rep, jusqu'à 12 ; au-delà, niveau suivant, qui repart à 6–10 : tempo (descente en 3 s),
+  // puis tempo et pause (1 s menton au-dessus de la barre). Sous 6 reps : sans élastique (matériel), on garde les reps
+  // faites et on remonte d'une rep par séance ; un niveau au-dessus du premier redescend d'un niveau. Deload : 5 reps.
+  const PULLUP = { range: [6, 10], topMax: 12, deload: 5,
+    levels: ['Tractions', 'Tractions tempo (descente en 3 s)', 'Tractions tempo et pause (1 s menton au-dessus de la barre)'] };
+  function isUnweightedPullup(accId, opt) { return ACCESSORIES[accId].equip === 'bodyweight' && !!(opt && opt.pullups && opt.pullups.weighted === false); }
+  function accStep(a, opt) { return a.equip === 'barbell' ? (opt && typeof opt.inc === 'number' ? opt.inc : 2.5) : ACC_STEP[a.equip]; }
+  // state : { load (null : à choisir à la 1re séance ; tractions : lest en kg, 0 au poids du corps), target (reps visées par
+  //          série), level et top (tractions sans lest) } ; presc : prescription du jour (accessoryFor, avec l'état) ;
+  // res : { done: true } (✓ : toutes les séries aux reps visées, au RIR visé), { reps: [..] } (détail), { skipped: true }
+  //       (✗ : rien ne change), load (charge faite, si l'athlète l'a changée).
+  // Règles : toutes les séries en haut de plage → +1 pas et retour en bas de plage ; une série sous le bas de plage → −5 %
+  // (au moins un pas) et retour en bas de plage ; sinon +1 rep (au plus le haut de plage). Deload et affûtage : rien ne
+  // change. Un changement de bloc garde la charge et ramène les reps visées dans la nouvelle plage.
+  function accessoryNext(accId, state, presc, res, opt) {
+    const a = ACCESSORIES[accId];
+    const pu = isUnweightedPullup(accId, opt);
+    const st = Object.assign({ load: a.equip === 'bodyweight' ? 0 : null, target: null, level: 0, top: null }, state || {});
+    if (res && res.load != null) st.load = res.load;
+    const out = function (change) { return { state: st, change: change }; };
+    if (!presc || presc.frozen || !res || res.skipped) return out('none');
+    const lo = presc.reps[0], hi = presc.reps[1];
+    const target = st.target == null ? lo : pu ? Math.min(st.target, hi) : Math.min(hi, Math.max(lo, st.target));
+    const reps = res.reps && res.reps.length ? res.reps : res.done ? [target] : null;
+    if (!reps) return out('none');
+    const minR = Math.min.apply(null, reps);
+    if (pu) {
+      const top = st.top || PULLUP.range[1];
+      if (minR < lo) {
+        if (st.level > 0) { st.level -= 1; st.top = PULLUP.topMax; st.target = PULLUP.range[1]; return out('level_down'); }
+        st.target = Math.max(1, minR + 1); return out('below_range');
+      }
+      if (minR >= top) {
+        if (top < PULLUP.topMax) { st.top = top + 1; st.target = top + 1; return out('range_up'); }
+        if (st.level < PULLUP.levels.length - 1) { st.level += 1; st.top = PULLUP.range[1]; st.target = PULLUP.range[0]; return out('level_up'); }
+        st.target = top; return out('max');
+      }
+      st.target = Math.min(top, minR + 1); return out('reps_up');
+    }
+    const step = accStep(a, opt);
+    if (minR < lo) {
+      // Poids du corps sans lest : élastique d'assistance (§9.7)
+      if (a.equip === 'bodyweight' && !(st.load > 0)) { st.target = lo; return out('assist'); }
+      if (st.load != null) st.load = +Math.max(0, Math.min(st.load - step, Math.round(st.load * 0.95 / step) * step)).toFixed(2);
+      st.target = lo; return out('load_down');
+    }
+    if (minR >= hi) { if (st.load != null) st.load = +(st.load + step).toFixed(2); st.target = lo; return out('load_up'); }
+    st.target = Math.min(hi, minR + 1); return out('reps_up');
   }
 
   // ---------- Génération d'une semaine
   // o : { plan, w, tpl, phase, E, opt, mods, ratios (ratios appris des variantes, §11.4),
-  //       pain (état de douleur, §12.4, v0.6) } ; opt.equipment : matériel en plus de la barre (v0.6)
+  //       pain (état de douleur, §12.4, v0.6), acc (état de la double progression du renforcement { accId: état }, §9.7, v0.6) } ;
+  // opt (v0.6) : equipment (matériel en plus de la barre), inc (nombre ou { squat, bench, deadlift }), buffers { exId: b },
+  // curves { lift: s }, pullups ({ weighted: false } : tractions sans lest)
   function optionsOf(o) {
     return Object.assign({ inc: 2.5, buffer: 0.02, delta: 1 }, o.opt || {}, o.ratios ? { ratios: o.ratios } : {});
   }
@@ -570,7 +674,7 @@
         const tday = tpl.days.find(function (x) { return x.day === d; });
         const isMock = items.some(function (it) { return it.role === 'mock'; });
         const acc = (tday && !isMock && wk.peak !== 'COMP')
-          ? tday.acc.map(function (a) { return accessoryFor(a, wk, o.phase, dayOffset, mods); }).filter(Boolean).map(function (a) { return painAcc(a, caps); }) : [];
+          ? tday.acc.map(function (a) { return accessoryFor(a, wk, o.phase, dayOffset, mods, opt, o.acc && o.acc[a]); }).filter(Boolean).map(function (a) { return painAcc(a, caps); }) : [];
         return { day: d, j: dayOffset, items: items, acc: acc };
       }), wk.missed);
     }
@@ -589,7 +693,7 @@
         if (part) it.partialDeload = true;
         return painItem(it, caps);
       });
-      const acc = d.acc.map(function (a) { return accessoryFor(a, wk, o.phase, 99, mods); }).filter(Boolean).map(function (a) { return painAcc(a, caps); });
+      const acc = d.acc.map(function (a) { return accessoryFor(a, wk, o.phase, 99, mods, opt, o.acc && o.acc[a]); }).filter(Boolean).map(function (a) { return painAcc(a, caps); });
       return { day: d.day, items: items, acc: acc };
     }), wk.missed);
   }
@@ -618,20 +722,23 @@
     if (status === 'failed') return 10;
     return target;
   }
-  function observeTopSet(line, status, repsDone, gap) {
+  // s : pente de la courbe reps-% du lift (§11.5, v0.6), 1 par défaut
+  function observeTopSet(line, status, repsDone, gap, s) {
     const reps = status === 'failed' ? Math.max(1, repsDone == null ? line.reps - 1 : repsDone) : line.reps;
     const rpe = implicitRpe(status, line.rpe, gap);
-    return { status: status, reps: reps, rpe: rpe, gap: status === 'easier' || status === 'harder' ? (gap == null ? 1 : gap) : 0, e1rm: line.load / pct(reps, rpe) };
+    return { status: status, reps: reps, rpe: rpe, gap: status === 'easier' || status === 'harder' ? (gap == null ? 1 : gap) : 0, e1rm: line.load / pct(reps, rpe, s) };
   }
-  // Back-offs recalculées depuis le top set réel (§9.3), avec les règles du §10.3
+  // Back-offs recalculées depuis le top set réel (§9.3), avec les règles du §10.3. opt : options résolues de l'exercice
+  // (optFor) quand l'incrément dépend du lift ; le buffer et la pente s en viennent aussi.
   function backoffAfter(topLine, boLine, obs, opt) {
     opt = Object.assign({ inc: 2.5, buffer: 0.02 }, opt || {});
-    const minus10 = roundLoad(topLine.load * 0.9, opt.inc);
+    const inc = incOf(opt.lift, opt);
+    const minus10 = roundLoad(topLine.load * 0.9, inc);
     // Règle 5 : échec → arrêt de l'exercice, ou 1 back-off à −10 % au choix
     if (obs.status === 'failed') return Object.assign({}, boLine, { n: 1, load: minus10, rule: 5, optional: true });
     // Règle 3 : RPE ≥ 9,5 alors que la cible était ≤ 8,5 → une seule back-off à −10 %
     if (obs.rpe >= 9.5 && topLine.rpe <= 8.5) return Object.assign({}, boLine, { n: 1, load: minus10, rule: 3 });
-    const load = Math.min(roundLoad(obs.e1rm * pct(boLine.reps, boLine.rpe) * (1 - opt.buffer), opt.inc), topLine.load - opt.inc);
+    const load = Math.min(roundLoad(obs.e1rm * pct(boLine.reps, boLine.rpe, opt.s) * (1 - opt.buffer), inc), topLine.load - inc);
     // Règle 2 : RPE ≥ cible + 1 → une back-off de moins (au moins 1). Règle 4 : jamais de série en plus.
     const fewer = obs.rpe >= topLine.rpe + 1;
     return Object.assign({}, boLine, { n: fewer ? Math.max(1, boLine.n - 1) : boLine.n, load: load, rule: fewer ? 2 : obs.rpe <= topLine.rpe - 1 ? 4 : 1 });
@@ -680,7 +787,7 @@
     const lift = EXERCISES[v.exId].lift;
     const E = Object.assign({}, st.E), ratios = Object.assign({}, st.ratios), prev = Object.assign({}, st.prev), lastComp = Object.assign({}, st.lastComp);
     const r = ratioOf(v.exId, ratios);
-    const obs = observeTopSet(v.line, v.status, v.repsDone, v.gap);
+    const obs = observeTopSet(v.line, v.status, v.repsDone, v.gap, curveOf(st, lift, v));
     const eEx = E[lift] * r;
     const reactive = st.reactiveUntil != null && v.day != null && v.day <= st.reactiveUntil;
     let u = updateE1rm(eEx, obs.e1rm, v.status, v.kind || 'standard', prev[lift], { explicit: obs.gap >= 2, loadChanged: !!v.loadChanged, legacyOutlier: !!v.legacyOutlier, reactive: reactive });
@@ -731,7 +838,7 @@
   }
   const TECH = { window: 14, flags: 2, failCut: 0.025 };
   // Règles de la v0.6 qui touchent l'e1RM : adoptées par défaut seulement si les simulations le justifient (§11.8)
-  const RULES = { failCut: false };
+  const RULES = { failCut: false, straightTransfer: false, rpeCurve: false };
   // Plafond « technique » d'un lift : 2 indicateurs en 14 jours → RPE max −0,5 (mods.techCap). Posé tout de suite,
   // levé seulement au début d'un bloc (INV-09), comme le déficit agressif. prev : plafond en cours.
   function techniqueCap(st, lift, day, prev, blockStart) {
@@ -744,6 +851,112 @@
   function needsFeedbackNudge(statuses) {
     if (statuses.length < NUDGE_STREAK) return false;
     return statuses.slice(-NUDGE_STREAK).every(function (s) { return s === 'as_planned'; });
+  }
+
+  // ---------- v0.6 · Retours sur les back-offs et les séries droites (§9.3, §11.4), courbe reps-% personnelle (§11.5)
+  // Sur une back-off ou une série droite, le ressenti est facultatif : ✓ (le RPE prévu), ou les boutons « plus facile » et
+  // « plus dur » avec « de combien ? », comme sur un top set (§10.5). Les back-offs ne font jamais bouger l'e1RM (§11.2).
+  // Pente s du lift (§11.5) : v.s, sinon celle de l'état (st.curves), sinon 1
+  function curveOf(st, lift, v) {
+    if (v && v.s != null) return v.s;
+    return st && st.curves && st.curves[lift] != null ? st.curves[lift] : 1;
+  }
+  function clampRatio(exId, x) {
+    const rg = EXERCISES[exId].range;
+    return rg ? Math.min(rg[1], Math.max(rg[0], x)) : x;
+  }
+  // Buffer de fatigue appris par exercice (§9.3) : b ← clamp(b + 0,01 × (RPE moyen des back-offs − RPE prévu) ; 0 ; 6 %).
+  // RPE d'une back-off : celui saisi, sinon celui du geste (✓ : le RPE prévu ; raté : 10). Seules comptent les back-offs
+  // calculées avec le buffer (règles 1, 2 et 4 du §10.3), pas celles à −10 % fixe (règles 3 et 5). Des back-offs toujours
+  // validées ✓ laissent b à 2 %.
+  const BUFFER = { start: 0.02, step: 0.01, min: 0, max: 0.06 };
+  function learnBuffer(b, boLine, sets) {
+    b = b == null ? BUFFER.start : b;
+    if (!boLine || boLine.rpe == null || boLine.rule === 3 || boLine.rule === 5) return b;
+    const xs = (sets || []).map(function (x) { return (x.rpe != null ? x.rpe : implicitRpe(x.status || 'as_planned', boLine.rpe, x.gap)) - boLine.rpe; });
+    if (!xs.length) return b;
+    return +Math.min(BUFFER.max, Math.max(BUFFER.min, b + BUFFER.step * sumOf(xs) / xs.length)).toFixed(4);
+  }
+  // État : st.buffers { exId: b }. v : { exId, line (back-off faite, avec sa règle du §10.3), sets: [{ status, gap, rpe }] }
+  function applyBackoffs(st, v) {
+    const buffers = Object.assign({}, st.buffers);
+    const before = buffers[v.exId] != null ? buffers[v.exId] : BUFFER.start;
+    buffers[v.exId] = learnBuffer(before, v.line, v.sets);
+    return { st: Object.assign({}, st, { buffers: buffers }), before: before, buffer: buffers[v.exId] };
+  }
+  // Séries droites (créneaux Technique, séries droites de Réalisation et d'Affûtage) : une série droite compte × 0,5 (§11.2),
+  // donc l'écart lissé (§11.3, tendance comprise, sur l'exercice) est moitié moindre que celui d'un top set. Par défaut, il
+  // ne sert qu'au ratio d'une variante, en entier, quand le mouvement de compétition a une donnée de moins de 14 jours : sa
+  // propre mesure fait foi, l'écart vient de la variante. Les créneaux Technique apprennent ainsi leur ratio ; l'e1RM du lift
+  // ne bouge pas. Règle candidate (RULES.straightTransfer) : le partage des top sets (50 % au lift, 25 % au ratio), et le
+  // mouvement de compétition en séries droites qui met à jour son e1RM ; les simulations la départagent (§11.8).
+  // v : { exId, line, status, gap, repsDone, day, technique, loadChanged, transfer (force la règle) }
+  const STRAIGHT = { weight: 0.5, ratioShare: 1 };
+  function applyStraightSet(st, v) {
+    const line = v.line, lift = EXERCISES[v.exId].lift;
+    if (!line || line.kind !== 'straight' || line.rpe == null) return { st: st, mode: 'none', dV: 0 };
+    const E = Object.assign({}, st.E), ratios = Object.assign({}, st.ratios), prevS = Object.assign({}, st.prevStraight);
+    const r = ratioOf(v.exId, ratios);
+    const obs = observeTopSet(line, v.status, v.repsDone, v.gap, curveOf(st, lift, v));
+    const eEx = E[lift] * r;
+    const u = updateE1rm(eEx, obs.e1rm, v.status, 'standard', prevS[v.exId], { explicit: obs.gap >= 2, loadChanged: !!v.loadChanged });
+    let dV = STRAIGHT.weight * (u.value - eEx);
+    if (v.technique && dV > 0) dV = 0;
+    const transfer = v.transfer != null ? v.transfer : RULES.straightTransfer;
+    const lastComp = st.lastComp || {};
+    const recent = Object.prototype.hasOwnProperty.call(lastComp, lift) && (v.day == null || lastComp[lift] == null || v.day - lastComp[lift] <= RATIO_WINDOW_DAYS);
+    let mode = 'none';
+    if (dV !== 0) {
+      if (v.exId === lift) { if (transfer) { E[lift] += dV; mode = 'lift'; } }
+      else if (transfer) {
+        const e0 = E[lift];
+        E[lift] = e0 + TRANSFER * dV / r; mode = 'transfer';
+        if (recent) { ratios[v.exId] = clampRatio(v.exId, r + RATIO_SHARE * dV / e0); mode = 'transfer+ratio'; }
+      } else if (recent) { ratios[v.exId] = clampRatio(v.exId, r + STRAIGHT.ratioShare * dV / E[lift]); mode = 'ratio'; }
+    }
+    prevS[v.exId] = v.status;
+    return { st: Object.assign({}, st, { E: E, ratios: ratios, prevStraight: prevS }), obs: obs, update: u, dV: dV, mode: mode };
+  }
+  // Courbe reps-% personnelle (§11.5). Avec la pente s0 en vigueur, un athlète dont la vraie pente est s fait ses séries à
+  // un RPE décalé de d ≈ c + β × (n − 1), n = reps + 10 − RPE prévu, avec β = 1 − s0 / s (c : écart commun, l'e1RM). Le
+  // moteur estime β par moindres carrés sur les écarts de ressenti (RPE implicite ou saisi − RPE prévu ; raté : reps
+  // manquées comprises), centrés semaine par semaine : seules comptent les différences entre créneaux d'une même semaine
+  // (un single, un 5, un 7), pas la fatigue qui monte ni l'e1RM qui bouge d'une semaine à l'autre. Si β est net (au moins
+  // 3 erreurs types, chaque semaine centrée comptant pour un degré de liberté) sur au moins 30 séries valides (reps ≤ 8,
+  // RPE prévu ≥ 6, §11.1) faites avec s0 : s = s0 / (1 − β), borné à [0,7 ; 1,3]. β pas net : s0 reste (changed: false).
+  // Moins de 30 séries ou une seule taille de série par semaine : null. Seul un β grand passe le seuil : la première
+  // correction dépasse souvent la vraie pente, et la suivante, sur des séries neuves, la ramène.
+  // sets : [{ day, reps, target, rpe, repsDone (raté) }] d'un même lift, faits avec s0
+  const CURVE = { min: 0.7, max: 1.3, minSets: 30, z: 3, maxReps: 8, minRpe: 6 };
+  function fitRpeCurve(sets, s0) {
+    s0 = s0 == null ? 1 : s0;
+    const ok = (sets || []).filter(function (x) { return x.reps <= CURVE.maxReps && x.target >= CURVE.minRpe && x.rpe != null; });
+    if (ok.length < CURVE.minSets) return null;
+    const by = {};
+    ok.forEach(function (x) { const k = Math.floor((x.day || 0) / 7); (by[k] = by[k] || []).push(x); });
+    const xs = [], ys = [];
+    let groups = 0;
+    Object.keys(by).forEach(function (k) {
+      const g = by[k].map(function (x) {
+        const n = x.reps + 10 - x.target, done = x.repsDone == null ? x.reps : x.repsDone;
+        return { x: n - 1, y: n - (done + 10 - x.rpe) };
+      });
+      if (g.length < 2) return;
+      groups++;
+      const mx = sumOf(g.map(function (p) { return p.x; })) / g.length, my = sumOf(g.map(function (p) { return p.y; })) / g.length;
+      g.forEach(function (p) { xs.push(p.x - mx); ys.push(p.y - my); });
+    });
+    const sxx = sumOf(xs.map(function (v) { return v * v; }));
+    if (xs.length < CURVE.minSets || sxx < 1e-9) return null;
+    const beta = sumOf(xs.map(function (v, i) { return v * ys[i]; })) / sxx;
+    const res = sumOf(ys.map(function (v, i) { return (v - beta * xs[i]) * (v - beta * xs[i]); }));
+    // Degrés de liberté : chaque semaine centrée en consomme un (sa moyenne), et la pente un de plus
+    const se = Math.sqrt(res / Math.max(1, xs.length - groups - 1) / sxx);
+    const out = { s: s0, beta: beta, se: se, sets: ok.length, changed: false };
+    if (Math.abs(beta) < CURVE.z * se || beta >= 0.9) return out;
+    out.s = +Math.min(CURVE.max, Math.max(CURVE.min, s0 / (1 - beta))).toFixed(2);
+    out.changed = out.s !== s0;
+    return out;
   }
 
   // ---------- Séance du jour (v0.6) : check-in, série témoin, règles d'arrêt, douleur (§10.1 à §10.4, §12.4)
@@ -779,8 +992,66 @@
   // Série témoin (§9.6, §10.2) : le palier d'échauffement à 90 % du top set, pour 1 rep.
   const WITNESS = { pct: 0.9, bonus: 0.025 };
   function witnessSet(topLine, opt) {
-    const inc = (opt && opt.inc) || 2.5;
+    const inc = incOf(opt && opt.lift, opt);
     return { kind: 'witness', n: 1, reps: 1, load: Math.min(roundLoad(WITNESS.pct * topLine.load, inc), topLine.load - inc) };
+  }
+  // Échauffements (§9.6, v0.6) : rampe vers la 1re charge de travail W, hors plafonds, toujours strictement sous W (INV-03).
+  // Barre × 8–10, puis 40 % × 5, 55 % × 3, 70 % × 2, 80 % × 1, 90 % × 1, et 95 % × 1 si W est un single à 90 % de l'e1RM
+  // ou plus, ou une ouverture (mock meet, séance d'ouverture). Deadlift : pas de barre à vide, 1er palier à 40 % de W et au
+  // moins 60 kg (la barre avec deux disques de 20 kg, à la bonne hauteur). Lift déjà échauffé dans la séance : on démarre à
+  // 55 %. Paliers arrondis à l'incrément du lift, au plus W − incrément. Fusion, du plus léger au plus lourd : un palier à
+  // moins de 5 kg du dernier palier gardé disparaît, sauf la série témoin, qui prend sa place (le 1er palier reste). Le
+  // palier à 90 % d'un top set, d'un single, d'un mock ou d'une ouverture est la série témoin (§10.2).
+  // o : { E, opt, ratios, warm (lift déjà échauffé) }
+  const WARMUP = { bar: 20, barReps: [8, 10], steps: [[0.40, 5], [0.55, 3], [0.70, 2], [0.80, 1], [0.90, 1]], heavy: [0.95, 1], heavyAt: 0.90,
+    dlMin: 60, warmFrom: 0.55, merge: 5 };
+  const WITNESS_KINDS = ['top', 'single', 'mock', 'opener'];
+  function warmup(item, o) {
+    o = o || {};
+    const first = item.lines && item.lines[0];
+    if (!first || first.load == null) return [];
+    const opt = optFor(item.exId, optionsOf(o));
+    const inc = opt.inc, W = first.load, isDl = EXERCISES[item.exId].lift === 'deadlift';
+    if (W <= WARMUP.bar + 1e-9) return [];
+    const e = o.E ? e1rmOf(item.exId, o.E, opt.ratios) : null;
+    const heavy = first.kind === 'mock' || first.kind === 'opener' ||
+      (first.reps === 1 && WITNESS_KINDS.indexOf(first.kind) >= 0 && e != null && W >= WARMUP.heavyAt * e - 1e-9);
+    const hasWitness = WITNESS_KINDS.indexOf(first.kind) >= 0;
+    const cand = [];
+    if (!o.warm && !isDl) cand.push({ load: WARMUP.bar, reps: WARMUP.barReps[0], repsTo: WARMUP.barReps[1], bar: true });
+    WARMUP.steps.concat(heavy ? [WARMUP.heavy] : []).forEach(function (st) {
+      if (o.warm && st[0] < WARMUP.warmFrom - 1e-9) return;
+      let x = Math.min(roundLoad(st[0] * W, inc), W - inc);
+      if (isDl && !o.warm) x = Math.max(x, WARMUP.dlMin);
+      if (x >= W - 1e-9 || x < WARMUP.bar - 1e-9 || (!isDl && !o.warm && x <= WARMUP.bar + 1e-9)) return;
+      cand.push({ load: x, reps: st[1], pct: st[0], witness: hasWitness && st[0] === WITNESS.pct });
+    });
+    // Fusion, du palier le plus léger au plus lourd
+    const kept = [];
+    cand.forEach(function (c) {
+      const last = kept[kept.length - 1];
+      if (!last || c.load - last.load >= WARMUP.merge - 1e-9) kept.push(c);
+      else if (c.witness && kept.length > 1) kept[kept.length - 1] = c;
+    });
+    return kept.map(function (c) {
+      const l = { kind: 'warmup', n: 1, reps: c.reps, load: c.load };
+      if (c.repsTo) l.repsTo = c.repsTo;
+      if (c.bar) l.bar = true;
+      if (c.pct) l.pct = c.pct;
+      if (c.witness) l.witness = true;
+      return l;
+    });
+  }
+  // Échauffements d'une séance : un lift déjà travaillé plus tôt dans la séance démarre à 55 %
+  function sessionWarmups(session, o) {
+    const warm = {};
+    return Object.assign({}, session, {
+      items: (session.items || []).map(function (it) {
+        const w = warmup(it, Object.assign({}, o, { warm: !!warm[it.lift] }));
+        warm[it.lift] = true;
+        return Object.assign({}, it, { warmup: w });
+      }),
+    });
   }
   // La série témoin prime sur la note : « plus facile » ramène au moins en Normal et donne +2,5 % sur le top set, à la
   // place du +0,5 RPE de Vert + (sans cumul) ; « plus dur » donne au moins les effets Orange, sans bonus.
@@ -805,6 +1076,8 @@
   function reshapeItem(item, p, e, opt) {
     const lines = item.lines, first = lines && lines[0];
     if (!first || first.rpe == null || ['top', 'single', 'straight'].indexOf(first.kind) < 0) return item;
+    opt = optFor(item.exId, opt);
+    const sv = opt.s;
     const isStraight = first.kind === 'straight';
     let rpe = first.rpe;
     if (p.delta > 0 && !isStraight && p.bonusCap != null) rpe = Math.max(rpe, Math.min(rpe + p.delta, p.bonusCap));
@@ -815,15 +1088,15 @@
     const n = p.floor ? floor : Math.max(floor, total - (p.minus || 0));
     const bonus = !isStraight && p.loadBonus && p.bonusCap != null ? p.loadBonus : 0;
     if (rpe === first.rpe && n === total && !bonus) return item;
-    if (isStraight) return Object.assign({}, item, { lines: [Object.assign({}, first, { n: n, rpe: rpe, load: roundLoad(e * pct(first.reps, rpe), opt.inc) })] });
-    let top = roundLoad(e * pct(first.reps, rpe), opt.inc);
-    if (bonus) top = Math.max(top, Math.min(roundLoad(top * (1 + bonus), opt.inc), roundDown(e * pct(first.reps, p.bonusCap), opt.inc)));
+    if (isStraight) return Object.assign({}, item, { lines: [Object.assign({}, first, { n: n, rpe: rpe, load: roundLoad(e * pct(first.reps, rpe, sv), opt.inc) })] });
+    let top = roundLoad(e * pct(first.reps, rpe, sv), opt.inc);
+    if (bonus) top = Math.max(top, Math.min(roundLoad(top * (1 + bonus), opt.inc), roundDown(e * pct(first.reps, p.bonusCap, sv), opt.inc)));
     const out = [Object.assign({}, first, { rpe: rpe, load: top })];
     const bo = lines[1];
     if (bo && n > 1) {
       const boRpe = Math.max(6, Math.min(bo.rpe, rpe - (first.rpe - bo.rpe)));
-      const eDay = top / pct(first.reps, rpe);
-      out.push(Object.assign({}, bo, { n: n - 1, rpe: boRpe, load: Math.min(roundLoad(eDay * pct(bo.reps, boRpe) * (1 - opt.buffer), opt.inc), top - opt.inc) }));
+      const eDay = top / pct(first.reps, rpe, sv);
+      out.push(Object.assign({}, bo, { n: n - 1, rpe: boRpe, load: Math.min(roundLoad(eDay * pct(bo.reps, boRpe, sv) * (1 - opt.buffer), opt.inc), top - opt.inc) }));
     }
     return Object.assign({}, item, { lines: out });
   }
@@ -877,14 +1150,47 @@
   // RPE réalisé ≥ RPE prévu + 1,5, ou ≥ 9,5 → arrêt des back-offs restantes (ou −5 %) ; série manquée → arrêt ;
   // douleur ≥ 4/10 → arrêt de l'exercice et substitution (§12.4). En un geste, « plus dur » (+1) n'arrête pas,
   // « plus dur, à la limite » (+2) arrête.
+  // ---------- Option VBT (§11.6, v0.6), désactivée par défaut : la vitesse complète le ressenti, elle ne le remplace pas.
+  // Calibration par exercice : au moins 12 couples (vitesse moyenne du top set, RPE validé) sur au moins 21 jours, avec des
+  // RPE qui varient d'au moins 1,5, et une vitesse qui baisse quand le RPE monte (droite v = a + b × RPE, b < 0). Avant,
+  // la vitesse est enregistrée mais pas interprétée.
+  const VBT = { minPairs: 12, minDays: 21, minSpread: 1.5, slow: 0.06, history: 4, loadTol: 0.025, boLoss: 0.15 };
+  function vbtCalibrate(pairs) {
+    const xs = (pairs || []).filter(function (p) { return p.v > 0 && p.rpe != null; });
+    const n = xs.length;
+    if (n < 2) return { ok: false, n: n };
+    const mx = sumOf(xs.map(function (p) { return p.rpe; })) / n, my = sumOf(xs.map(function (p) { return p.v; })) / n;
+    const sxx = sumOf(xs.map(function (p) { return (p.rpe - mx) * (p.rpe - mx); }));
+    const b = sxx > 0 ? sumOf(xs.map(function (p) { return (p.rpe - mx) * (p.v - my); })) / sxx : 0;
+    const days = xs.map(function (p) { return p.day == null ? 0 : p.day; });
+    const rpes = xs.map(function (p) { return p.rpe; });
+    const span = Math.max.apply(null, days) - Math.min.apply(null, days), spread = Math.max.apply(null, rpes) - Math.min.apply(null, rpes);
+    return { ok: n >= VBT.minPairs && span >= VBT.minDays && spread >= VBT.minSpread - 1e-9 && b < 0, n: n, a: my - b * mx, b: b, days: span, spread: spread };
+  }
+  // Top set nettement plus lent (F2, §12.1) : vitesse sous la moyenne des 4 dernières séances à charge comparable (±2,5 %,
+  // mêmes reps) de plus de 6 %. history : [{ load, reps, v }] du même exercice, du plus ancien au plus récent.
+  function vbtSlow(history, set, cal) {
+    if (!cal || !cal.ok || !set || set.v == null) return { slow: false, reason: 'non calibré' };
+    const ref = (history || []).filter(function (h) { return h.v > 0 && h.reps === set.reps && Math.abs(h.load - set.load) <= VBT.loadTol * set.load + 1e-9; }).slice(-VBT.history);
+    if (ref.length < VBT.history) return { slow: false, reason: 'historique court', n: ref.length };
+    const m = sumOf(ref.map(function (h) { return h.v; })) / ref.length, drop = 1 - set.v / m;
+    return { slow: drop >= VBT.slow - 1e-9, drop: drop, ref: m, n: ref.length };
+  }
+  // Perte de vitesse au fil des back-offs : 1 − v / v0 (vitesse de la 1re back-off), si la vitesse est calibrée
+  function vbtLoss(set) {
+    return set && set.calibrated && set.v != null && set.v0 > 0 ? 1 - set.v / set.v0 : null;
+  }
+  // VBT (option, §11.6) : set.v (vitesse moyenne de la série) et set.v0 (celle de la 1re back-off) ; une perte de vitesse
+  // d'au moins VBT.boLoss arrête aussi, si la vitesse est calibrée pour l'exercice (set.calibrated).
   function backoffCheck(boLine, set, opt) {
-    const inc = (opt && opt.inc) || 2.5;
+    const inc = incOf(opt && opt.lift, opt);
     if (set.pain != null && set.pain >= PAIN.stop) return { action: 'stop_exercise', reason: 'pain' };
     if (set.status === 'failed') return { action: 'stop', reason: 'failed' };
     const rpe = set.rpe != null ? set.rpe : implicitRpe(set.status || 'as_planned', boLine.rpe, set.gap);
-    if (rpe >= boLine.rpe + 1.5 - 1e-9 || rpe >= 9.5) {
-      return { action: 'stop', reason: 'rpe', rpe: rpe, lighter: Math.min(roundLoad(boLine.load * 0.95, inc), boLine.load - inc) };
-    }
+    const lighter = Math.min(roundLoad(boLine.load * 0.95, inc), boLine.load - inc);
+    if (rpe >= boLine.rpe + 1.5 - 1e-9 || rpe >= 9.5) return { action: 'stop', reason: 'rpe', rpe: rpe, lighter: lighter };
+    const loss = vbtLoss(set);
+    if (loss != null && loss >= VBT.boLoss - 1e-9) return { action: 'stop', reason: 'velocity', rpe: rpe, loss: loss, lighter: lighter };
     return { action: 'continue', rpe: rpe };
   }
 
@@ -1067,9 +1373,11 @@
   // v0.6 (§12.6) : lifts[F] = lifts d'où vient chaque signal de performance (F1, F2, F5) et de douleur (F6). Un signal
   // qu'on ne peut pas rattacher à un lift (top set sans lift, séries manquées sans lift, douleur sans zone) les concerne
   // tous. F3 (forme) et F4 (poids) concernent tout l'athlète : systemic.
+  // VBT (option, §11.6, v0.6) : un top set nettement plus lent (slow, vbtSlow) compte au moins comme « plus dur » (+1).
   function fatigueSignals(o, level) {
     const tops = o.tops || [];
-    const mean = function (t) { return t.length ? sumOf(t.map(function (x) { return x.rpe - x.target; })) / t.length : 0; };
+    const rpeOf = function (x) { return x.slow ? Math.max(x.rpe, x.target + 1) : x.rpe; };
+    const mean = function (t) { return t.length ? sumOf(t.map(function (x) { return rpeOf(x) - x.target; })) / t.length : 0; };
     const drift = mean(tops);
     const drops = LIFTS.map(function (l) { return o.e1rmChange14 && o.e1rmChange14[l] != null ? -o.e1rmChange14[l] : 0; });
     const thr = F1_DROP[level || 'intermediate'];
@@ -1867,7 +2175,7 @@
             if (l.rpe != null && l.rpe < 6) warn('RPE-6', w, s.day + ' ' + it.exId + ' : RPE ' + l.rpe);
             [l.load, l.second].forEach(function (x) {
               if (x == null) return;
-              if (!isMultiple(x, opt.inc)) err('INV-06', w, s.day + ' ' + it.exId + ' : ' + x + ' kg');
+              if (!isMultiple(x, incOf(it.lift, opt))) err('INV-06', w, s.day + ' ' + it.exId + ' : ' + x + ' kg (incrément ' + incOf(it.lift, opt) + ')');
               if (x < 20) warn('BARRE', w, s.day + ' ' + it.exId + ' : ' + x + ' kg, sous le poids de la barre');
             });
             if (l.rpe != null && l.rpe >= 7) exposures[it.lift].push(day);
@@ -1876,8 +2184,9 @@
           const top = it.lines[0], bo = it.lines[1];
           if ((top.kind === 'top' || top.kind === 'single') && bo && bo.kind === 'backoff') {
             if (!(bo.load < top.load)) err('INV-05', w, s.day + ' ' + it.exId + ' : back-off ' + bo.load + ' ≥ top ' + top.load);
+            const oEx = optFor(it.exId, opt);
             ['as_planned', 'easier', 'harder', 'failed'].forEach(function (st) {
-              const b = backoffAfter(top, bo, observeTopSet(top, st), opt);
+              const b = backoffAfter(top, bo, observeTopSet(top, st, null, null, oEx.s), oEx);
               if (!(b.load < top.load)) err('INV-05', w, s.day + ' ' + it.exId + ' (' + st + ') : back-off ' + b.load + ' ≥ top ' + top.load);
               if (b.n > bo.n) err('INV-01', w, s.day + ' ' + it.exId + ' (' + st + ') : série ajoutée après le top set');
             });
@@ -1886,6 +2195,15 @@
             if (heavy[it.lift]) err('INV-07', w, s.day + ' : deux créneaux Lourd en ' + it.lift);
             heavy[it.lift] = true; heavyDays[it.lift].push(day);
           }
+        });
+        // INV-03 (v0.6) : échauffements croissants, strictement sous la 1re charge de travail, à l'incrément du lift
+        sessionWarmups(s, { E: o.E, opt: opt }).items.forEach(function (it) {
+          const W = it.lines[0].load, inc = incOf(it.lift, opt);
+          it.warmup.forEach(function (x, k) {
+            if (!(x.load < W)) err('INV-03', w, s.day + ' ' + it.exId + ' : échauffement à ' + x.load + ' kg pour ' + W + ' kg');
+            if (k > 0 && !(x.load > it.warmup[k - 1].load)) err('INV-03', w, s.day + ' ' + it.exId + ' : échauffements non croissants');
+            if (!isMultiple(x.load, inc)) err('INV-06', w, s.day + ' ' + it.exId + ' : échauffement à ' + x.load + ' kg (incrément ' + inc + ')');
+          });
         });
         const isMock = s.items.some(function (it) { return it.role === 'mock'; });
         if (!isMock && heavy.squat && heavy.deadlift) err('INV-07', w, s.day + ' : squat Lourd et deadlift Lourd le même jour');
@@ -1927,7 +2245,7 @@
           if (p.kind === 'deload' || c.kind === 'deload') return;
           if (c.rpe - p.rpe > 0.5 + 1e-9) err('INV-09', w, s.day + ' ' + it.exId + ' : RPE ' + p.rpe + ' → ' + c.rpe);
           // Un seul incrément de plus n'est jamais signalé : c'est le plus petit saut possible
-          if (c.reps === p.reps && c.load - p.load > Math.max(0.05 * p.load, opt.inc) + 1e-9) warn('SAUT-5%', w, s.day + ' ' + it.exId + ' : ' + p.load + ' → ' + c.load + ' kg');
+          if (c.reps === p.reps && c.load - p.load > Math.max(0.05 * p.load, incOf(it.lift, opt)) + 1e-9) warn('SAUT-5%', w, s.day + ' ' + it.exId + ' : ' + p.load + ' → ' + c.load + ' kg');
         });
       });
     }
@@ -2023,5 +2341,11 @@
     partialDeload: partialDeload, insertReactiveDeload: insertReactiveDeload, weeklyDecision: weeklyDecision,
     MOVE_INTO: MOVE_INTO, missedSession: missedSession, TIME: TIME, lineMinutes: lineMinutes, sessionMinutes: sessionMinutes, cutOneSet: cutOneSet, trimSession: trimSession,
     REPRISE: REPRISE, repriseE1rm: repriseE1rm, lostWeek: lostWeek, PEAK_EXPRESS: PEAK_EXPRESS, cleanWeek: cleanWeek, absence: absence, replanComp: replanComp,
+    // v0.6, lot 4
+    tableAt: tableAt, incOf: incOf, optFor: optFor, curveOf: curveOf, BUFFER: BUFFER, learnBuffer: learnBuffer, applyBackoffs: applyBackoffs,
+    STRAIGHT: STRAIGHT, applyStraightSet: applyStraightSet, CURVE: CURVE, fitRpeCurve: fitRpeCurve,
+    WARMUP: WARMUP, warmup: warmup, sessionWarmups: sessionWarmups,
+    ACC_STEP: ACC_STEP, ACC_UNIT: ACC_UNIT, PULLUP: PULLUP, isUnweightedPullup: isUnweightedPullup, accessoryNext: accessoryNext,
+    VBT: VBT, vbtCalibrate: vbtCalibrate, vbtSlow: vbtSlow, vbtLoss: vbtLoss,
   };
 });

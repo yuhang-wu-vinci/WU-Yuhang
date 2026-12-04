@@ -206,9 +206,10 @@ L'audit génère **41 472 plans** et vérifie chacune de leurs séances : 2 obje
 |---|---|---|
 | INV-01 | Principal : 2 à 4 séries top set compris, y compris après chaque bouton de validation | OK |
 | INV-02 | Renforcement : 3 séries au plus | OK |
+| INV-03 | Échauffements générés : sous la 1re série de travail, croissants, à l'incrément du lift | OK |
 | INV-04 | Rien de prescrit au-delà de RPE 9 | OK |
 | INV-05 | Back-off sous le top set, quel que soit le bouton tapé | OK |
-| INV-06 | Charges multiples de l'incrément | OK |
+| INV-06 | Charges multiples de l'incrément de leur lift | OK |
 | INV-07 | Jamais deux Lourds du même lift, ni squat et deadlift Lourds, le même jour | OK |
 | INV-08 | Deload au plus tard après 4 (sèche), 5 (maintien) ou 6 (surplus) semaines de charge | OK |
 | INV-09 | RPE d'un créneau : +0,5 au plus d'une semaine à l'autre | OK |
@@ -216,8 +217,6 @@ L'audit génère **41 472 plans** et vérifie chacune de leurs séances : 2 obje
 | INV-11 | Pas de renforcement des jambes dans les 10 derniers jours, aucun dans les 6 derniers | OK |
 | INV-12 | Semaine de compétition : 50 % au plus du volume de la Réalisation | OK |
 | 48H | 48 h au moins entre deux séances lourdes d'un même lift | OK |
-
-INV-03 (échauffements) n'est pas vérifié : le moteur de référence ne génère pas encore les échauffements.
 
 | Contrôle | Ce qui est vérifié | Cas | Résultat |
 |---|---|---|---|
@@ -241,6 +240,11 @@ INV-03 (échauffements) n'est pas vérifié : le moteur de référence ne génè
 | SEANCE-MANQUEE | Séance manquée : chaque Lourd déplacé plus tard dans la semaine ou perdu, jamais deux Lourds du même lift ni squat et deadlift Lourds le même jour ; plans valides (48 h compris) | 936 | OK |
 | MANQUE-TEMPS | Manque de temps (15 à 90 min) : coupes dans l'ordre du §14, top sets des Lourds jamais touchés, plus de temps → jamais moins de travail | 14 976 | OK |
 | ABSENCES | Semaine perdue, absence de 2 à 4 semaines, compétition annoncée (2 à 24 semaines) à chaque semaine : plans valides, compétition fixe, bloc relancé, singles de contrôle gardés | 6 939 | OK |
+| ECHAUFFEMENTS | Échauffements de toutes les séances (profils, incréments, incrément par lift) : sous la 1re charge (INV-03), croissants d'au moins 5 kg, à l'incrément du lift, 1er palier à la barre (deadlift : 60 kg au moins), dès 55 % pour un lift déjà échauffé, série témoin = 90 % du top set | 91 040 | OK |
+| INCREMENT-LIFT | Incrément par lift (bench 1 kg ou 1,25 kg, deadlift 5 kg…) : plans valides dans toutes les combinaisons ; 20 187 charges de bench hors des multiples de 2,5 kg | 432 | OK |
+| BUFFER | Buffer de fatigue de 0 à 6 % sur tous les créneaux de charge : back-offs sous le top set (INV-05), plus légères quand le buffer monte, et après les 4 validations | 41 769 | OK |
+| COURBE | Courbe reps-% (s de 0,7 à 1,3) : charges à l'incrément, back-offs sous le top set, « plus facile » et « plus dur » dans le bon sens, pourcentages monotones, single à RPE 10 = 100 % | 41 830 | OK |
+| RENFORCEMENT | Double progression : 300 séances au hasard par exercice, phase et option de tractions : 1 à 3 séries (INV-02), charges au pas de l'équipement, rien en deload ni en affûtage, tractions sans lest jamais lestées, niveaux et plage bornés | 14 400 | OK |
 
 **Règles souples** : aucun avertissement sur les plans sans modulateur, aucun sur toutes les combinaisons. Les plages de séries hebdomadaires (§8.1) ne sont vérifiées que sur le volume de base : le volume adaptatif et le déficit agressif les déplacent volontairement.
 

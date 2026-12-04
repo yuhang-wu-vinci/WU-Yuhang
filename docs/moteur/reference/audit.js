@@ -717,6 +717,154 @@ function runAudit() {
     check('ABSENCES', 'Semaine perdue, absence de 2 à 4 semaines, compétition annoncée (2 à 24 semaines) à chaque semaine : plans valides, compétition fixe, bloc relancé, singles de contrôle gardés', n, f, ex);
   }
 
+  // ---------- 20. v0.6 · Charges (§9.3, §9.5, §9.6, §9.7, §11.5) : échauffements, incrément par lift, buffer, courbe reps-%,
+  // double progression du renforcement
+  {
+    // a. Échauffements de toutes les séances de tous les plans (profils, incréments, dont un incrément par lift)
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('ECHAUFFEMENTS', msg); };
+    const INC_LIFT = [{ squat: 2.5, bench: 1, deadlift: 2.5 }, { squat: 2, bench: 1.25, deadlift: 5 }];
+    GOALS.forEach((goal) => PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => {
+      const plan = P.buildPlan({ goal, phase, level });
+      PROFILES.forEach((pr) => INCS.concat(INC_LIFT).forEach((inc) => {
+        const opt = { inc, buffer: 0.02, delta: 1 };
+        plan.forEach((wk, w) => P.weekSessions({ plan, w, tpl, phase, E: pr.E, opt }).forEach((s) => {
+          if (s.special) return;
+          P.sessionWarmups(s, { E: pr.E, opt }).items.forEach((it, i) => {
+            n++;
+            const tag = `${goal} ${phase} ${level} ${tpl} j ${pr.label} inc ${JSON.stringify(inc)} S${w + 1} ${s.day} ${it.exId}`;
+            const W = it.lines[0].load, li = P.incOf(it.lift, opt), wu = it.warmup;
+            const warm = s.items.slice(0, i).some((x) => x.lift === it.lift);
+            wu.forEach((x, k) => {
+              if (!(x.load < W)) fail(`${tag} : ${x.load} ≥ ${W}`);
+              if (Math.abs(x.load / li - Math.round(x.load / li)) > 1e-6) fail(`${tag} : ${x.load} hors incrément ${li}`);
+              if (k > 0 && x.load - wu[k - 1].load < P.WARMUP.merge - 1e-9) fail(`${tag} : paliers ${wu[k - 1].load} et ${x.load} à moins de 5 kg`);
+            });
+            if (W > 60 + P.WARMUP.merge && !wu.length) fail(`${tag} : pas d'échauffement pour ${W} kg`);
+            if (wu.length && !warm) {
+              const f0 = wu[0];
+              if (it.lift === 'deadlift' ? f0.load < P.WARMUP.dlMin - 1e-9 : !f0.bar) fail(`${tag} : 1er palier ${f0.load}`);
+            }
+            if (warm && wu.some((x) => x.bar || x.load < 0.55 * W - li)) fail(`${tag} : lift déjà échauffé, palier sous 55 %`);
+            const k0 = it.lines[0].kind;
+            if (['top', 'single', 'mock', 'opener'].indexOf(k0) >= 0) {
+              const ws = wu.filter((x) => x.witness), wl = P.witnessSet(it.lines[0], P.optFor(it.exId, opt)).load;
+              if (ws.length > 1 || (ws.length === 1 && ws[0].load !== wl)) fail(`${tag} : série témoin ${JSON.stringify(ws)} au lieu de ${wl}`);
+              // La série témoin ne disparaît que si elle tombe à moins de 5 kg du 1er palier (barre, ou 60 kg au deadlift)
+              if (!ws.length && wu.length && !(Math.abs(wl - wu[0].load) < P.WARMUP.merge)) fail(`${tag} : série témoin absente (${wl}) : ${wu.map((x) => x.load).join(' ')}`);
+            } else if (wu.some((x) => x.witness)) fail(`${tag} : série témoin sur une ligne ${k0}`);
+          });
+        }));
+      }));
+    }))));
+    check('ECHAUFFEMENTS', 'Échauffements de toutes les séances (profils, incréments, incrément par lift) : sous la 1re charge (INV-03), croissants d\'au moins 5 kg, à l\'incrément du lift, 1er palier à la barre (deadlift : 60 kg au moins), dès 55 % pour un lift déjà échauffé, série témoin = 90 % du top set', n, f, ex);
+  }
+  {
+    // b. Incrément par lift : plans valides, et l'incrément du bench (1 kg) sert vraiment
+    let n = 0, f = 0, ex = null, used = 0;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('INCREMENT-LIFT', msg); };
+    const INC_LIFT = [{ squat: 2.5, bench: 1, deadlift: 2.5 }, { squat: 2, bench: 1.25, deadlift: 5 }];
+    GOALS.forEach((goal) => PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => PROFILES.forEach((pr) => INC_LIFT.forEach((inc) => {
+      n++;
+      const plan = P.buildPlan({ goal, phase, level });
+      const opt = { inc, buffer: 0.02, delta: 1 };
+      const r = P.validatePlan({ plan, tpl, phase, E: pr.E, opt });
+      if (r.errors.length) fail(`${goal} ${phase} ${level} ${tpl} j ${pr.label} ${JSON.stringify(inc)} : ${r.errors[0].id} ${r.errors[0].msg}`);
+      plan.forEach((wk, w) => P.weekSessions({ plan, w, tpl, phase, E: pr.E, opt }).forEach((s) => s.items.forEach((it) => it.lines.forEach((l) => {
+        if (it.lift === 'bench' && l.load != null && Math.abs(l.load / 2.5 - Math.round(l.load / 2.5)) > 1e-6) used++;
+      }))));
+    }))))));
+    if (!used) fail('incrément du bench jamais utilisé');
+    check('INCREMENT-LIFT', `Incrément par lift (bench 1 kg ou 1,25 kg, deadlift 5 kg…) : plans valides dans toutes les combinaisons ; ${String(used).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} charges de bench hors des multiples de 2,5 kg`, n, f, ex);
+  }
+  {
+    // c. Buffer de 0 à 6 % et d. pente s de 0,7 à 1,3 sur tous les créneaux de charge
+    let nb = 0, fb = 0, exb = null, nc = 0, fc = 0, exc = null;
+    const failB = (msg) => { fb++; if (!exb) exb = msg; more('BUFFER', msg); };
+    const failC = (msg) => { fc++; if (!exc) exc = msg; more('COURBE', msg); };
+    const E = PROFILES[1].E;
+    const exIds = Object.keys(P.EXERCISES);
+    PHASES.forEach((phase) => ['ACC', 'TRANS', 'INT'].forEach((block) => [3, 4].forEach((L) => { for (let k = 1; k <= L; k++) ROLES_TOP.forEach((role) => exIds.forEach((exId) => {
+      const wk = { block, k, L, control: block === 'INT' && k === L && role === 'heavy' && exId === P.EXERCISES[exId].lift };
+      let prev = null;
+      for (let b = 0; b <= 0.06 + 1e-9; b += 0.005) {
+        nb++;
+        const opt = { inc: 2.5, buffer: 0.02, delta: 1, buffers: { [exId]: +b.toFixed(3) } };
+        const ls = P.loadingSlot(exId, role, wk, phase, E, opt);
+        const t = ls[0], bo = ls[1];
+        const tag = `${phase} ${block} ${k}/${L} ${role} ${exId} b ${b.toFixed(3)}`;
+        if (bo && !(bo.load < t.load)) failB(`${tag} : back-off ${bo.load} ≥ ${t.load}`);
+        if (bo && prev != null && bo.load > prev + 1e-9) failB(`${tag} : back-off ${bo.load} plus lourde qu'avec un buffer plus petit (${prev})`);
+        if (bo) {
+          prev = bo.load;
+          const oEx = P.optFor(exId, opt);
+          ['as_planned', 'easier', 'harder', 'failed'].forEach((st) => { const x = P.backoffAfter(t, bo, P.observeTopSet(t, st), oEx); if (!(x.load < t.load)) failB(`${tag} ${st} : back-off recalculée ${x.load} ≥ ${t.load}`); });
+        }
+      }
+      for (let sv = 0.7; sv <= 1.3 + 1e-9; sv += 0.05) {
+        nc++;
+        const s2 = +sv.toFixed(2);
+        const opt = { inc: 2.5, buffer: 0.02, delta: 1, curves: { [P.EXERCISES[exId].lift]: s2 } };
+        const ls = P.loadingSlot(exId, role, wk, phase, E, opt);
+        const t = ls[0], bo = ls[1], e = E[P.EXERCISES[exId].lift] * P.EXERCISES[exId].ratio;
+        const tag = `${phase} ${block} ${k}/${L} ${role} ${exId} s ${s2}`;
+        if (bo && !(bo.load < t.load)) failC(`${tag} : back-off ${bo.load} ≥ ${t.load}`);
+        if (Math.abs(t.load / 2.5 - Math.round(t.load / 2.5)) > 1e-6) failC(`${tag} : ${t.load} hors incrément`);
+        const up = P.updateE1rm(e, P.observeTopSet(t, 'easier', null, null, s2).e1rm, 'easier', 'standard').value;
+        const down = P.updateE1rm(e, P.observeTopSet(t, 'harder', null, null, s2).e1rm, 'harder', 'standard').value;
+        if (!(up > e) && t.load / P.pct(t.reps, t.rpe - 1, s2) > e) failC(`${tag} : « plus facile » ne fait pas monter l'e1RM`);
+        if (!(down < e) && t.load / P.pct(t.reps, t.rpe + 1, s2) < e) failC(`${tag} : « plus dur » ne fait pas baisser l'e1RM`);
+      }
+    }));
+    })));
+    // La courbe reste monotone : plus de reps ou un RPE plus bas → un pourcentage plus bas ; un single à RPE 10 = 100 %
+    for (let sv = 0.7; sv <= 1.3 + 1e-9; sv += 0.01) {
+      nc++;
+      for (let reps = 1; reps <= 10; reps++) for (let rpe = 6; rpe <= 10; rpe += 0.5) {
+        const p = P.pct(reps, rpe, sv);
+        if (reps < 10 && !(P.pct(reps + 1, rpe, sv) < p)) failC(`s ${sv.toFixed(2)} : %(${reps + 1} ; ${rpe}) ≥ %(${reps} ; ${rpe})`);
+        if (rpe < 10 && !(P.pct(reps, rpe + 0.5, sv) > p)) failC(`s ${sv.toFixed(2)} : %(${reps} ; ${rpe + 0.5}) ≤ %(${reps} ; ${rpe})`);
+      }
+      if (Math.abs(P.pct(1, 10, sv) - 1) > 1e-12) failC(`s ${sv.toFixed(2)} : %(1 ; 10) ≠ 100 %`);
+    }
+    check('BUFFER', 'Buffer de fatigue de 0 à 6 % sur tous les créneaux de charge : back-offs sous le top set (INV-05), plus légères quand le buffer monte, et après les 4 validations', nb, fb, exb);
+    check('COURBE', 'Courbe reps-% (s de 0,7 à 1,3) : charges à l\'incrément, back-offs sous le top set, « plus facile » et « plus dur » dans le bon sens, pourcentages monotones, single à RPE 10 = 100 %', nc, fc, exc);
+  }
+  {
+    // e. Double progression : 300 séances au hasard par exercice, option de tractions et bloc
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('RENFORCEMENT', msg); };
+    let seed = 99;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const weeks = [{ block: 'ACC', k: 1, L: 3 }, { block: 'TRANS', k: 1, L: 3 }, { block: 'INT', k: 1, L: 3 }, { block: 'REAL', k: 1, L: 3 }, { block: 'DELOAD', k: 1, L: 1 }, { block: 'TAPER', k: 1, L: 1 }];
+    Object.keys(P.ACCESSORIES).forEach((accId) => [{}, { pullups: { weighted: false } }].forEach((extra) => PHASES.forEach((phase) => {
+      const opt = Object.assign({ inc: 2.5, buffer: 0.02, delta: 1 }, extra);
+      const a = P.ACCESSORIES[accId], pu = P.isUnweightedPullup(accId, opt);
+      const step = a.equip === 'barbell' ? 2.5 : P.ACC_STEP[a.equip];
+      let st = { load: a.equip === 'bodyweight' ? 0 : a.equip === 'machine' || a.equip === 'cable' ? 6 : 20, target: null };
+      for (let i = 0; i < 300; i++) {
+        n++;
+        const wk = weeks[Math.floor(rnd() * weeks.length)];
+        const pr = P.accessoryFor(accId, wk, phase, 99, {}, opt, st);
+        if (!pr) continue;
+        const tag = `${accId} ${JSON.stringify(extra)} ${phase} séance ${i} ${wk.block}`;
+        if (pr.sets > 3 || pr.sets < 1) fail(`${tag} : ${pr.sets} séries`);
+        const lo = pr.reps[0], hi = pr.reps[1];
+        const x = rnd();
+        const res = x < 0.5 ? { done: true } : x < 0.9 ? { reps: Array.from({ length: pr.sets }, () => Math.max(1, Math.round(lo - 2 + rnd() * (hi - lo + 3)))) } : { skipped: true };
+        const r = P.accessoryNext(accId, st, pr, res, opt);
+        const ns = r.state;
+        if (pr.frozen && JSON.stringify(ns) !== JSON.stringify(Object.assign({ load: a.equip === 'bodyweight' ? 0 : null, target: null, level: 0, top: null }, st))) fail(`${tag} : progression en deload ou en affûtage`);
+        if (ns.load != null && (ns.load < 0 || Math.abs(ns.load / step - Math.round(ns.load / step)) > 1e-6)) fail(`${tag} : charge ${ns.load} (pas ${step})`);
+        if (pu && (ns.level < 0 || ns.level >= P.PULLUP.levels.length || (ns.top != null && (ns.top < 10 || ns.top > P.PULLUP.topMax)) || (ns.load || 0) !== 0)) fail(`${tag} : tractions sans lest ${JSON.stringify(ns)}`);
+        if (ns.target != null && (ns.target < 1 || ns.target > (pu ? P.PULLUP.topMax : Math.max(hi, 20)))) fail(`${tag} : reps visées ${ns.target}`);
+        if (!pu && !pr.frozen && ns.target != null && ns.target < lo && !res.skipped) fail(`${tag} : reps visées ${ns.target} sous la plage ${lo}–${hi}`);
+        st = ns;
+      }
+    })));
+    check('RENFORCEMENT', 'Double progression : 300 séances au hasard par exercice, phase et option de tractions : 1 à 3 séries (INV-02), charges au pas de l\'équipement, rien en deload ni en affûtage, tractions sans lest jamais lestées, niveaux et plage bornés', n, f, ex);
+  }
+
   out.ms = Date.now() - t0;
   out.hardErrors = Object.values(out.errors).reduce((a, b) => a + b.count, 0) + out.checks.reduce((a, c) => a + c.failures, 0);
   return out;
@@ -726,7 +874,7 @@ if (require.main === module) {
   const r = runAudit();
   console.log(`Plans validés : ${r.plans} (${(r.ms / 1000).toFixed(1)} s)`);
   console.log('\nRègles dures (§2) :');
-  ['INV-01', 'INV-02', 'INV-04', 'INV-05', 'INV-06', 'INV-07', 'INV-08', 'INV-09', 'INV-10', 'INV-11', 'INV-12', '48H'].forEach((id) => {
+  ['INV-01', 'INV-02', 'INV-03', 'INV-04', 'INV-05', 'INV-06', 'INV-07', 'INV-08', 'INV-09', 'INV-10', 'INV-11', 'INV-12', '48H'].forEach((id) => {
     const e = r.errors[id];
     console.log(`  ${id.padEnd(7)} ${e ? 'ÉCHEC × ' + e.count + ' — ' + e.example : 'OK'}`);
   });

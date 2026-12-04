@@ -53,13 +53,21 @@ function yearPlan(phases) {
   return plan;
 }
 
+// Athlète dont la courbe reps-% a la pente s (§11.5) : %_athlète(n) = %_RTS(1 + s × (n − 1)), donc n = 1 + (n_RTS − 1) / s
+function repsMaxS(ratio, sv) { return sv === 1 ? repsMax(ratio) : 1 + (repsMax(ratio) - 1) / sv; }
+
 // o : { plan, E0, truth: { factor (S0 = E0 × factor), rate: taux annuel par phase { deficit, maintenance, surplus },
-//       ratios: vrais ratios des variantes { exId: ratio } (sinon ceux du moteur) },
+//       ratios: vrais ratios des variantes { exId: ratio } (sinon ceux du moteur), s: pente de la courbe reps-% (nombre ou
+//       { lift }, 1 par défaut), boFatigue: vraie fatigue des back-offs (2 % par défaut) },
 //       honest, engine: 'v05' | 'v04', newAthlete, seed, tpl, fatigue, dayNoise, rpeNoise, step: { week, size },
 //       rule: règles candidates de la v0.6 { failCut } (§11.8),
 //       decisions: décision hebdomadaire de la v0.6 (§12.2, §12.6) appliquée au plan chaque fin de semaine,
 //       spikes: pics de fatigue { p (probabilité par semaine de charge), size (capacité masquée), decay (reste après une
-//               semaine), recover (reste après un deload), lift (un seul lift, sinon tous) } }
+//               semaine), recover (reste après un deload), lift (un seul lift, sinon tous) },
+//       v0.6, lot 4 : backoffs (les back-offs sont faites et validées, règles d'arrêt du §10.4 comprises), learnBuffer (le
+//               buffer est appris, §9.3), straight ('none' : séries droites faites sans ressenti ; 'ratio' : ressenti, ratio
+//               appris ; 'transfer' : règle candidate, partage des top sets), straightNoise (bruit du ressenti à RPE 6),
+//               rule.rpeCurve (courbe reps-% apprise toutes les 4 semaines, §11.5) }
 function simulate(o) {
   const r = rng(o.seed);
   const eng = ENGINES[o.engine || 'v05'];
@@ -78,7 +86,16 @@ function simulate(o) {
   let prevScore = 0;
   const dec = { rpe: 0, rpe_sets: 0, deload: 0, partial: 0, blocked: 0 };
   const trueRatio = (exId) => (o.truth.ratios && o.truth.ratios[exId] != null ? o.truth.ratios[exId] : P.EXERCISES[exId].ratio);
-  let st = { E: Object.assign({}, o.E0), ratios: {}, prev: {}, lastComp: {} };
+  let st = { E: Object.assign({}, o.E0), ratios: {}, prev: {}, lastComp: {}, buffers: {}, curves: {} };
+  // v0.6, lot 4 : vraie pente de l'athlète, vraie fatigue des back-offs, flux de hasard à part pour les back-offs et les séries
+  // droites (un nombre fixe de tirages par créneau : les top sets restent les mêmes avec et sans ces options)
+  const sTrue = (l) => (o.truth.s == null ? 1 : typeof o.truth.s === 'number' ? o.truth.s : (o.truth.s[l] || 1));
+  const boFat = o.truth.boFatigue == null ? 0.02 : o.truth.boFatigue;
+  const rB = rng((o.seed ^ 0x27d4eb2f) >>> 0), rT = rng((o.seed ^ 0x165667b1) >>> 0);
+  const curveRule = !!(o.rule && o.rule.rpeCurve);
+  const obsLog = { squat: [], bench: [], deadlift: [] };
+  const lb = { n: 0, gap: 0, abs: 0, grind: 0, fail: 0, stops: 0, sessions: 0 }, lt = { n: 0, gap: 0, abs: 0, varErr: 0, nVar: 0, hard: 0 };
+  const byReps = { lo: 0, nLo: 0, hi: 0, nHi: 0 };
   const S = {}; P.LIFTS.forEach((l) => { S[l] = o.E0[l] * (o.truth.factor || 1); });
   const S0 = Object.assign({}, S);
   const state = { multiplier: { squat: 1, bench: 1, deadlift: 1 }, volumeOffset: {}, rpeBonus: {} };
@@ -90,6 +107,44 @@ function simulate(o) {
     n: 0, err: 0, absErr: 0, gap: 0, nGap: 0, earlyGap: 0, nEarly: 0, nVar: 0, varErr: 0, grind: 0, over: 0,
     easier: 0, harder: 0, failed: 0, asPlanned: 0, tooEasy: 0, reviews: [], converged: null, mFirst: null,
   };
+  // Back-offs : la vraie capacité est celle du jour, moins la vraie fatigue des back-offs. L'athlète honnête valide avec son
+  // ressenti (bruit habituel) ; « à la limite » ou RPE ≥ 9,5 arrête (§10.4). Le moteur apprend le buffer si learnBuffer.
+  function backoffSets(it, t, obs, form, cap, tr, engOpt) {
+    const boLine = it.lines[1];
+    const noise = [0, 1, 2, 3].map(() => gauss(rB));
+    if (!boLine || boLine.kind !== 'backoff' || obs.status === 'failed') return;
+    const bo = P.backoffAfter(t, boLine, obs, P.optFor(it.exId, engOpt));
+    const sets = [];
+    lb.sessions++;
+    for (let j = 0; j < bo.n; j++) {
+      const nB = repsMaxS(bo.load / (cap * tr * form * (1 - boFat)), sTrue(it.lift));
+      lb.n++;
+      if (nB < bo.reps) { lb.fail++; lb.grind++; lb.gap += 10 - bo.rpe + (bo.reps - nB); lb.abs += 10 - bo.rpe + (bo.reps - nB); sets.push({ status: 'failed' }); break; }
+      const tRpe = Math.min(10, 10 - (nB - bo.reps));
+      lb.gap += tRpe - bo.rpe; lb.abs += Math.abs(tRpe - bo.rpe); if (tRpe >= 9.5) lb.grind++;
+      const dlt = tRpe + rpeNoise * noise[j] - bo.rpe;
+      const status = !o.honest ? 'as_planned' : dlt <= -0.75 ? 'easier' : dlt >= 0.75 ? 'harder' : 'as_planned';
+      const g = status === 'easier' ? Math.min(3, Math.max(1, Math.round(-dlt))) : status === 'harder' ? (dlt >= 1.5 ? 2 : 1) : null;
+      const set = { status, gap: g };
+      sets.push(set);
+      if (P.backoffCheck(bo, set, P.optFor(it.exId, engOpt)).action !== 'continue') { lb.stops++; break; }
+    }
+    if (o.learnBuffer) st = P.applyBackoffs(st, { exId: it.exId, line: bo, sets }).st;
+  }
+  // Séries droites (créneaux Technique) : le ressenti est plus bruité à RPE 6 (straightNoise, 0,75 par défaut)
+  function straightSet(it, t, form, day) {
+    const l = it.lift, tr = trueRatio(it.exId), cap = capOf(l);
+    const noise = gauss(rT);
+    const nMax = repsMaxS(t.load / (cap * tr * form), sTrue(l));
+    const tRpe = nMax < t.reps ? 10 + (t.reps - nMax) : 10 - (nMax - t.reps);
+    lt.n++; lt.gap += tRpe - t.rpe; lt.abs += Math.abs(tRpe - t.rpe); if (tRpe >= t.rpe + 1.5) lt.hard++;
+    if (it.exId !== l) { lt.nVar++; lt.varErr += Math.abs((st.E[l] * P.ratioOf(it.exId, st.ratios)) / (cap * tr) - 1); }
+    if (o.straight === 'none' || !o.honest) return;
+    const dlt = Math.min(10, tRpe) + (o.straightNoise == null ? 0.75 : o.straightNoise) * noise - t.rpe;
+    const status = nMax < t.reps ? 'failed' : dlt <= -0.75 ? 'easier' : dlt >= 0.75 ? 'harder' : 'as_planned';
+    const g = status === 'easier' ? Math.min(3, Math.max(1, Math.round(-dlt))) : status === 'harder' ? (dlt >= 1.5 ? 2 : 1) : null;
+    st = P.applyStraightSet(st, { exId: it.exId, line: t, status, gap: g, repsDone: status === 'failed' ? Math.max(0, Math.floor(nMax)) : null, day, transfer: o.straight === 'transfer' }).st;
+  }
   for (let w = 0; w < plan.length; w++) {
     const wk = plan[w], phase = wk.phase;
     const rate = o.truth.rate[phase];
@@ -115,15 +170,17 @@ function simulate(o) {
     const weekList = [];
     for (let d = 0; d < nDays; d++) {
       // Les charges du jour sont calculées avec l'état du moteur du jour (les validations de la veille comptent)
-      const ses = P.weekSessions({ plan, w, tpl, phase, E: st.E, mods, ratios: eng.ratios ? st.ratios : undefined })[d];
+      const engOpt = { inc: 2.5, buffer: 0.02, delta: 1, buffers: o.learnBuffer ? st.buffers : undefined, curves: curveRule ? st.curves : undefined };
+      const ses = P.weekSessions({ plan, w, tpl, phase, E: st.E, mods, ratios: eng.ratios ? st.ratios : undefined, opt: engOpt })[d];
       const form = 1 + dayNoise * gauss(r);
       const day = 7 * w + P.DAY_INDEX[ses.day];
       ses.items.forEach((it) => {
         const t = it.lines[0];
+        if (t.kind === 'straight' && o.straight) { straightSet(it, t, form, day); return; }
         if (t.kind !== 'top' && t.kind !== 'single') return;
         const l = it.lift, tr = trueRatio(it.exId);
         const capNoNoise = capOf(l);
-        const nMax = repsMax(t.load / (capNoNoise * tr * form));
+        const nMax = repsMaxS(t.load / (capNoNoise * tr * form), sTrue(l));
         let status, repsDone = null, trueRpe = null, gap = null;
         if (nMax < t.reps) { status = 'failed'; repsDone = Math.max(0, Math.floor(nMax)); }
         else {
@@ -140,6 +197,7 @@ function simulate(o) {
         if (it.exId !== l) { m.nVar++; m.varErr += Math.abs((st.E[l] * P.ratioOf(it.exId, st.ratios)) / (capNoNoise * tr) - 1); }
         if (trueRpe != null) {
           m.gap += trueRpe - t.rpe; m.nGap++;
+          if (t.reps <= 3) { byReps.lo += trueRpe - t.rpe; byReps.nLo++; } else if (t.reps >= 6) { byReps.hi += trueRpe - t.rpe; byReps.nHi++; }
           if (trueRpe - t.rpe > 0) m.over += trueRpe - t.rpe;
           if (trueRpe >= 9.5) m.grind++;
           if (early) { m.earlyGap += trueRpe - t.rpe; m.nEarly++; }
@@ -152,8 +210,13 @@ function simulate(o) {
         const kind = wk.calib ? 'calib' : t.kind === 'single' ? 'control' : 'standard';
         // v0.4 : pas de données récentes sur le lift → la variante est toujours transférée à 50 % sur le lift
         const stIn = eng.ratios ? st : Object.assign({}, st, { lastComp: {} });
-        st = P.applyTopSet(stIn, { exId: it.exId, role: it.role, line: t, status, repsDone, gap, kind, day, legacyOutlier: !!eng.legacyOutlier, failCut: !!(o.rule && o.rule.failCut) }).st;
+        const res = P.applyTopSet(stIn, { exId: it.exId, role: it.role, line: t, status, repsDone, gap, kind, day, legacyOutlier: !!eng.legacyOutlier, failCut: !!(o.rule && o.rule.failCut) });
+        st = res.st;
         if (status === 'easier' || status === 'harder') feedback[l]++;
+        // Courbe reps-% (§11.5) : le moteur garde les séries validées (RPE implicite) pour l'ajuster
+        if (curveRule && it.exId === l) obsLog[l].push({ day, reps: t.reps, target: t.rpe, rpe: res.obs.rpe, repsDone: status === 'failed' ? res.obs.reps : null, s0: P.curveOf(st, l) });
+        // v0.6, lot 4 : back-offs recalculées depuis le top set validé, faites et validées (§9.3, §10.3, §10.4)
+        if (o.backoffs) backoffSets(it, t, res.obs, form, capNoNoise, tr, engOpt);
       });
     }
     // Signaux de fatigue de la semaine visibles par le moteur : F2 (dérive du RPE) et F5 (échecs)
@@ -177,6 +240,15 @@ function simulate(o) {
     }
     if (o.step && w + 1 === o.step.week) P.LIFTS.forEach((l) => { S[l] *= 1 + o.step.size; });
     if (o.step && w + 1 >= o.step.week && m.reconverged == null && P.LIFTS.every((l) => Math.abs(st.E[l] / capOf(l) - 1) < 0.02)) m.reconverged = w + 1 - o.step.week;
+    // v0.6, lot 4 · Courbe reps-% apprise toutes les 4 semaines, sur toutes les séries validées du lift (§11.5)
+    if (curveRule && (w + 1) % 4 === 0) {
+      const curves = Object.assign({}, st.curves);
+      P.LIFTS.forEach((l) => {
+        const s0 = P.curveOf(st, l), f = P.fitRpeCurve(obsLog[l].filter((x) => x.s0 === s0), s0);
+        if (f && f.changed) curves[l] = f.s;
+      });
+      st = Object.assign({}, st, { curves });
+    }
     // v0.6 · Décision hebdomadaire (§12.2, §12.6) : signaux vus par le moteur (F1 sur 14 jours, F2, F5), puis le plan change
     eHist[w] = Object.assign({}, st.E);
     if (o.decisions) {
@@ -207,13 +279,18 @@ function simulate(o) {
     endE: E, endS: S, ratios: st.ratios, converged: m.converged, reconverged: m.reconverged,
     multiplier: state.multiplier, mFirst: m.mFirst, offsets: state.volumeOffset, reviews: m.reviews,
     grind: m.grind / m.n, over: m.nGap ? m.over / m.nGap : 0, decisions: dec, planWeeks: plan.length,
+    // v0.6, lot 4
+    gapLo: byReps.nLo ? byReps.lo / byReps.nLo : 0, gapHi: byReps.nHi ? byReps.hi / byReps.nHi : 0, curves: st.curves, buffers: st.buffers,
+    boGap: lb.n ? lb.gap / lb.n : 0, boAbs: lb.n ? lb.abs / lb.n : 0, boGrind: lb.n ? lb.grind / lb.n : 0, boStops: lb.sessions ? lb.stops / lb.sessions : 0,
+    techGap: lt.n ? lt.gap / lt.n : 0, techAbs: lt.n ? lt.abs / lt.n : 0, techHard: lt.n ? lt.hard / lt.n : 0, techVarErr: lt.nVar ? lt.varErr / lt.nVar : 0,
   };
 }
 
 // Moyenne de N simulations (graines 1000 à 1000 + N − 1 : les mêmes athlètes pour chaque version du moteur)
 function runScenario(o, N) {
   N = N || 300;
-  const keys = ['trackErr', 'absTrackErr', 'effortGap', 'earlyGap', 'varErr', 'endVarErr', 'tooEasy', 'gainTrue', 'gainEngine', 'endErr', 'grind', 'over'];
+  const keys = ['trackErr', 'absTrackErr', 'effortGap', 'earlyGap', 'varErr', 'endVarErr', 'tooEasy', 'gainTrue', 'gainEngine', 'endErr', 'grind', 'over',
+    'gapLo', 'gapHi', 'boGap', 'boAbs', 'boGrind', 'boStops', 'techGap', 'techAbs', 'techHard', 'techVarErr'];
   const acc = { easier: 0, asPlanned: 0, harder: 0, failed: 0, m: 0, mFirst: 0, converged: [], reconverged: [], endE: { squat: 0, bench: 0, deadlift: 0 },
     perYear: { rpe: 0, rpe_sets: 0, deload: 0, partial: 0, blocked: 0 }, planWeeks: 0 };
   keys.forEach((k) => { acc[k] = 0; });
@@ -300,10 +377,11 @@ const ADOPT = { gain: 0.10, worst: 0.05 };
 const RULES_TESTED = [
   { id: 'failCut', label: 'Échecs répétés : 2 top sets ratés en 14 jours sur un créneau → e1RM −2,5 % (§14)', rule: { failCut: true } },
 ];
-function compareRule(rule, N) {
-  const rows = SCENARIOS.map((sc) => {
-    const base = Object.assign({ E0 }, sc.o);
-    const a = runScenario(base, N), b = runScenario(Object.assign({}, base, { rule }), N);
+// baseExtra, ruleExtra : options ajoutées à chaque scénario, sans puis avec la règle ; scenarios : SCENARIOS par défaut
+function compareOptions(baseExtra, ruleExtra, N, scenarios) {
+  const rows = (scenarios || SCENARIOS).map((sc) => {
+    const base = Object.assign({ E0 }, sc.o, baseExtra);
+    const a = runScenario(base, N), b = runScenario(Object.assign({}, base, ruleExtra), N);
     return { id: sc.id, label: sc.label, base: a.absTrackErr, rule: b.absTrackErr, change: b.absTrackErr / a.absTrackErr - 1, a, b };
   });
   const mean = (k) => rows.reduce((x, r) => x + r[k], 0) / rows.length;
@@ -311,6 +389,7 @@ function compareRule(rule, N) {
   const worst = rows.reduce((x, r) => (r.change > x.change ? r : x), rows[0]);
   return { rows, gain, worst, adopt: gain >= ADOPT.gain && worst.change <= ADOPT.worst };
 }
+function compareRule(rule, N) { return compareOptions({}, { rule }, N); }
 
 // ---------- v0.6 · Pics de fatigue et décision hebdomadaire (§12.2, §12.6). Un pic masque 6 % de la capacité (sur les
 // 3 lifts, ou sur un seul) ; il en reste 60 % la semaine suivante, 20 % après un deload (complet, ou du lift). Il arrive
@@ -331,6 +410,49 @@ function fatigueStudy(N) {
     return { id: sc.id, label: sc.label, off: runScenario(base, N), on: runScenario(Object.assign({}, base, { decisions: true }), N) };
   });
 }
+
+// ---------- v0.6, lot 4 · Courbe reps-% personnelle (§11.5) : des athlètes dont la vraie pente s n'est pas 1. La règle
+// candidate (courbe apprise toutes les 4 semaines par fitRpeCurve, sur les séries validées en un geste) est jugée par la
+// règle d'adoption sur les scénarios habituels (s = 1) et sur ceux-ci.
+const CURVE_SCENARIOS = [
+  { id: 'K1', label: 'Courbe plate (s = 0,8 : plus de reps que la moyenne à un % donné)', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08), s: 0.8 }, honest: true } },
+  { id: 'K2', label: 'Courbe raide (s = 1,2 : moins de reps que la moyenne)', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08), s: 1.2 }, honest: true } },
+  { id: 'K3', label: 'Courbes différentes par lift (squat 1,15, bench 0,85, deadlift 1,25)', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08), s: { squat: 1.15, bench: 0.85, deadlift: 1.25 } }, honest: true } },
+  { id: 'K4', label: 'Courbe raide (s = 1,2), tout « comme prévu »', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08), s: 1.2 }, honest: false } },
+];
+function curveStudy(N) { return compareOptions({}, { rule: { rpeCurve: true } }, N, SCENARIOS.concat(CURVE_SCENARIOS)); }
+
+// ---------- v0.6, lot 4 · Buffer de fatigue appris (§9.3) : la vraie fatigue des back-offs n'est pas toujours 2 %. Les
+// back-offs sont faites et validées (règles d'arrêt du §10.4 comprises), sans puis avec l'apprentissage du buffer.
+// Le buffer ne touche pas l'e1RM : on mesure l'effort réel des back-offs (écart au RPE prévu, séries à la limite, arrêts).
+const BUFFER_SCENARIOS = [
+  { id: 'F0', label: 'Back-offs sans fatigue (0 %)', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08), boFatigue: 0 }, honest: true } },
+  { id: 'F2', label: 'Fatigue des back-offs de 2 % (le défaut du moteur)', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08), boFatigue: 0.02 }, honest: true } },
+  { id: 'F5', label: 'Fatigue des back-offs de 5 %', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08), boFatigue: 0.05 }, honest: true } },
+  { id: 'F5p', label: 'Fatigue de 5 %, back-offs toujours validées ✓', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08), boFatigue: 0.05 }, honest: false } },
+];
+function bufferStudy(N) {
+  return BUFFER_SCENARIOS.map((sc) => {
+    const base = Object.assign({ E0, backoffs: true }, sc.o);
+    return { id: sc.id, label: sc.label, off: runScenario(base, N), on: runScenario(Object.assign({}, base, { learnBuffer: true }), N) };
+  });
+}
+
+// ---------- v0.6, lot 4 · Séries droites (§11.4) : les créneaux Technique avec ou sans ressenti. 'none' : pas de ressenti
+// (v0.5) ; 'ratio' : le ratio de la variante apprend (défaut de la v0.6) ; 'transfer' : règle candidate, l'e1RM du lift
+// bouge aussi (partage des top sets), jugée par la règle d'adoption contre 'ratio'.
+const STRAIGHT_SCENARIOS = [
+  { id: 'S1', label: 'Ratios justes, ressenti honnête', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: true } },
+  { id: 'S2', label: 'Ratios faux (V1 : SQ pausé 0,83, DL pausé 0,80, 2 temps 0,92), ressenti honnête', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08), ratios: OFF_RATIOS }, honest: true } },
+  { id: 'S3', label: 'Ratios faux, ton cas (sèche puis maintien)', o: { plan: USER_YEAR, truth: { rate: USER_RATE, ratios: OFF_RATIOS }, honest: true } },
+];
+function straightStudy(N) {
+  return STRAIGHT_SCENARIOS.map((sc) => {
+    const base = Object.assign({ E0 }, sc.o);
+    return { id: sc.id, label: sc.label, modes: ['none', 'ratio', 'transfer'].reduce((a, mode) => { a[mode] = runScenario(Object.assign({}, base, { straight: mode }), N); return a; }, {}) };
+  });
+}
+function straightTransferRule(N) { return compareOptions({ straight: 'ratio' }, { straight: 'transfer' }, N); }
 
 function runAll(N) {
   return SCENARIOS.map((sc) => {
@@ -363,9 +485,30 @@ if (require.main === module) {
       `dépassement moyen ${x.off.over.toFixed(2)} → ${x.on.over.toFixed(2)} RPE, |suivi| ${pc(x.off.absTrackErr)} → ${pc(x.on.absTrackErr)} ; ` +
       `par an : RPE −0,5 ${y.rpe.toFixed(1)}, RPE −0,5 et −1 série ${y.rpe_sets.toFixed(1)}, deloads réactifs ${y.deload.toFixed(2)}, deloads partiels ${y.partial.toFixed(2)} ; plan ${x.off.planWeeks.toFixed(0)} → ${x.on.planWeeks.toFixed(1)} sem.`);
   });
+  console.log('\nv0.6, lot 4 · Courbe reps-% apprise (§11.5), règle d\'adoption sur les scénarios habituels et K1 à K4');
+  {
+    const c = curveStudy(N);
+    console.log(`   erreur moyenne ${c.gain >= 0 ? '−' : '+'}${pc(Math.abs(c.gain))}, pire scénario ${c.worst.id} ${c.worst.change >= 0 ? '+' : '−'}${pc(Math.abs(c.worst.change))} → ${c.adopt ? 'ADOPTÉE' : 'option'}`);
+    c.rows.forEach((r) => console.log(`      ${r.id} : |suivi| ${pc(r.base)} → ${pc(r.rule)} (${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)} %), raté ${pc(r.a.failed)} → ${pc(r.b.failed)}, ` +
+      `effort 1–3 reps ${r.a.gapLo.toFixed(2)} → ${r.b.gapLo.toFixed(2)}, 6 reps et plus ${r.a.gapHi.toFixed(2)} → ${r.b.gapHi.toFixed(2)}`));
+  }
+  console.log('\nv0.6, lot 4 · Buffer de fatigue appris (§9.3) : back-offs sans → avec apprentissage');
+  bufferStudy(N).forEach((x) => console.log(`   ${x.id} ${x.label} : écart au RPE prévu ${x.off.boGap.toFixed(2)} → ${x.on.boGap.toFixed(2)} (|${x.off.boAbs.toFixed(2)}| → |${x.on.boAbs.toFixed(2)}|), ` +
+    `back-offs à la limite ${pc(x.off.boGrind)} → ${pc(x.on.boGrind)}, arrêts ${pc(x.off.boStops)} → ${pc(x.on.boStops)}, |suivi| ${pc(x.off.absTrackErr)} → ${pc(x.on.absTrackErr)}`));
+  console.log('\nv0.6, lot 4 · Séries droites (§11.4) : sans ressenti / ratio appris / règle candidate (lift aussi)');
+  straightStudy(N).forEach((x) => {
+    const f = (v) => `|écart| ${v.techAbs.toFixed(2)} RPE, ≥ +1,5 RPE ${pc(v.techHard)}, variantes |${pc(v.techVarErr)}|, |suivi| ${pc(v.absTrackErr)}, raté ${pc(v.failed)}`;
+    console.log(`   ${x.id} ${x.label}\n      sans : ${f(x.modes.none)}\n      ratio : ${f(x.modes.ratio)}\n      lift aussi : ${f(x.modes.transfer)}`);
+  });
+  {
+    const c = straightTransferRule(N);
+    console.log(`   Règle candidate (le lift bouge aussi), contre « ratio » : erreur moyenne ${c.gain >= 0 ? '−' : '+'}${pc(Math.abs(c.gain))}, pire scénario ${c.worst.id} ${c.worst.change >= 0 ? '+' : '−'}${pc(Math.abs(c.worst.change))} → ${c.adopt ? 'ADOPTÉE' : 'option'}`);
+    c.rows.forEach((r) => console.log(`      ${r.id} : |suivi| ${pc(r.base)} → ${pc(r.rule)} (${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)} %)`));
+  }
   console.log('\nv0.6 · Bruit des pesées : part des semaines classées « sèche agressive » (> 0,75 %/sem.) et F4');
   weightNoise(4000).forEach((x) => console.log(`   vitesse réelle ${(x.rate * 100).toFixed(2)} %/sem. : agressive sur 1 semaine ${pc(x.oneWeek)}, sur 2 semaines ${pc(x.twoWeeks)}, F4 ${pc(x.F4)}`));
   console.log(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
 }
 module.exports = { simulate, runScenario, runAll, yearPlan, SCENARIOS, ENGINES, E0, OFF_RATIOS, USER_RATE, EARLY_WEEKS, TOO_EASY, repsMax, rng, gauss, weightNoise, WEIGHT_RATES, ADOPT, RULES_TESTED, compareRule,
-  SPIKE, FATIGUE_SCENARIOS, fatigueStudy };
+  SPIKE, FATIGUE_SCENARIOS, fatigueStudy,
+  repsMaxS, compareOptions, CURVE_SCENARIOS, curveStudy, BUFFER_SCENARIOS, bufferStudy, STRAIGHT_SCENARIOS, straightStudy, straightTransferRule, MAINT_YEAR, USER_YEAR };

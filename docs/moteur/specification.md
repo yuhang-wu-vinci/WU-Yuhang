@@ -121,6 +121,8 @@ INV-01 et INV-05 sont vérifiés aussi après le recalcul en direct des back-off
 - **INV-08.** Une prépa re-planifiée (compétition annoncée ou déplacée, absence) est jugée à partir de sa première semaine (`prepStart`) : l'exception des prépas courtes dépend de la durée de la nouvelle prépa, et les semaines déjà faites comptent dans la suite en cours sans être signalées. Dans un plan qui traverse plusieurs phases, chaque semaine prend la limite de sa phase.
 - **INV-09.** La semaine 1 d'un bloc fait exception, y compris un bloc relancé après une absence. Un créneau n'est comparé qu'à lui-même (même lift, même rôle). Un Lourd reporté après une séance manquée n'est donc pas comparé au créneau qu'il remplace, et un lift en deload partiel (§12.6) n'est pas comparé à ses semaines de charge.
 - **INV-12.** Une semaine de Réalisation perdue (§14) ne compte pas dans la moyenne : sinon, une semaine à 0 série la ferait baisser.
+- **INV-03.** Le validateur génère les échauffements de chaque séance (§9.6) et vérifie que chaque palier est plus léger que la 1re série de travail, plus lourd que le palier précédent, et multiple de l'incrément du lift.
+- **INV-06.** L'incrément peut différer d'un lift à l'autre (§9.5) : chaque charge est vérifiée avec l'incrément de son lift, variantes comprises.
 
 Règles **souples** (simples avertissements) :
 
@@ -171,11 +173,11 @@ flowchart LR
 | Événement | Ce que fait le moteur | Fonctions |
 |---|---|---|
 | Inscription | e1RM tirés de séries récentes (§4.2) ; template choisi selon les jours disponibles (§6.5) ; plan construit (§7.5, §7.6) ; 2 semaines en mode calibration (§10.5) | `buildMacroPlan` |
-| Début de semaine | Revue de la semaine écoulée : signaux, score, puis RPE −0,5, −1 série ou deload réactif, sur un lift ou sur tous (§12.2, §12.6) ; e1RM prédit (§11.3) ; génération des séances | `weeklyReview` (référence : `fatigueSignals`, `weeklyDecision`), `predictE1rm`, `generateWeek` |
-| Avant la séance | Échauffements générés ; check-in facultatif en un geste, série témoin, douleur en cours (§10.1, §10.2, §12.4) | `adjustForReadiness` (référence : `sessionToday`) |
-| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5). Back-off : règles d'arrêt (§10.4). Autres séries : simple enregistrement | `onSetValidated` (référence : `applyTopSet`, `backoffCheck`) |
+| Début de semaine | Revue de la semaine écoulée : signaux, score, puis RPE −0,5, −1 série ou deload réactif, sur un lift ou sur tous (§12.2, §12.6) ; e1RM prédit (§11.3) ; génération des séances ; en option, pente reps-% réestimée toutes les 4 semaines (§11.5) | `weeklyReview` (référence : `fatigueSignals`, `weeklyDecision`, `fitRpeCurve`), `predictE1rm`, `generateWeek` |
+| Avant la séance | Échauffements générés, le palier à 90 % servant de série témoin (§9.6) ; check-in facultatif en un geste, série témoin, douleur en cours (§10.1, §10.2, §12.4) | `adjustForReadiness` (référence : `sessionToday`, `sessionWarmups`) |
+| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5). Back-off : règles d'arrêt (§10.4), ressenti facultatif pour le buffer (§9.3). Série droite : ressenti facultatif pour le ratio de la variante (§11.4). Autres séries : simple enregistrement | `onSetValidated` (référence : `applyTopSet`, `backoffCheck`, `applyStraightSet`) |
 | Douleur signalée | Arrêt de l'exercice, substitution, −1 série et RPE ≤ 7 sur le pattern, retour par paliers (§12.4) | `painUpdate`, `painCaps` |
-| Fin de séance | e1RM mis à jour (§11.3) ; double progression du renforcement (§9.7) | `updateState` |
+| Fin de séance | e1RM mis à jour (§11.3) ; buffer de fatigue appris (§9.3) ; double progression du renforcement (§9.7) | `updateState` (référence : `applyBackoffs`, `accessoryNext`) |
 | Fin de bloc | Volume adaptatif (§12.3) ; deload repoussé ou avancé (§7.7) | `weeklyReview` |
 | Pesée | Moyenne sur 7 jours, vitesse sur 2 semaines, déficit agressif mesuré, F4, notes (§8.2, §8.3) | `weightTrend`, `nutritionStatus` |
 | Fin de cycle | Bilan : apprentissage de la vitesse, volume adaptatif, rotation des variantes, point sur le poids (§7.6, §11.3, §12.3, §5.6, §8.5) | `cycleReview` |
@@ -203,7 +205,9 @@ L'athlète n'intervient que pour valider ses séries. Il *peut* en faire plus (s
 | `style` | squat low-/high-bar · deadlift conventionnel/sumo | Ratios des variantes, variantes proposées |
 | `fédération` / `pesée` | IPF/FFForce · 2 h ou 24 h | Commandes du mock meet, marge de pesée |
 | `jours d'entraînement` | défaut lun, mar, mer, jeu, sam | Template 3, 4 ou 5 jours (§6.5) |
-| `incrément minimal` | 2 × le plus petit disque : 2,5 kg avec des disques de 1,25 kg | Arrondis (§9.5) |
+| `incrément minimal` | 2 × le plus petit disque : 2,5 kg avec des disques de 1,25 kg. Un incrément par lift est possible (v0.6), par exemple 1 kg au bench avec des micro-disques | Arrondis (§9.5) |
+| `tractions` | lestées (défaut) · sans lest (ton profil) | Double progression : lest de +1,25 kg, ou plage puis variante qui montent (§9.7, v0.6) |
+| `VBT` | non (défaut) · oui | Vitesse du top set et des back-offs, interprétée après calibration (§11.6) |
 | `catégorie visée` | ex. −83 kg | Projection de poids et alertes (§8.4), même sans compétition |
 | `matériel` | barre seule par défaut ; SSB, blocs, élastiques… | Pools de variantes (§5.6) |
 | `utilise le RPE` | oui · non | Si non : échelle guidée. La validation en un geste ne demande pas de connaître le RPE (§10.5) |
@@ -819,13 +823,24 @@ e1RM_jour  = charge_top_réalisée / %(reps_top, RPE_top_réalisé)
 charge_BO  = arrondi( e1RM_jour × %(reps_BO, RPE_BO) × (1 − b) )   avec charge_BO < charge_top (INV-05)
 ```
 
-- `b` est le **buffer de fatigue**. Il vaut 2 % au départ et il est appris par exercice : après chaque séance, `b ← clamp(b + 0,01 × (RPE_BO_réel_moyen − RPE_BO_cible), 0 %, 6 %)`.
+- `b` est le **buffer de fatigue** : la force perdue entre le top set et les back-offs. Il vaut 2 % au départ et il est appris **par exercice** (v0.6, `learnBuffer`, `applyBackoffs`) :
+
+  ```
+  b ← clamp( b + 0,01 × (RPE moyen des back-offs − RPE prévu) ; 0 % ; 6 % )      après chaque séance
+  ```
+
+  - Le RPE d'une back-off est celui saisi, sinon celui du geste (§10.5) : ✓ vaut le RPE prévu, « plus dur » +1, « à la limite » +2, « plus facile » −1 (ou l'écart donné), raté 10.
+  - Des back-offs toujours validées ✓ laissent b à 2 %. Seuls les ratés le font alors bouger.
+  - Les back-offs à −10 % fixe (règles 3 et 5 du §10.3) ne comptent pas : leur charge ne dépend pas de b.
+  - Exemple (T70) : squat du samedi en ACC S1 en sèche, back-offs 2 × 5 @ 6,5 à 127,5 kg. Validées « plus dur » à chaque séance : b passe à 3, 4, 5 puis 6 % (le plafond), et les back-offs à 125 kg (b = 4 %) puis 122,5 kg (6 %). « À la limite » une fois : 4 % d'un coup. Le buffer du squat ne change pas le bench.
+  - **Simulations** (§11.8) : quand les back-offs fatiguent de 5 % au lieu de 2 %, l'effort réel des back-offs passe de +0,82 à +0,09 RPE du prévu, et les arrêts de 32 % à 7 % des créneaux. Quand 2 % est juste, b bouge un peu pour rien (écart absolu au RPE prévu de 0,41 à 0,45). Le buffer ne touche pas l'e1RM : c'est la règle par défaut.
+  - **Audit** (contrôle `BUFFER`) : b de 0 à 6 % sur tous les créneaux de charge ; back-offs toujours sous le top set (INV-05), plus légères quand b monte, y compris après chacune des 4 validations du top set.
 - Le back-off est calculé à partir du top set **réellement réalisé**. Un top set plus dur que prévu allège donc automatiquement les back-offs.
 - Baisses typiques qui en résultent : −4 à −7 % pour le même nombre de reps, et −11 à −13 % après un single (back-offs de 3).
 
 ### 9.4 Séries droites (Technique, deload, affûtage)
 
-`charge = arrondi(e1RM_exercice × %(reps, RPE))`. En deload : 90 % de la charge prévue en S-1 (§7.7). En affûtage et en semaine de compétition : un pourcentage de l'ouverture (§13.1).
+`charge = arrondi(e1RM_exercice × %(reps, RPE))`. En deload : 90 % de la charge prévue en S-1 (§7.7). En affûtage et en semaine de compétition : un pourcentage de l'ouverture (§13.1). Un ressenti facultatif sur une série droite corrige le ratio de sa variante (§11.4, v0.6).
 
 ### 9.5 Arrondis
 
@@ -833,14 +848,35 @@ charge_BO  = arrondi( e1RM_jour × %(reps_BO, RPE_BO) × (1 − b) )   avec char
 - **Charge calculée depuis un RPE** (top set, back-off, série droite, deload, 2e essai) : arrondi au multiple le plus proche (égalité → vers le bas).
 - **Charge soumise à un plafond** : arrondi **vers le bas**. C'est le cas de l'ouverture et des séries de la semaine de compétition (au plus 85 % de l'ouverture à partir de J-6, INV-10). Un arrondi au plus proche peut dépasser le plafond : 85 % d'une ouverture à 105 kg font 89,25 kg, arrondis à 90 kg, soit 85,7 %. L'audit v0.3 a trouvé 60 charges sur 204 dans ce cas.
 - Back-off : au maximum `charge_top − incrément` (INV-05).
+- **Incrément par lift (v0.6)** : l'incrément peut être un nombre ou un incrément par lift (`{ squat, bench, deadlift }`), par exemple 1 kg au bench avec des micro-disques et 2,5 kg ailleurs. Chaque charge d'un exercice est arrondie à l'incrément de son lift, variantes, échauffements et tentatives compris (`incOf`, `optFor`). Exemple (T69) : bench du samedi en ACC S1 en sèche à **92 puis 87 kg** (92,5 puis 87,5 kg avec 2,5 kg), bench 2ct du jeudi à 86 kg, ouverture du bench à 103 kg ; squat inchangé. Pour toi : 2,5 kg partout. L'audit fait tourner tous les plans avec un incrément par lift (bench à 1 ou 1,25 kg, deadlift à 5 kg…) : tous valides (contrôle `INCREMENT-LIFT`).
 
 ### 9.6 Échauffement (généré, hors plafonds)
 
-- Rampe standard par rapport à la 1re charge de travail W : barre × 8–10 → 40 % × 5 → 55 % × 3 → 70 % × 2 → 80 % × 1 → 90 % × 1. On ajoute 95 % × 1 si W est un single à 90 % de l'e1RM ou plus.
-- Deadlift : 1er palier à 40 % de W, et au moins 60 kg.
-- Lift parent déjà échauffé dans la séance : on démarre à 55 %.
-- Les paliers à moins de 5 kg d'écart sont fusionnés.
-- **Série témoin** : le dernier palier sert au check de forme (§10.2).
+Généré pour chaque exercice principal (`warmup`, `sessionWarmups`), par rapport à la 1re charge de travail W :
+
+| Palier | Barre | 40 % | 55 % | 70 % | 80 % | 90 % | 95 % |
+|---|---|---|---|---|---|---|---|
+| Reps | 8–10 | 5 | 3 | 2 | 1 | 1 : série témoin | 1, seulement avant un single lourd |
+
+- **Single lourd** : un single à 90 % de l'e1RM ou plus, un essai du mock meet ou une ouverture. En sèche, les ouvertures tombent à 89 ou 90 % de l'e1RM (squat : 152,5 kg pour 170, soit 89,7 %) : sans cette règle, certaines n'auraient pas eu leur palier à 95 %.
+- **Deadlift** : pas de barre à vide ; 1er palier à 40 % de W et au moins 60 kg (la barre avec deux disques de 20 kg, à la bonne hauteur).
+- **Lift déjà échauffé dans la séance** (le même lift parent, plus tôt) : on démarre à 55 %, sans barre à vide.
+- **Arrondis** : chaque palier est arrondi à l'incrément du lift (§9.5) et reste sous W d'au moins un incrément (INV-03).
+- **Fusion**, du palier le plus léger au plus lourd : un palier à moins de 5 kg du dernier palier gardé disparaît. La série témoin, elle, prend la place du palier précédent (le 1er palier reste).
+- **Série témoin** : le palier à 90 % d'un top set, d'un single, d'un mock ou d'une ouverture (§10.2). Les séries droites (Technique, deload) n'en ont pas.
+
+Exemples (T68), ACC S1 en sèche :
+
+| Exercice | 1re charge de travail | Échauffement |
+|---|---|---|
+| Squat, top set | 135 kg | barre × 8–10 · 55 × 5 · 75 × 3 · 95 × 2 · 107,5 × 1 · **122,5 × 1** (témoin) |
+| Deadlift, top set | 140 kg | 60 × 5 · 77,5 × 3 · 97,5 × 2 · 112,5 × 1 · **125 × 1** (témoin) |
+| DL pausé, séries droites | 115 kg | 60 × 5 · 80 × 2 · 92,5 × 1 · 102,5 × 1 : le palier à 55 % (62,5 kg) est fusionné avec 60 kg |
+| Squat, single de contrôle | 157,5 kg | barre × 8–10 · 62,5 × 5 · 87,5 × 3 · 110 × 2 · 125 × 1 · **142,5 × 1** (témoin) · 150 × 1 |
+| Le même, squat déjà fait dans la séance | 157,5 kg | 87,5 × 3 · 110 × 2 · 125 × 1 · **142,5 × 1** (témoin) · 150 × 1 |
+| Bench, top set léger | 50 kg | barre × 8–10 · 27,5 × 3 · 35 × 2 · 40 × 1 · **45 × 1** (témoin) : le palier à 40 % tombe sur la barre |
+
+L'audit génère les échauffements de tous les exercices de tous les plans, avec tous les profils et incréments, dont un incrément par lift (contrôle `ECHAUFFEMENTS`, 91 040 exercices) : paliers sous la 1re charge de travail, croissants d'au moins 5 kg, multiples de l'incrément du lift ; 1er palier à la barre (au deadlift : 60 kg au moins), ou dès 55 % pour un lift déjà échauffé ; série témoin à 90 % du top set, absente seulement quand elle tombe à moins de 5 kg du premier palier.
 
 ### 9.7 Renforcement : double progression
 
@@ -849,12 +885,25 @@ charge_BO  = arrondi( e1RM_jour × %(reps_BO, RPE_BO) × (1 − b) )   avec char
 | Composé (rowing, tirage) | 10–12 | 8–12 | 8–10 | 8–10 |
 | Isolation (curl, triceps, leg curl…) | 12–15 | 10–15 | 10–12 | 10–12 |
 | Isolation légère (élévations latérales, oiseau) | 15–20 | 12–20 | 12–15 | 12–15 |
-| Poids du corps (tractions) | 6–10 | 6–10 | 5–8 | 5–8 |
+| Poids du corps (tractions) | 6–10 | 6–10 | 5–8 (sans lest : 6–10) | 5–8 (sans lest : 6–10) |
 | RIR | 1–2 | 1–2 | 1–2 | 2–3 |
 
-- **Toutes les séries au haut de la plage à RIR ≥ cible** → séance suivante : +1 incrément (haltères +2 kg, poulie +1 cran, barre +2,5 kg, lest +1,25 kg), et les reps repartent du bas de la plage.
-- **Une série sous le bas de la plage** → −5 à −10 %.
-- **Poids du corps (tractions)** : les reps montent d'abord. Quand toutes les séries atteignent le haut de la plage, on ajoute 1,25 kg de lest. L'app affiche le lest : « PDC », « +1,25 kg »… Sous le bas de la plage au poids du corps, on prend un élastique d'assistance. En deload : 5 reps à RIR 3–4. Une perte de poids rend l'exercice plus facile, et la double progression en tient compte toute seule.
+Dans le moteur de référence : `accessoryNext` (v0.6), qui tient pour chaque exercice une charge, des reps visées et, pour les tractions sans lest, un niveau.
+
+- **Toutes les séries au haut de la plage, au RIR visé** → séance suivante : +1 pas de charge, et les reps visées repartent du bas de la plage. Pas : haltères +2 kg, machine et poulie +1 cran, barre +2,5 kg (l'incrément de l'athlète), lest +1,25 kg.
+- **Sinon, les reps montent** : +1 rep visée à la séance suivante, jusqu'au haut de la plage. Le geste ✓ vaut « toutes les séries aux reps visées, au RIR visé » ; le détail donne les reps de chaque série.
+- **Une série sous le bas de la plage** → −5 %, au moins un pas, et retour en bas de plage.
+- **Changement de bloc** : la charge reste, et les reps visées sont ramenées dans la nouvelle plage. **Deload et affûtage** : rien ne change, quelle que soit la validation.
+- Exemple (T73) : rowing haltères à 24 kg en ACC (10–12), validé ✓ : 10, 11 puis 12 reps, ensuite 26 kg et 10 reps. 12 et 9 reps saisies → 22 kg et 10 reps. Triceps à la poulie au cran 8, 15 reps ✓ → cran 9 et 12 reps.
+- **Tractions lestées** (défaut) : les reps montent d'abord. Quand toutes les séries atteignent le haut de la plage, on ajoute 1,25 kg de lest (T19). L'app affiche le lest : « PDC », « +1,25 kg »… Sous le bas de la plage au poids du corps, on prend un élastique d'assistance. En deload : 5 reps à RIR 3–4.
+- **Tractions sans lest** (v0.6, ton profil : jamais de lest) : plage 6–10 dans tous les blocs.
+  - Toutes les séries en haut de plage, au RIR visé → le haut de plage monte d'une rep, jusqu'à 12.
+  - Au-delà, niveau suivant, qui repart à 6–10 : tractions tempo (descente en 3 s), puis tempo et pause (1 s menton au-dessus de la barre).
+  - Sous 6 reps : les reps visées repartent de la série la plus faible + 1 (pas d'élastique : barre et disques seulement). À un niveau au-dessus du premier, on revient au niveau précédent, 10 reps visées.
+  - Deload : 5 reps à RIR 3–4.
+  - Exemple (T74) : 10 reps ✓ → plage 6–11, puis 6–12, puis tractions tempo en 6–10. 4 et 3 reps → 4 visées. Tempo à 5 et 4 reps → retour aux tractions, 10 visées.
+- Une perte de poids rend les exercices au poids du corps plus faciles, et la double progression en tient compte toute seule.
+- L'audit tire 300 séances au hasard par exercice, phase et option de tractions (contrôle `RENFORCEMENT`) : 1 à 3 séries (INV-02), charges au pas de l'équipement, rien ne change en deload ni en affûtage, tractions sans lest jamais lestées, niveau et plage dans leurs bornes.
 - **Exercices au nom générique** (ex. « Triceps », à la poulie ou autrement) : la précision de l'exercice importe peu, seule la double progression compte.
 - Le nombre de séries suit la table 8.1, avec 3 au maximum (INV-02).
 
@@ -916,6 +965,7 @@ Avec la validation en un geste : « plus dur » déclenche la règle 2, ou la r�
 - Une back-off manquée arrête l'exercice (signal F5).
 - Douleur ≥ 4/10 pendant l'exercice → arrêt de l'exercice et substitution proposée (§12.4).
 - **En un geste (v0.6)** : une back-off « plus dur » (+1 RPE) n'arrête rien ; « plus dur, à la limite » (+2) arrête. Exemple (T55) : back-offs prévues 2 × 5 @ 6,5 à 127,5 kg ; « à la limite » sur la première → arrêt, ou la seconde à 120 kg (`backoffCheck`).
+- **VBT (option, §11.6)** : une back-off au moins 15 % plus lente que la 1re back-off arrête aussi les suivantes, si la vitesse est calibrée pour l'exercice (T75).
 
 ### 10.5 Validation en un geste
 
@@ -923,14 +973,15 @@ L'app est conçue pour que l'athlète **n'ait rien d'autre à faire que valider 
 
 | Série | Geste | Ce que le moteur en déduit |
 |---|---|---|
-| Échauffement, back-off, série droite, renforcement | **✓ Fait**, ou ✗ si la série n'a pas été faite | Enregistrement ; double progression du renforcement (§9.7) |
+| Échauffement, renforcement | **✓ Fait**, ou ✗ si la série n'a pas été faite | Enregistrement ; double progression du renforcement (§9.7) |
+| Back-off, série droite | **✓ Fait** (ou ✗). Facultatif (v0.6) : « plus facile », « plus dur » ou « à la limite » | ✓ vaut le RPE prévu. Un ressenti donné sert aux règles d'arrêt (§10.4), au buffer des back-offs (§9.3) et au ratio d'une variante en séries droites (§11.4) |
 | Top set ou single | **Comme prévu** | RPE réalisé = RPE prévu : l'e1RM prédit est confirmé (§11.3) |
 | | **Plus facile**, puis « de combien ? » (facultatif) : **1 rep** de plus en réserve, **2**, ou **3 ou plus** | RPE réalisé = prévu − écart (au moins 4). Sans réponse : écart de 1 |
 | | **Plus dur**, puis « de combien ? » (facultatif) : **1 rep** de moins, ou **à la limite** | RPE réalisé = prévu + 1, ou + 2 à la limite (au plus 10). Sans réponse : + 1 |
 | | **Raté**, avec le nombre de reps réussies | `reps réussies @ RPE 10` |
 | Toute série | **Détail** (optionnel) | Charge, reps et RPE saisis : ils remplacent les valeurs implicites |
 
-- **Le ressenti n'est demandé que sur les top sets et les singles.** Estimer ses répétitions en réserve est plus précis près de l'échec et sur les séries courtes et lourdes (Halperin et al., 2022) : c'est là que l'information a de la valeur. Sur les back-offs, le moteur suppose le RPE prévu.
+- **Le ressenti n'est demandé que sur les top sets et les singles.** Estimer ses répétitions en réserve est plus précis près de l'échec et sur les séries courtes et lourdes (Halperin et al., 2022) : c'est là que l'information a de la valeur. Sur les back-offs et les séries droites, le moteur suppose le RPE prévu, sauf si l'athlète en dit plus (v0.6) : rien n'y est demandé, et ✓ reste le geste par défaut.
 - **Aucun bouton présélectionné sur les top sets et les singles** : l'athlète tape l'un des quatre, c'est toujours un seul geste. Un « comme prévu » par défaut pousserait à valider par réflexe, et le moteur ne verrait plus la progression : dans les simulations, un athlète qui progresse de 16 % par an mais valide tout « comme prévu » finit l'année avec un e1RM sous-estimé de 7 % et s'entraîne 0,8 RPE sous le prévu (§11.8).
 - **Le ressenti pèse plus** dans le **mode calibration** (les 2 premières semaines de charge d'un nouvel athlète) et sur les singles de contrôle (§7.6) : α = 0,6.
 - **Rappel** : après 6 top sets de suite validés « comme prévu » sur un même lift, l'app rappelle à quoi servent « plus facile » et « plus dur ». Sans eux, le moteur ne peut pas apprendre la vitesse de l'athlète (§11.3).
@@ -1032,7 +1083,12 @@ ratio    ← clamp( ratio + 0,25 × ΔE_variante / E_compét ; plage du §5.3 ) 
   - **tout sur le ratio** (première version de la v0.5) : le squat ne recevait plus qu'un top set sur trois et son suivi se dégradait (écart de suivi de 1,0 à 1,1 %, séries ratées de 0,3 à 0,4 % dans nos essais) ;
   - **partage 50 % lift, 25 % ratio** (retenu) : erreur sur les variantes 1,6 %, séries ratées 0,4 %, sans coût sur le suivi du lift.
 - **Exemple** (T40) : squat high-bar en ACC S1, sèche, 115 kg. « Plus facile » avec un squat mesuré 2 jours plus tôt : E squat passe de 170 à 171,4 et le ratio de 0,92 à 0,924. À la même semaine du bloc, le high-bar passerait de 115 à 117,5 kg.
-- **Limite** : les variantes tenues en séries droites (créneaux Technique : squat pausé, deadlift pausé, bench 2ct du jeudi) ne demandent pas de ressenti (§10.5). Leur ratio ne bouge que si l'athlète saisit le détail d'une série (§11.2, poids × 0,5), ce que le moteur de référence n'implémente pas encore. Un ratio faux de 3 % y décale le RPE réel d'environ 1, sans risque à RPE 6 à 7.
+- **Séries droites (v0.6)** : les variantes tenues en séries droites (créneaux Technique : squat pausé, deadlift pausé, bench 2ct du jeudi) acceptent le ressenti facultatif des back-offs (§10.5). En v0.5, leur ratio ne bougeait jamais, et un ratio faux de 3 à 5 % y décalait le RPE réel d'environ 1 séance après séance.
+  - **Règle** (`applyStraightSet`) : une série droite compte × 0,5 (§11.2). L'écart lissé (§11.3, tendance comprise) est donc divisé par deux, et **il va en entier au ratio de la variante**, si le mouvement de compétition a une donnée de moins de 14 jours. L'e1RM du lift ne bouge pas, et une série droite du mouvement de compétition lui-même ne change rien.
+  - **Pourquoi tout au ratio** : le mouvement de compétition est mesuré par ses propres top sets chaque semaine. Une série droite de variante qui s'écarte dit surtout que son ratio est faux.
+  - **Exemple** (T71) : squat pausé 2 × 4 @ 6 à 115 kg (ACC S1, sèche), « plus facile », squat mesuré 4 jours plus tôt : écart de 0,6 kg, ratio 0,87 → **0,8736**, E squat inchangé. Un 2e « plus facile » la semaine suivante (tendance, α = 0,6) : **0,8778**, et le créneau passe à 117,5 kg à la même semaine du bloc. Sans squat récent, rien ne change.
+  - **Règle candidate** (`RULES.straightTransfer`, désactivée) : le partage des top sets (50 % au lift, 25 % au ratio), et le mouvement de compétition en séries droites qui met à jour son e1RM. Même exemple : E squat 170,35 et ratio 0,8709. Elle touche l'e1RM : la règle d'adoption l'a laissée en option (§11.8).
+  - **Simulations** (§11.8) : avec des ratios faux de 3 à 5 %, les séries droites faites à +1,5 RPE ou plus du prévu passent de 33 % à 5 %, et l'erreur sur les variantes de 3,5 à 1,4 %. Avec des ratios justes, le ressenti ajoute un peu de bruit : 1,3 % → 1,9 % de séries à +1,5 RPE.
 
 ### 11.5 Calibration individuelle de la table RPE (avancé)
 
@@ -1042,15 +1098,31 @@ Certains athlètes font plus de reps que la moyenne à un pourcentage donné, d'
 %_athlète(n) = %_RTS( 1 + s × (n − 1) ),   s ∈ [0,7 ; 1,3]
 ```
 
-`s` est ajusté pour minimiser la dispersion des e1RM estimés sur différentes plages de reps dans une même fenêtre de 2 semaines. Il faut au moins 30 séries valides.
+Entre deux points de la table, le pourcentage est interpolé (`pct(reps, RPE, s)`). Exemple (T72) : %(5 ; 8) = 81,1 % à s = 1, 78,1 % à s = 1,2, 84,2 % à s = 0,8 ; un single à RPE 10 reste à 100 %. Bench du samedi en ACC S1 en sèche : 92,5 puis 87,5 kg à s = 1, **87,5 puis 82,5 kg** à s = 1,2, **95 puis 90 kg** à s = 0,8.
+
+**Option, désactivée par défaut (v0.6, `RULES.rpeCurve`).** Elle ne passe pas la règle d'adoption (§11.8).
+
+- **Ce qu'on mesure.** Avec la pente s0 en vigueur, un athlète dont la vraie pente est s fait ses séries à un RPE décalé de `d ≈ c + β × (n − 1)`, avec `β = 1 − s0 / s`. `c` est l'écart commun à toutes les séries, celui de l'e1RM.
+- **Estimation** (`fitRpeCurve`) : β par moindres carrés sur les écarts de ressenti des top sets et singles du mouvement de compétition (RPE implicite ou saisi − RPE prévu ; un raté compte ses reps manquées). Les écarts sont **centrés semaine par semaine** : seules comptent les différences entre créneaux d'une même semaine (un single, un 5, un 7), pas la fatigue qui monte ni l'e1RM qui bouge d'une semaine à l'autre.
+- **Conditions** : au moins 30 séries valides (reps ≤ 8, RPE prévu ≥ 6) faites avec s0, et au moins deux tailles de série dans une semaine. β doit être net : au moins 3 erreurs types, chaque semaine centrée comptant pour un degré de liberté. Alors `s = s0 / (1 − β)`, borné à [0,7 ; 1,3], réestimé toutes les 4 semaines sur les séries faites avec la nouvelle pente.
+- **Avec des RPE saisis en détail**, la pente est retrouvée exactement : 0,8, 1 ou 1,2 sur 36 séries (T72). Avec des écarts arrondis au RPE entier, comme ceux de la validation en un geste : 1,25 pour une vraie pente de 1,2.
+- **Pourquoi pas la règle de la v0.5.** Elle ajustait s pour minimiser la dispersion des e1RM sur différentes plages de reps dans une fenêtre de 2 semaines. Codée, elle envoyait le squat et le deadlift à la borne de 0,7 et dégradait le suivi de 72 %. En 2 semaines, l'e1RM bouge et la plage de reps change avec la semaine du bloc. Et un « comme prévu » confirme toujours la pente en vigueur, quelle qu'elle soit.
+- **Seulement le mouvement de compétition** : avec les variantes, l'erreur de leur ratio se mêlait à la pente (+66 % d'erreur de suivi avec des ratios faux, dans nos essais).
+- **Limites** (simulations, §11.8) :
+  - dans le template 5 jours, seul le bench a deux top sets de tailles différentes dans la semaine : la pente du squat et du deadlift n'est jamais identifiable, et elle reste à 1 ;
+  - plus d'un quart des athlètes à pente 0,8 ou 1,2 ne la voient pas apprise en un an. Entre les deux créneaux du bench (7 et 5 reps), la pente ne décale le ressenti que de 0,4 à 0,6 RPE, sous la zone morte de la validation en un geste (±0,75 RPE) ;
+  - seul un β grand passe le seuil : la première correction dépasse souvent la vraie pente, et la moitié des athlètes à s = 1,2 finissent l'année à la borne de 1,3.
+- **Audit** (contrôle `COURBE`) : s de 0,7 à 1,3 sur tous les créneaux ; charges à l'incrément, back-offs sous le top set, « plus facile » et « plus dur » qui font bouger l'e1RM dans le bon sens, pourcentages monotones, single à RPE 10 = 100 %.
 
 ### 11.6 Option VBT (vitesse de barre)
 
 Une caméra de smartphone ou un capteur peut mesurer la vitesse moyenne concentrique. L'option est désactivée par défaut, et aucun écran n'en dépend. Quand elle est activée, la vitesse **complète** le ressenti, elle ne le remplace pas :
 
-- **Tendance et fatigue.** À charge et reps comparables, un top set nettement plus lent que la moyenne des 4 dernières séances (seuil configurable) compte dans le signal F2 (§12.1). La perte de vitesse au fil des back-offs peut déclencher l'arrêt du §10.4.
+- **Tendance et fatigue** (`vbtSlow`). Un top set plus lent de 6 % ou plus que la moyenne des 4 dernières séances à charge comparable (±2,5 %, mêmes reps) compte dans le signal F2 comme un top set à +1 RPE au moins (§12.1). Exemple (T75) : 0,50 m/s pour 0,55 en moyenne, soit −9 % → plus lent ; 0,53 m/s → non. Deux top sets de bench plus lents, validés « comme prévu » → F2 au bench.
+- **Arrêt des back-offs.** Une back-off au moins 15 % plus lente que la 1re back-off arrête les suivantes (§10.4).
 - **Pas de 1RM tiré de la vitesse seule.** Les profils charge-vitesse individuels ont tendance à surestimer le 1RM (Greig et al., 2023). La validité des apps varie beaucoup : Metric VBT compte bien les reps mais mesure mal la vitesse (Trowell et al., 2024), alors que Qwik VBT a donné les meilleurs résultats dans une validation sur 20 powerlifteurs (PLOS ONE, 2024).
-- **Calibration par athlète.** La vitesse n'est interprétée qu'après quelques semaines de couples (vitesse, RPE validé) pour cet athlète et ce mouvement.
+- **Calibration par athlète** (`vbtCalibrate`). La vitesse n'est interprétée qu'après au moins 12 couples (vitesse moyenne du top set, RPE validé) sur au moins 21 jours, pour cet athlète et ce mouvement, avec des RPE qui varient d'au moins 1,5 et une vitesse qui baisse quand le RPE monte (droite `v = a + b × RPE`, b < 0). Avant, elle est enregistrée sans rien changer. Exemple (T75) : 8 couples → pas calibré ; 12 couples sur 22 jours, RPE de 7 à 8,5 → calibré, −0,05 m/s par point de RPE.
+- **Seuils** : 6 % et 15 % sont des valeurs de départ (`VBT`), à régler avec les données réelles.
 
 ### 11.7 Projections
 
@@ -1072,6 +1144,8 @@ Une caméra de smartphone ou un capteur peut mesurer la vitesse moyenne concentr
 | Règle | Erreur moyenne de suivi | Pire scénario | Décision |
 |---|---|---|---|
 | Échecs répétés : e1RM −2,5 % après 2 top sets ratés en 14 jours sur un créneau (§14) | −0,01 % | +0,08 % (baisse de forme de −5 %) | Option, désactivée. Les échecs sont rares (0,3 à 3,7 % des top sets), et après deux échecs la tendance (α = 0,6) a déjà fait baisser l'e1RM |
+| Séries droites : partage des top sets, l'e1RM du lift bouge aussi (§11.4), contre le ratio appris seul | −3,75 % | 0,0 % (aucun scénario ne se dégrade) | Option, désactivée. Gain régulier (−4,5 à −5,9 % par scénario avec ressenti, −8,4 % avec des ratios faux, rien chez les validateurs paresseux), mais sous les 10 % : une série droite compte deux fois moins qu'un top set |
+| Courbe reps-% personnelle (§11.5), sur 20 scénarios dont 4 à pente ≠ 1 | −1,44 % | +3,7 % (e1RM de départ surestimé de 6 %) | Option, désactivée. −10,1 % à pente 0,8, −7,5 % à 1,2, −3,1 % avec une pente par lift ; 0 à +3,7 % à pente 1 |
 
 - **Pics de fatigue et décision hebdomadaire (v0.6, §12.2, §12.6).**
   - **Le modèle** : un pic masque 6 % de la force, sur les trois lifts ou sur un seul. Il en reste 60 % la semaine suivante, 20 % après un deload. Il arrive dans 8 % des semaines de charge, environ 3 fois par an.
@@ -1090,6 +1164,39 @@ Une caméra de smartphone ou un capteur peut mesurer la vitesse moyenne concentr
   - **Quand tout est validé « comme prévu »**, le moteur ne voit presque que les échecs : il décide peu et l'effet est plus faible.
   - **Limite** : dans le modèle, le repos efface la fatigue, sans effet d'entraînement en plus. Ces chiffres mesurent ce que la décision évite et ce qu'elle coûte en semaines, pas un gain de force.
 
+- **Charges (v0.6, §9.3, §11.4, §11.5).** Mêmes athlètes, une année au maintien (cycles off-season, +8 %/an), 300 années par scénario, sans puis avec chaque règle. Pour les back-offs et les séries droites, l'athlète virtuel les valide aussi : ✓, ou « plus facile » ou « plus dur » quand son ressenti s'écarte d'au moins 0,75 RPE (± 0,75 RPE de bruit sur les séries droites).
+  - **Buffer de fatigue appris (§9.3)**, selon la vraie fatigue des back-offs. Il ne touche pas l'e1RM : écart de suivi inchangé (1,04 %, 1,10 % pour le validateur paresseux).
+
+    | Fatigue des back-offs | Effort réel − RPE prévu | Écart absolu au RPE prévu | Back-offs à RPE ≥ 9,5 ou ratées | Créneaux arrêtés (§10.4) |
+    |---|---|---|---|---|
+    | 0 % | −0,66 → −0,27 | 0,70 → 0,50 | 0 → 0,01 % | 0,3 → 1,9 % |
+    | 2 % (le défaut) | −0,06 → −0,04 | 0,41 → 0,45 | 0,03 → 0,03 % | 3,0 → 4,2 % |
+    | 5 % | +0,82 → +0,09 | 0,85 → 0,46 | 0,91 → 0,07 % | 31,9 → 7,0 % |
+    | 5 %, back-offs toujours validées ✓ | +1,06 → +0,98 | 1,09 → 1,02 | 3,69 → 2,91 % | 0 → 0 % |
+
+    Sans fatigue, des back-offs à leur vrai RPE s'arrêtent un peu plus souvent (1,9 % au lieu de 0,3 %) : c'est le bruit du ressenti, à RPE prévu au lieu de 0,66 en dessous. Validées toujours ✓, seuls les ratés font bouger le buffer.
+  - **Séries droites (§11.4)** : sans ressenti (v0.5) / ratio appris (défaut de la v0.6) / partage des top sets (option). Ratios faux : squat pausé 0,83, deadlift pausé 0,80, bench 2ct 0,92, au lieu de 0,87, 0,83 et 0,95.
+
+    | Scénario | Séries droites à +1,5 RPE ou plus | Erreur sur les variantes | Écart de suivi | Top sets ratés |
+    |---|---|---|---|---|
+    | Ratios justes | 1,3 / 1,9 / 1,3 % | 1,0 / 1,2 / 1,0 % | 1,04 / 1,06 / 1,00 % | 0,32 / 0,36 / 0,28 % |
+    | Ratios faux | 33,2 / 5,1 / 8,5 % | 3,5 / 1,4 / 1,7 % | 1,12 / 1,11 / 1,02 % | 0,44 / 0,43 / 0,29 % |
+    | Ratios faux, ton cas (sèche puis maintien) | 33,2 / 5,5 / 9,6 % | 3,5 / 1,5 / 1,8 % | 1,09 / 1,09 / 1,00 % | 0,50 / 0,49 / 0,32 % |
+
+    Le ratio appris corrige l'essentiel. Le partage fait un peu mieux sur le suivi et les échecs, un peu moins bien sur les séries droites, et il touche l'e1RM : il reste une option (tableau des règles ci-dessus).
+  - **Courbe reps-% personnelle (§11.5).** Pente apprise au bench en fin d'année ; celle du squat et du deadlift reste à 1 (§11.5).
+
+    | Scénario | Écart de suivi | Pente apprise au bench |
+    |---|---|---|
+    | Pente 1, rythme normal | 1,04 → 1,07 % | 1 pour 98 % des athlètes |
+    | Pente 1, e1RM de départ surestimé de 6 % (le pire) | 1,18 → 1,22 % | 1 pour 95 % |
+    | Pente 0,8 | 3,94 → 3,55 % | 0,70 à 0,83 pour 68 % (0,70 pour 20 %), 1 pour 26 % |
+    | Pente 1,2 | 3,59 → 3,32 % | 1,18 à 1,30 pour 66 % (1,30 pour 49 %), 1 pour 28 % |
+    | Pente par lift : squat 1,15, bench 0,85, deadlift 1,25 | 3,06 → 2,96 % | 0,70 à 0,83 pour 43 %, 1 pour 53 % |
+    | Pente 1,2, tout validé « comme prévu » | 1,62 → 1,62 % | 1 : aucun écart à voir |
+
+    Une première version estimait mal son incertitude : elle comptait chaque série comme un degré de liberté, alors que centrer chaque semaine en consomme un. Elle se trompait de pente chez 14 % des athlètes à pente 1 et dégradait leur suivi de 10 %. Corrigée : 2 % des athlètes, et +2 % sur le suivi.
+
 ---
 
 ## 12. Fatigue, deload réactif, volume adaptatif
@@ -1101,7 +1208,7 @@ Les signaux sont évalués chaque semaine, et en continu pour F6.
 | ID | Signal | Seuil par défaut |
 |---|---|---|
 | **F1** | Performance | e1RM lissé en baisse sur 14 j d'au moins 3 % (intermédiaire), 2,5 % (avancé) ou 2 % (élite) sur au moins 2 lifts, ou de 4 % sur un seul (§7.8). La v0.4 donnait ici 2,5 % pour tous les niveaux, en contradiction avec le §7.8 |
-| **F2** | Dérive du RPE | Moyenne (RPE réalisé − cible) des top sets de la semaine ≥ +0,75 |
+| **F2** | Dérive du RPE | Moyenne (RPE réalisé − cible) des top sets de la semaine ≥ +0,75. Avec l'option VBT (§11.6), un top set nettement plus lent compte au moins +1 |
 | **F3** | Readiness | Moyenne de R sur 7 j ≤ −0,75, soit une note de forme moyenne de 2,25 ou moins (`readiness7`, T51). Sans check-in, pas de F3 |
 | **F4** | Poids | Perte > 1 %/sem. pendant 2 semaines, ou > 1,5 % en 1 semaine |
 | **F5** | Échecs | Au moins 2 séries manquées non planifiées dans la semaine |
@@ -1601,7 +1708,7 @@ rotation:
 
 ## 16. Cas de test de référence
 
-Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14 à T18, T20 à T35 et T37 à T67 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur des modules qu'il n'implémente pas encore : tentatives en direct (T12, T13) et renforcement (T19).
+Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14 à T35 et T37 à T75 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur un module qu'il n'implémente pas encore : les tentatives en direct (T12, T13).
 
 | # | Entrée | Attendu |
 |---|---|---|
@@ -1623,7 +1730,7 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T16 | Planificateur sans compétition, déficit | ACC3 → Deload → INT3 → Deload (8 semaines), sans semaine de test |
 | T17 | Single de contrôle, squat, e1RM 170, INT en déficit, k = L (RPE prévu 8,5), 3 séries | Single @ 8 : 170 × 0,922 = 156,7 → **157,5 kg** ; e1RM du jour 170,8 → 2 back-offs de 3 @ 7,5 : 170,8 × 0,85 × 0,98 = 142,3 → **142,5 kg** |
 | T18 | Fin du cycle 1, intermédiaire, deadlift prioritaire. DL pausé du samedi en place depuis 1 cycle, progression conforme | Score 1 + 1 = 2 → rotation vers le **DL en déficit** (ratio 0,92 → 161 kg). Semaine 1 : 2 × 4 @ max(6 ; 6 − 0,5) = RPE 6 → 161 × 0,786 = 126,5 → **127,5 kg**. Les créneaux à 1 point ne changent pas |
-| T19 | Tractions en ACC (plage 6–10) : 2 séries de 10 au poids du corps, RIR 1–2 | Séance suivante : lest **+1,25 kg** |
+| T19 | Tractions lestées en ACC (plage 6–10) : 2 séries de 10 au poids du corps, RIR 1–2 | Séance suivante : lest **+1,25 kg**, reps visées ramenées à 6 |
 | T20 | Bloc ACC3 en déficit standard : score de fatigue 0 sur les 3 semaines, dérive du RPE ≤ 0, readiness ≥ 0, aucun e1RM en baisse | Deload repoussé : **ACC4** (S3 répétée à RPE 8,5), cycle de 9 semaines, valide. 4 semaines de charge, le maximum d'INV-08 en déficit. **Refusé** en déficit agressif, avec un signal de fatigue, une dérive positive, une readiness négative, un e1RM en baisse, une 2e fois dans le cycle, ou en prépa de compétition. Au maintien : ACC5 ne devient pas ACC6 (INV-08), mais INT4 devient **INT5**, le single de contrôle restant la dernière semaine. La v0.4 écrivait « e1RM ≥ attendu », en contradiction avec le §7.7 |
 | T21 | Squat Lourd, ACC S1 en maintien, E = 170 : top set 5 @ 7 à 132,5 kg, back-offs 3 × 5 @ 6. Validation « comme prévu » | e1RM du jour 132,5 / 0,786 = 168,6 → back-offs **3 × 5 à 125 kg** ; E reste **170** (prédiction confirmée) |
 | T22 | Même top set, « plus facile » | RPE 6 → e1RM du jour 132,5 / 0,762 = 173,9 → back-offs 173,9 × 0,762 × 0,98 = 129,9 → **3 × 5 à 130 kg** ; E = 170 + 0,4 × 3,9 = **171,6** |
@@ -1672,6 +1779,14 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T65 | Manque de temps, ACC S1 en sèche, deadlift prioritaire : séances de 43,5 / 27 / 37 / 25 / 49 min | Samedi en 45 min : 1 série de DL pausé et 1 back-off de bench en moins (**43,5 min**) ; en 30 min : top sets du squat et du bench seuls (**24 min**) ; en 20 min : ne tient pas. Lundi en 35 min : leg curl, rowing, puis une back-off de bench. Mardi en 20 min : oiseau, élévations latérales, curl marteau (**18 min**) |
 | T66 | Semaine perdue, absence | ACC S2 perdue → semaine insérée, puis reprise ; ACC S3 → deload avancé ; INT S3 → single de contrôle gardé, après la reprise ; squat 170 × 0,97 = **164,9**. 2 semaines d'absence en INT S2 → INT relancée à sa S1, bilan traité comme un premier, e1RM × 0,95. Prépa de 16 semaines : 3 semaines d'absence en TRANS S2 → re-planifiée, toujours 16 semaines ; 2 semaines en RÉAL S2 → **peak express** |
 | T67 | Compétition annoncée en ACC S3 d'un cycle en sèche, dans 3, 6 ou 12 semaines | **RÉAL1 → Affût. → Compét** (peak express) ; **INT2 → RÉAL2 → Affût. → Compét** ; **Deload → TRANS3 → Deload → INT3 → RÉAL2 → Affût. → Compét** (deload d'abord : INV-08). Plans valides |
+| T68 | Échauffements, ACC S1 en sèche (§9.6) | Squat 135 kg : barre × 8, 55 × 5, 75 × 3, 95 × 2, 107,5 × 1, **122,5 × 1** (témoin). Deadlift 140 kg : **60** × 5, 77,5 × 3, 97,5 × 2, 112,5 × 1, 125 × 1. DL pausé 115 kg : 60 × 5, 80 × 2, 92,5 × 1, 102,5 × 1. Single de contrôle 157,5 kg : … 142,5 × 1 (témoin), **150 × 1** (95 %) ; squat déjà échauffé : dès **87,5 × 3**. Bench 50 kg : barre, 27,5, 35, 40, 45. Mock : …, 137,5 (témoin), 145. Plans valides (INV-03) |
+| T69 | Incrément de 1 kg au bench, 2,5 kg ailleurs (§9.5) | Bench du samedi **92 puis 87 kg** ; 2ct du jeudi **86 kg** ; ouverture **103 kg** ; squat inchangé (135, 127,5) ; échauffement du bench 20, 37, 51, 64, 74, 83 kg ; plans valides. Un incrément par lift demandé sans lift : erreur |
+| T70 | Back-offs 2 × 5 @ 6,5 à 127,5 kg, squat du samedi (§9.3) | « Plus dur » à chaque séance : buffer **3, 4, 5, 6, 6 %** ; « à la limite » : **4 %** ; ✓ : 2 % ; back-off à −10 % fixe (règle 3) : 2 % ; « plus facile » deux fois depuis 1 % : **0** ; back-offs **127,5 / 125 / 122,5 kg** à 2, 4 et 6 % ; bench inchangé (92,5 puis 87,5) |
+| T71 | Squat pausé 2 × 4 @ 6 à 115 kg, « plus facile », squat mesuré 4 jours plus tôt (§11.4) | Écart 0,6 kg : ratio 0,87 → **0,8736**, E squat **170** ; sans squat récent : rien ; 2e « plus facile » : α 0,6, ratio **0,8778**, créneau à **117,5 kg** à la même semaine du bloc ; partage (option) : E squat 170,35, ratio 0,8709 ; « comme prévu » : rien |
+| T72 | Courbe reps-% (§11.5) | %(5 ; 8) = 81,1 / **78,1** / **84,2 %** à s = 1 / 1,2 / 0,8 ; %(1 ; 10) = 100 % à s = 1,3. 36 séries saisies (7 @ 7, 5 @ 7,5, 3 @ 8 par semaine) : s = **0,8 / 1 / 1,2** retrouvé (β = −0,25 / 0 / 0,167) ; 20 séries : rien ; écarts arrondis au RPE entier : 1,25. Bench du samedi : **87,5 puis 82,5 kg** à s = 1,2, **95 puis 90 kg** à 0,8. Option désactivée |
+| T73 | Double progression (§9.7) | Rowing haltères 24 kg, ACC (10–12), ✓ : 10, 11, 12 reps, puis **26 kg** et 10 ; 12 et 9 reps → **22 kg** et 10 ; triceps poulie cran 8, 15 reps ✓ → **cran 9** et 12 reps ; en INT : 12 visées ; deload : rien ne change |
+| T74 | Tractions sans lest (§9.7) | 10 ✓ → plage **6–11**, puis 6–12, puis **tempo** en 6–10 ; en INT : 6–10 (5–8 avec lest) ; deload : 5 reps ; 4 et 3 reps → **4** visées ; tempo à 5 et 4 reps → retour aux tractions, 10 visées |
+| T75 | VBT (§11.6) | 8 couples : pas calibré ; 12 couples sur 22 jours, RPE 7 à 8,5 : **calibré** (−0,05 m/s par RPE). Top set à 0,50 m/s pour 0,55 : **−9 %, plus lent** ; 0,53 : non ; sans calibration : non. 2 top sets de bench plus lents, « comme prévu » : **F2 au bench**. Back-off 16 % plus lente : **arrêt** ; sans calibration : on continue |
 
 ---
 

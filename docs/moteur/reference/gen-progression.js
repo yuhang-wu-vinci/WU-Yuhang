@@ -297,9 +297,10 @@ w('|---|---|---|');
 const INV = {
   'INV-01': 'Principal : 2 à 4 séries top set compris, y compris après chaque bouton de validation',
   'INV-02': 'Renforcement : 3 séries au plus',
+  'INV-03': 'Échauffements générés : sous la 1re série de travail, croissants, à l\'incrément du lift',
   'INV-04': 'Rien de prescrit au-delà de RPE 9',
   'INV-05': 'Back-off sous le top set, quel que soit le bouton tapé',
-  'INV-06': 'Charges multiples de l\'incrément',
+  'INV-06': 'Charges multiples de l\'incrément de leur lift',
   'INV-07': 'Jamais deux Lourds du même lift, ni squat et deadlift Lourds, le même jour',
   'INV-08': 'Deload au plus tard après 4 (sèche), 5 (maintien) ou 6 (surplus) semaines de charge',
   'INV-09': 'RPE d\'un créneau : +0,5 au plus d\'une semaine à l\'autre',
@@ -312,8 +313,6 @@ Object.keys(INV).forEach((id) => {
   const e = audit.errors[id];
   w(`| ${id} | ${INV[id]} | ${e ? `**ÉCHEC** × ${e.count}` : 'OK'} |`);
 });
-w();
-w('INV-03 (échauffements) n\'est pas vérifié : le moteur de référence ne génère pas encore les échauffements.');
 w();
 w('| Contrôle | Ce qui est vérifié | Cas | Résultat |');
 w('|---|---|---|---|');
