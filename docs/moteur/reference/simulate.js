@@ -38,7 +38,9 @@ const ENGINES = {
   v05: { gap: true, ratios: true, firstReview: true },
   v04: { gap: false, ratios: false, firstReview: false, legacyOutlier: true },
 };
-const VARIANTS = Object.keys(P.EXERCISES).filter((id) => P.EXERCISES[id].lift !== id);
+// Variantes suivies par les mesures « fin » : celles de la v0.5 (la v0.6 ajoute au moteur les autres variantes du §5.3,
+// qui ne sont pas dans les templates : les inclure changerait les chiffres sans rien mesurer de plus)
+const VARIANTS = ['squat_hb', 'squat_paused', 'bench_2ct', 'dl_paused', 'dl_deficit'];
 const EARLY_WEEKS = 6;       // « début » : les 6 premières semaines de charge
 const TOO_EASY = -1;         // semaine trop facile : RPE réel moyen des top sets au moins 1 sous le prévu
 
@@ -53,7 +55,8 @@ function yearPlan(phases) {
 
 // o : { plan, E0, truth: { factor (S0 = E0 × factor), rate: taux annuel par phase { deficit, maintenance, surplus },
 //       ratios: vrais ratios des variantes { exId: ratio } (sinon ceux du moteur) },
-//       honest, engine: 'v05' | 'v04', newAthlete, seed, tpl, fatigue, dayNoise, rpeNoise, step: { week, size } }
+//       honest, engine: 'v05' | 'v04', newAthlete, seed, tpl, fatigue, dayNoise, rpeNoise, step: { week, size },
+//       rule: règles candidates de la v0.6 { failCut } (§11.8) }
 function simulate(o) {
   const r = rng(o.seed);
   const eng = ENGINES[o.engine || 'v05'];
@@ -127,7 +130,7 @@ function simulate(o) {
         const kind = wk.calib ? 'calib' : t.kind === 'single' ? 'control' : 'standard';
         // v0.4 : pas de données récentes sur le lift → la variante est toujours transférée à 50 % sur le lift
         const stIn = eng.ratios ? st : Object.assign({}, st, { lastComp: {} });
-        st = P.applyTopSet(stIn, { exId: it.exId, line: t, status, repsDone, gap, kind, day, legacyOutlier: !!eng.legacyOutlier }).st;
+        st = P.applyTopSet(stIn, { exId: it.exId, role: it.role, line: t, status, repsDone, gap, kind, day, legacyOutlier: !!eng.legacyOutlier, failCut: !!(o.rule && o.rule.failCut) }).st;
         if (status === 'easier' || status === 'harder') feedback[l]++;
       });
     }
@@ -250,6 +253,25 @@ function weightNoise(N, opts) {
   });
 }
 
+// ---------- v0.6 · Règles candidates qui touchent l'e1RM (plan v0.6) : adoptée par défaut seulement si l'erreur moyenne de
+// suivi (|e1RM du moteur / capacité − 1|, moyenne des scénarios) baisse d'au moins 10 % et si aucun scénario ne se dégrade
+// de plus de 5 %, validateurs paresseux compris. Mêmes athlètes, mêmes graines que la v0.5.
+const ADOPT = { gain: 0.10, worst: 0.05 };
+const RULES_TESTED = [
+  { id: 'failCut', label: 'Échecs répétés : 2 top sets ratés en 14 jours sur un créneau → e1RM −2,5 % (§14)', rule: { failCut: true } },
+];
+function compareRule(rule, N) {
+  const rows = SCENARIOS.map((sc) => {
+    const base = Object.assign({ E0 }, sc.o);
+    const a = runScenario(base, N), b = runScenario(Object.assign({}, base, { rule }), N);
+    return { id: sc.id, label: sc.label, base: a.absTrackErr, rule: b.absTrackErr, change: b.absTrackErr / a.absTrackErr - 1, a, b };
+  });
+  const mean = (k) => rows.reduce((x, r) => x + r[k], 0) / rows.length;
+  const gain = 1 - mean('rule') / mean('base');
+  const worst = rows.reduce((x, r) => (r.change > x.change ? r : x), rows[0]);
+  return { rows, gain, worst, adopt: gain >= ADOPT.gain && worst.change <= ADOPT.worst };
+}
+
 function runAll(N) {
   return SCENARIOS.map((sc) => {
     const base = Object.assign({ E0 }, sc.o);
@@ -268,8 +290,14 @@ if (require.main === module) {
       (v.reconvergedMedian != null ? `, recalage en ${v.reconvergedMedian} sem.` : '');
     console.log(`${s.id} ${s.label} (${s.weeks} sem.)\n   ${line('v0.5', s.v05)}\n   ${line('v0.4', s.v04)}`);
   });
+  console.log('\nv0.6 · Règles candidates (adoptée si l\'erreur moyenne de suivi baisse d\'au moins 10 % et qu\'aucun scénario ne se dégrade de plus de 5 %)');
+  RULES_TESTED.forEach((t) => {
+    const c = compareRule(t.rule, N);
+    console.log(`   ${t.label} : erreur moyenne ${c.gain >= 0 ? '−' : '+'}${pc(Math.abs(c.gain))}, pire scénario ${c.worst.id} ${c.worst.change >= 0 ? '+' : '−'}${pc(Math.abs(c.worst.change))} → ${c.adopt ? 'ADOPTÉE' : 'option'}`);
+    c.rows.forEach((r) => console.log(`      ${r.id} : |suivi| ${pc(r.base)} → ${pc(r.rule)} (${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)} %), raté ${pc(r.a.failed)} → ${pc(r.b.failed)}`));
+  });
   console.log('\nv0.6 · Bruit des pesées : part des semaines classées « sèche agressive » (> 0,75 %/sem.) et F4');
   weightNoise(4000).forEach((x) => console.log(`   vitesse réelle ${(x.rate * 100).toFixed(2)} %/sem. : agressive sur 1 semaine ${pc(x.oneWeek)}, sur 2 semaines ${pc(x.twoWeeks)}, F4 ${pc(x.F4)}`));
   console.log(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
 }
-module.exports = { simulate, runScenario, runAll, yearPlan, SCENARIOS, ENGINES, E0, OFF_RATIOS, USER_RATE, EARLY_WEEKS, TOO_EASY, repsMax, rng, gauss, weightNoise, WEIGHT_RATES };
+module.exports = { simulate, runScenario, runAll, yearPlan, SCENARIOS, ENGINES, E0, OFF_RATIOS, USER_RATE, EARLY_WEEKS, TOO_EASY, repsMax, rng, gauss, weightNoise, WEIGHT_RATES, ADOPT, RULES_TESTED, compareRule };

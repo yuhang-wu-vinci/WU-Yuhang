@@ -402,6 +402,132 @@ function runAudit() {
     check('SECHE-AGRESSIVE', 'Déficit agressif mesuré : activé à n\'importe quelle semaine, levé au début d\'un bloc, jamais plus de +0,5 RPE d\'une semaine à l\'autre (INV-09)', n, f, ex);
   }
 
+  // ---------- 15. v0.6 · Séance du jour (§10.1 à §10.4, §12.4) : notes × séries témoins × douleurs, à chaque séance de
+  // chaque plan. Règles dures (INV-01, 03, 04, 05, 06, 07), zones ordonnées, bonus seulement là où ils sont permis,
+  // « plus dur » = Orange, douleur : RPE ≤ 7, jamais plus de séries, substitut disponible avec le matériel déclaré.
+  {
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; };
+    const E = PROFILES[1].E, opt = { inc: 2.5, buffer: 0.02, delta: 1 };
+    const NOTES = [1, 2, null, 5];           // Rouge, Orange, sans check-in (Normal), Vert +
+    const FEELS = [null, 'easier', 'harder'];
+    const PAINS = [null,
+      P.painUpdate({}, { zone: 'shoulder', score: 5, exId: 'bench', day: -1 }).state,
+      P.painUpdate({}, { zone: 'low_back', score: 6, exId: 'deadlift', day: -1 }).state,
+      P.painUpdate({}, { zone: 'knee', score: 5, exId: 'squat', day: -1 }).state,
+      { knee: { active: false, lifts: ['squat'], resolved: 0, low: 0, streak: 0 } }];   // retour par paliers
+    const isRpeItem = (it) => it.lines[0] && it.lines[0].rpe != null && ['top', 'single', 'straight'].indexOf(it.lines[0].kind) >= 0;
+    const topLoad = (it) => (isRpeItem(it) ? it.lines[0].load : null);
+    const total = (it) => it.lines.reduce((a, l) => a + l.n, 0);
+    const same = (a, b) => JSON.stringify(a.map((it) => [it.exId, it.lines])) === JSON.stringify(b.map((it) => [it.exId, it.lines]));
+    GOALS.forEach((goal) => PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => (phase === 'deficit' ? [false, true] : [false]).forEach((aggressive) => {
+      const plan = P.buildPlan({ goal, phase, level });
+      const mods = { aggressive };
+      for (let w = 0; w < plan.length; w++) {
+        const wk = plan[w], open = P.isLoadingWeek(wk);
+        PAINS.forEach((pain, pi) => {
+          const base = { plan, w, tpl, phase, E, opt, mods, pain };
+          const week = P.weekSessions(base);
+          const noPain = pi ? P.weekSessions(Object.assign({}, base, { pain: null })) : week;
+          week.forEach((ses, si) => {
+            if (ses.special) return;
+            const tag = `${goal} ${phase}${aggressive ? ' agressif' : ''} ${level} ${tpl} j S${w + 1} ${ses.day} douleur ${pi}`;
+            const res = {};
+            NOTES.forEach((note) => FEELS.forEach((feel) => {
+              const witness = {}; if (feel) ses.items.forEach((it) => { witness[it.exId] = feel; });
+              const s = P.sessionToday(Object.assign({}, base, { day: ses.day, checkin: note == null ? null : { note }, witness }));
+              res[note + '|' + feel] = s;
+              n++;
+              const heavy = {};
+              s.items.forEach((it, ii) => {
+                const t = `${tag} note ${note} témoin ${feel} ${it.exId}`;
+                if (isRpeItem(it)) {
+                  if (total(it) < 2 || total(it) > 4) fail(`${t} : ${total(it)} séries (INV-01)`);
+                  if (it.lines[1] && it.lines[1].load >= it.lines[0].load) fail(`${t} : back-off ≥ top set (INV-05)`);
+                  if (it.lines[0].kind !== 'straight' && P.witnessSet(it.lines[0], opt).load >= it.lines[0].load) fail(`${t} : série témoin ≥ top set (INV-03)`);
+                }
+                it.lines.forEach((l) => {
+                  if (l.rpe != null && (l.rpe > 9 || l.rpe < 6)) fail(`${t} : RPE ${l.rpe} (INV-04)`);
+                  if (Math.abs(l.load / 2.5 - Math.round(l.load / 2.5)) > 1e-6) fail(`${t} : charge ${l.load} (INV-06)`);
+                });
+                if (it.role === 'heavy') heavy[it.lift] = (heavy[it.lift] || 0) + 1;
+                const nb = noPain[si].items[ii];
+                if (it.lift !== nb.lift || it.role !== nb.role) fail(`${t} : lift ou rôle changé`);
+                if (pi && pi < 4 && pain[Object.keys(pain)[0]].lifts.indexOf(it.lift) >= 0 && isRpeItem(it)) {
+                  if (it.lines.some((l) => l.rpe > 7)) fail(`${t} : RPE > 7 avec une douleur active`);
+                  if (total(it) > total(nb)) fail(`${t} : plus de séries avec une douleur`);
+                }
+                if (it.exId !== nb.exId && ((P.EXERCISES[it.exId].needs || []).length || ['mock', 'opener', 'pct'].indexOf(it.lines[0].kind) >= 0)) fail(`${t} : substitut indisponible ou sur une ouverture`);
+              });
+              if (!wk.peak && (heavy.squat > 1 || heavy.bench > 1 || heavy.deadlift > 1 || (heavy.squat && heavy.deadlift))) fail(`${tag} : INV-07`);
+              s.acc.forEach((a) => { if (a.sets < 1 || a.sets > 3) fail(`${tag} : renforcement à ${a.sets} séries (INV-02)`); });
+              if (s.swap) {
+                const j = week.findIndex((x) => x.day === s.swap.day);
+                if (note !== 1 || j <= si || P.heaviness(week[j]) >= P.heaviness(ses)) fail(`${tag} : échange vers ${s.swap.day}`);
+              }
+            }));
+            // Sans check-in ni série témoin : la séance de la semaine, à l'identique
+            if (!same(res['null|null'].items, ses.items)) fail(`${tag} : séance du jour ≠ séance de la semaine`);
+            ses.items.forEach((it, ii) => {
+              if (!isRpeItem(it)) return;
+              const top = (k) => topLoad(res[k].items[ii]);
+              // Zones ordonnées : Rouge ≤ Orange ≤ Normal ≤ Vert +
+              if (!(top('1|null') <= top('2|null') && top('2|null') <= top('null|null') && top('null|null') <= top('5|null'))) fail(`${tag} ${it.exId} : zones non ordonnées`);
+              // « Plus dur » : effets Orange (Rouge si la note donne Rouge) ; « plus facile » : au moins Normal, bonus ≤ 2,5 %
+              if (!same([res['5|harder'].items[ii]], [res['2|null'].items[ii]]) || !same([res['1|harder'].items[ii]], [res['1|null'].items[ii]])) fail(`${tag} ${it.exId} : « plus dur » ≠ Orange`);
+              const e0 = top('null|null'), e1 = top('2|easier');
+              if (!(e1 >= e0 && e1 <= P.roundLoad(e0 * 1.025, 2.5) + 1e-9) || !same([res['2|easier'].items[ii]], [res['null|easier'].items[ii]])) fail(`${tag} ${it.exId} : « plus facile » hors de +0 à +2,5 %`);
+              // Pas de bonus hors ACC, TRANS, INT, ni en déficit agressif pour Vert +
+              if (!open && (top('5|null') !== e0 || e1 !== e0)) fail(`${tag} ${it.exId} : bonus hors d'un bloc de charge`);
+              if (aggressive && top('5|null') !== e0) fail(`${tag} ${it.exId} : Vert + en déficit agressif`);
+            });
+          });
+        });
+      }
+    })))));
+    check('SEANCE-DU-JOUR', 'Séance du jour : notes × séries témoins × douleurs sur toutes les séances ; INV-01 à 07, zones ordonnées, bonus seulement en ACC, TRANS et INT, « plus dur » = Orange, douleur : RPE ≤ 7 et jamais plus de séries', n, f, ex);
+  }
+
+  // ---------- 16. v0.6 · Retour après une douleur (§12.4) et plafond technique (v0.6) : posés à n'importe quelle semaine,
+  // jamais plus de +0,5 RPE d'une semaine à l'autre sur un même créneau (INV-09), hors changement de bloc
+  {
+    let n = 0, f = 0, ex = null;
+    const E = PROFILES[1].E;
+    const rise = (weeks, plan, tag) => {
+      for (let w = 1; w < plan.length; w++) {
+        const A = plan[w - 1], B = plan[w];
+        if (!P.isLoadingWeek(A) || !P.isLoadingWeek(B) || A.block !== B.block || B.k === 1) continue;
+        weeks[w].forEach((s, si) => s.items.forEach((it, ii) => {
+          const prevIt = weeks[w - 1][si].items[ii];
+          if (!prevIt || !prevIt.lines[0] || prevIt.lines[0].rpe == null || it.lines[0].rpe == null) return;
+          n++;
+          if (it.lines[0].rpe - prevIt.lines[0].rpe > 0.5 + 1e-9) { f++; if (!ex) ex = `${tag} : S${w + 1} ${s.day} ${it.exId} RPE ${prevIt.lines[0].rpe} → ${it.lines[0].rpe}`; }
+        }));
+      }
+    };
+    PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => {
+      const plan = P.buildPlan({ goal: 'offseason', phase, level });
+      for (let a = 0; a < plan.length; a++) {
+        // Douleur active de la semaine a à la semaine b, résolue le jour 7b + d (retour par paliers)
+        for (let b = a + 1; b <= Math.min(plan.length, a + 3); b++) [0, 3].forEach((d) => Object.keys(P.PAIN_ZONES).forEach((zone) => {
+          const state = { [zone]: { active: false, lifts: P.PAIN_ZONES[zone].lifts.slice(), exId: P.PAIN_ZONES[zone].lifts[0], resolved: 7 * b + d, low: 0, streak: 0 } };
+          const weeks = plan.map((wk, w) => {
+            const st = w < a ? {} : 7 * w + 6 < 7 * b + d ? { [zone]: Object.assign({}, state[zone], { active: true, resolved: null }) } : state;
+            return P.weekSessions({ plan, w, tpl, phase, E, pain: st });
+          });
+          rise(weeks, plan, `${phase} ${level} ${tpl} j, douleur ${zone} S${a + 1} → jour ${7 * b + d}`);
+        }));
+        // Plafond technique posé à la semaine a sur un lift, levé au début du bloc suivant
+        P.LIFTS.forEach((lift) => {
+          const on = plan.map((wk, w) => w >= a && !(w > a && plan.slice(a + 1, w + 1).some((x) => P.isLoadingWeek(x) && x.k === 1)));
+          const weeks = plan.map((wk, w) => P.weekSessions({ plan, w, tpl, phase, E, mods: { techCap: on[w] ? { [lift]: true } : {} } }));
+          rise(weeks, plan, `${phase} ${level} ${tpl} j, technique ${lift} dès S${a + 1}`);
+        });
+      }
+    })));
+    check('RETOURS', 'Retour après une douleur (paliers de +0,5) et plafond technique (levé au début d\'un bloc) : jamais plus de +0,5 RPE d\'une semaine à l\'autre (INV-09)', n, f, ex);
+  }
+
   out.ms = Date.now() - t0;
   out.hardErrors = Object.values(out.errors).reduce((a, b) => a + b.count, 0) + out.checks.reduce((a, c) => a + c.failures, 0);
   return out;

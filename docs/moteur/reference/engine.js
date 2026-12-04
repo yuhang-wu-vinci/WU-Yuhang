@@ -12,8 +12,10 @@
 // v0.6, lot 1 : tendance du poids, déficit agressif mesuré et signal F4 (§8.2, §8.3), projection de pesée et score
 // IPF GL (§8.4), changement de phase par l'athlète seulement, vague figée et lissage réactif (§8.5), calendrier :
 // deloads déplacés, semaines chargées, semaines sans salle (§7.10, §14).
-// Pas encore implémenté : readiness et proposition de la série témoin (§10.1, §10.2 ; une charge changée est bien
-// comptée, §11.3), actions de la décision hebdomadaire et deload réactif (§12.2), rotation des variantes (§5.6),
+// v0.6, lot 2 : check-in en un geste et séance du jour, série témoin, échange de séance en zone Rouge (§10.1, §10.2),
+// règles d'arrêt des back-offs (§10.4), technique dégradée (§10.6), douleur, substitution selon le matériel et retour
+// par paliers (§12.4), variantes du §5.3 avec leur matériel.
+// Pas encore implémenté : actions de la décision hebdomadaire et deload réactif (§12.2), rotation des variantes (§5.6),
 // échauffements (§9.6), buffer de fatigue appris (§9.3), tentatives en direct (§13.3), double progression du
 // renforcement (§9.7), incrément par lift.
 (function (root, factory) {
@@ -64,6 +66,17 @@
     deadlift: { name: 'Deadlift compétition', lift: 'deadlift', ratio: 1 },
     dl_paused: { name: 'Deadlift pausé (sous les genoux)', lift: 'deadlift', ratio: 0.83, range: [0.78, 0.87] },
     dl_deficit: { name: 'Deadlift en déficit', lift: 'deadlift', ratio: 0.92, range: [0.88, 0.95] },
+    // v0.6 : les autres variantes du §5.3, pour la substitution en cas de douleur (§12.4) et les pools de rotation (§5.6).
+    // needs : matériel requis en plus de la barre, des disques, du rack et du banc (profil, §4.1)
+    squat_paused3: { name: 'Squat pausé 3 s', lift: 'squat', ratio: 0.84, range: [0.80, 0.88] },
+    squat_tempo: { name: 'Squat tempo 3-0-0', lift: 'squat', ratio: 0.82, range: [0.78, 0.86] },
+    squat_ssb: { name: 'Squat safety bar (SSB)', lift: 'squat', ratio: 0.85, range: [0.80, 0.90], needs: ['ssb'] },
+    front_squat: { name: 'Front squat', lift: 'squat', ratio: 0.78, range: [0.72, 0.82] },
+    bench_3ct: { name: 'Bench 3ct (pause 3 s)', lift: 'bench', ratio: 0.93, range: [0.90, 0.95] },
+    bench_larsen: { name: 'Larsen press', lift: 'bench', ratio: 0.93, range: [0.90, 0.96] },
+    bench_close: { name: 'Bench prise serrée', lift: 'bench', ratio: 0.93, range: [0.88, 0.97] },
+    bench_spoto: { name: 'Spoto press', lift: 'bench', ratio: 0.92, range: [0.88, 0.95] },
+    dl_blocks: { name: 'Deadlift sur blocs (sous les genoux)', lift: 'deadlift', ratio: 1.05, range: [1.00, 1.12], needs: ['blocks'] },
   };
   // Ratio en vigueur d'un exercice : appris (§11.4) s'il existe, sinon a priori
   function ratioOf(exId, ratios) {
@@ -150,7 +163,8 @@
   const DAY_INDEX = { Lun: 0, Mar: 1, Mer: 2, Jeu: 3, Ven: 4, Sam: 5, Dim: 6 };
 
   // ---------- Modulateurs de séries et de RPE (§7.4) : lift prioritaire, déficit agressif, volume adaptatif
-  // mods = { priorityLift, aggressive, volumeOffset: { lift: −1 | 0 | 1 }, rpeBonus: { lift: 0 | 0,5 } }
+  // mods = { priorityLift, aggressive, volumeOffset: { lift: −1 | 0 | 1 }, rpeBonus: { lift: 0 | 0,5 },
+  //          techCap: { lift: true } (technique dégradée, v0.6 : RPE max −0,5) }
   // Le volume adaptatif agit sur les créneaux Volume et Modéré du lift ; un lift qui n'en a pas (le deadlift dans
   // les trois templates) le reçoit sur ses créneaux Technique. Jamais sur le Lourd.
   function adaptiveRoles(tplId) {
@@ -172,6 +186,7 @@
       offset: (mods.volumeOffset && mods.volumeOffset[lift]) || 0,
       offsetRoles: mods.offsetRoles ? mods.offsetRoles[lift] : ['volume', 'medium'],
       rpeBonus: (mods.rpeBonus && mods.rpeBonus[lift]) || 0,
+      techCap: !!(mods.techCap && mods.techCap[lift]),
     };
   }
   function isModulated(block) { return block === 'ACC' || block === 'TRANS' || block === 'INT'; }
@@ -196,6 +211,7 @@
     let x = BLOCKS[block].rpeMax[PI[wavePhase]];
     if (m && m.aggressive) x -= 0.5;                 // déficit agressif (§8.2)
     if (m && m.rpeBonus) x += m.rpeBonus;            // déficit sous l'attendu (§12.3)
+    if (m && m.techCap) x -= 0.5;                    // technique dégradée (v0.6)
     return Math.min(9, x);                           // INV-04
   }
   function rpeFor(role, block, k, L, wavePhase, m) {
@@ -501,9 +517,13 @@
   }
 
   // ---------- Génération d'une semaine
-  // o : { plan, w, tpl, phase, E, opt, mods, ratios (ratios appris des variantes, §11.4) }
+  // o : { plan, w, tpl, phase, E, opt, mods, ratios (ratios appris des variantes, §11.4),
+  //       pain (état de douleur, §12.4, v0.6) } ; opt.equipment : matériel en plus de la barre (v0.6)
+  function optionsOf(o) {
+    return Object.assign({ inc: 2.5, buffer: 0.02, delta: 1 }, o.opt || {}, o.ratios ? { ratios: o.ratios } : {});
+  }
   function weekSessions(o) {
-    const opt = Object.assign({ inc: 2.5, buffer: 0.02, delta: 1 }, o.opt || {}, o.ratios ? { ratios: o.ratios } : {});
+    const opt = optionsOf(o);
     let wk = o.plan[o.w];
     const tpl = TEMPLATES[o.tpl];
     // Semaine sans salle (§7.10, §14) : aucune séance
@@ -512,6 +532,17 @@
     if (wk.busy && isLoadingWeek(wk)) wk = Object.assign({}, wk, { floorSets: true });
     const mods = Object.assign({}, o.mods || {}, { offsetRoles: adaptiveRoles(o.tpl) });
     mods.priorityRole = priorityRoleFor(o.tpl, wk.block, o.phase, mods);
+    // Douleur (§12.4, v0.6) : mouvement douloureux remplacé, RPE plafonné et −1 série sur les lifts de la zone
+    const capsAt = function (dayName) { return o.pain ? painCaps(o.pain, 7 * o.w + DAY_INDEX[dayName], opt.equipment) : null; };
+    const subOf = function (caps, exId) { const c = caps && caps.lifts[EXERCISES[exId].lift]; return (c && c.subs[exId]) || exId; };
+    const painItem = function (item, caps) {
+      const c = caps && caps.lifts[item.lift];
+      if (!c || (c.cap >= 9 && !c.minus)) return item;
+      return Object.assign({}, reshapeItem(item, { cap: c.cap, minus: c.minus }, e1rmOf(item.exId, o.E, opt.ratios), opt), { pain: true });
+    };
+    const painAcc = function (a, caps) {
+      return caps && caps.acc[a.accId] ? Object.assign({}, a, { sets: Math.max(1, a.sets - 1), rir: '3–4', pain: true }) : a;
+    };
     if (wk.peak) {
       const sched = PEAK[o.tpl][wk.peak];
       const weeksBefore = PEAK_WEEKS_BEFORE[wk.peak];
@@ -520,21 +551,30 @@
         const dayOffset = 7 * weeksBefore + DAY_OFFSET[d];
         const s = sched[d];
         if (s === 'rest' || s === 'meet') return { day: d, j: dayOffset, special: s, items: [], acc: [] };
-        const items = s.map(function (en) { return peakSlot(en, wk.peak, o.phase, o.E, opt); });
+        const caps = capsAt(d);
+        const items = s.map(function (en) {
+          // Le mock, les ouvertures et les % de l'ouverture restent sur le mouvement de compétition
+          const sub = ['mock', 'opener', 'pctop'].indexOf(en[2]) >= 0 ? en[0] : subOf(caps, en[0]);
+          const it = peakSlot(sub === en[0] ? en : [sub].concat(en.slice(1)), wk.peak, o.phase, o.E, opt);
+          return painItem(sub === en[0] ? it : Object.assign(it, { replaces: en[0] }), caps);
+        });
         const tday = tpl.days.find(function (x) { return x.day === d; });
         const isMock = items.some(function (it) { return it.role === 'mock'; });
         const acc = (tday && !isMock && wk.peak !== 'COMP')
-          ? tday.acc.map(function (a) { return accessoryFor(a, wk, o.phase, dayOffset, mods); }).filter(Boolean) : [];
+          ? tday.acc.map(function (a) { return accessoryFor(a, wk, o.phase, dayOffset, mods); }).filter(Boolean).map(function (a) { return painAcc(a, caps); }) : [];
         return { day: d, j: dayOffset, items: items, acc: acc };
       });
     }
     return tpl.days.map(function (d) {
+      const caps = capsAt(d.day);
       const items = d.slots.map(function (sl) {
-        const exId = sl[0], role = sl[1];
+        const exId = subOf(caps, sl[0]), role = sl[1];
         const lines = wk.block === 'DELOAD' ? deloadSlot(exId, role, wk, o.phase, o.E, opt, mods) : loadingSlot(exId, role, wk, o.phase, o.E, opt, mods);
-        return { exId: exId, name: EXERCISES[exId].name, lift: EXERCISES[exId].lift, role: role, lines: lines };
+        const it = { exId: exId, name: EXERCISES[exId].name, lift: EXERCISES[exId].lift, role: role, lines: lines };
+        if (exId !== sl[0]) it.replaces = sl[0];
+        return painItem(it, caps);
       });
-      const acc = d.acc.map(function (a) { return accessoryFor(a, wk, o.phase, 99, mods); }).filter(Boolean);
+      const acc = d.acc.map(function (a) { return accessoryFor(a, wk, o.phase, 99, mods); }).filter(Boolean).map(function (a) { return painAcc(a, caps); });
       return { day: d.day, items: items, acc: acc };
     });
   }
@@ -613,7 +653,8 @@
   // tout mettre sur le ratio privait l'e1RM du lift de 2 top sets sur 3 et le suivait moins bien ; ne rien mettre sur
   // le ratio (v0.4) laissait un ratio faux tirer l'e1RM du lift à chaque séance.
   // st : { E: { lift }, ratios: { exId }, prev: { lift: dernier statut }, lastComp: { lift: jour } }
-  // v : { exId, line, status, repsDone, gap, kind: 'standard' | 'control' | 'calib', day, loadChanged, legacyOutlier }
+  // v : { exId, line, status, repsDone, gap, kind: 'standard' | 'control' | 'calib', day, loadChanged, legacyOutlier,
+  //       technique (technique dégradée, v0.6), role (rôle du créneau), failCut (règle des échecs répétés, §14) }
   // mode : 'lift' (mouvement de compétition), 'transfer+ratio' (variante, lift récent), 'transfer' (variante seule)
   const RATIO_WINDOW_DAYS = 14, TRANSFER = 0.5, RATIO_SHARE = 0.25;
   function applyTopSet(st, v) {
@@ -623,7 +664,10 @@
     const obs = observeTopSet(v.line, v.status, v.repsDone, v.gap);
     const eEx = E[lift] * r;
     const reactive = st.reactiveUntil != null && v.day != null && v.day <= st.reactiveUntil;
-    const u = updateE1rm(eEx, obs.e1rm, v.status, v.kind || 'standard', prev[lift], { explicit: obs.gap >= 2, loadChanged: !!v.loadChanged, legacyOutlier: !!v.legacyOutlier, reactive: reactive });
+    let u = updateE1rm(eEx, obs.e1rm, v.status, v.kind || 'standard', prev[lift], { explicit: obs.gap >= 2, loadChanged: !!v.loadChanged, legacyOutlier: !!v.legacyOutlier, reactive: reactive });
+    // Technique dégradée (v0.6) : la série ne fait pas monter l'e1RM (une charge levée avec une technique qui casse
+    // n'est pas une force acquise) ; elle peut le faire baisser
+    if (v.technique && u.value > eEx) u = Object.assign({}, u, { value: eEx, techClamped: true });
     let mode;
     // Jour inconnu (v.day absent) : la donnée est considérée comme récente
     const recent = Object.prototype.hasOwnProperty.call(lastComp, lift) &&
@@ -639,13 +683,255 @@
     }
     prev[lift] = v.status;
     // Les autres champs de l'état (fenêtre de sortie de sèche, buffers, indicateurs…) sont conservés
-    return { st: Object.assign({}, st, { E: E, ratios: ratios, prev: prev, lastComp: lastComp }), obs: obs, update: u, mode: mode };
+    const out = Object.assign({}, st, { E: E, ratios: ratios, prev: prev, lastComp: lastComp });
+    // Indicateurs (v0.6) : technique dégradée, et échecs répétés sur un même créneau (§14) : 2 top sets ratés en 14 jours
+    // → un indicateur technique. 2 indicateurs en 14 jours sur un lift : plafond RPE −0,5 (techniqueCap).
+    let repeatedFail = false;
+    if (v.technique || v.status === 'failed') {
+      const day = v.day == null ? null : v.day;
+      const recent = function (xs) { return (xs || []).filter(function (d) { return day == null || d == null || day - d < TECH.window; }); };
+      const tech = Object.assign({}, st.tech), fails = Object.assign({}, st.fails);
+      if (v.technique) tech[lift] = recent(tech[lift]).concat([day]);
+      if (v.status === 'failed') {
+        const key = v.exId + '|' + (v.role || '');
+        const list = recent(fails[key]).concat([day]);
+        if (list.length >= 2) {
+          repeatedFail = true; fails[key] = [];
+          if (!v.technique) tech[lift] = recent(tech[lift]).concat([day]);
+          // e1RM −2,5 % : option (RULES.failCut). Les simulations ne la justifient pas : après deux échecs, la tendance
+          // (α = 0,6) a déjà fait baisser l'e1RM, et la règle ne change l'erreur de suivi que de 0,01 % (§11.8).
+          if (v.failCut != null ? v.failCut : RULES.failCut) {
+            if (v.exId === lift) E[lift] *= 1 - TECH.failCut;
+            else { const rg = EXERCISES[v.exId].range; ratios[v.exId] = Math.max(rg[0], ratioOf(v.exId, ratios) * (1 - TECH.failCut)); }
+          }
+        } else fails[key] = list;
+      }
+      out.tech = tech; out.fails = fails;
+    }
+    return { st: out, obs: obs, update: u, mode: mode, repeatedFail: repeatedFail };
+  }
+  const TECH = { window: 14, flags: 2, failCut: 0.025 };
+  // Règles de la v0.6 qui touchent l'e1RM : adoptées par défaut seulement si les simulations le justifient (§11.8)
+  const RULES = { failCut: false };
+  // Plafond « technique » d'un lift : 2 indicateurs en 14 jours → RPE max −0,5 (mods.techCap). Posé tout de suite,
+  // levé seulement au début d'un bloc (INV-09), comme le déficit agressif. prev : plafond en cours.
+  function techniqueCap(st, lift, day, prev, blockStart) {
+    const n = ((st && st.tech && st.tech[lift]) || []).filter(function (d) { return day == null || d == null || day - d < TECH.window; }).length;
+    const on = n >= TECH.flags;
+    return { cap: on || (!!prev && !blockStart), count: n, note: on };
   }
   // Rappel (§10.5) : 6 top sets de suite « comme prévu » sur un lift → l'app rappelle à quoi servent les boutons
   const NUDGE_STREAK = 6;
   function needsFeedbackNudge(statuses) {
     if (statuses.length < NUDGE_STREAK) return false;
     return statuses.slice(-NUDGE_STREAK).every(function (s) { return s === 'as_planned'; });
+  }
+
+  // ---------- Séance du jour (v0.6) : check-in, série témoin, règles d'arrêt, douleur (§10.1 à §10.4, §12.4)
+  // Check-in en un geste : une note de forme de 1 à 5, facultative. 5 → Vert +, 4 et 3 → Normal, 2 → Orange, 1 → Rouge :
+  // avec une seule note, seule la note maximale débloque Vert +. Les 5 questions du §10.1 restent une option (sommeil,
+  // énergie, courbatures, stress, motivation, chacune de 1, mauvais, à 5, très bien) : R = moyenne − 3, seuils décalés
+  // de +0,25 en déficit agressif. Sans check-in : Normal.
+  const ZONE_LABEL = { red: 'Rouge', orange: 'Orange', normal: 'Normal', green_plus: 'Vert +' };
+  const NOTE_ZONE = { 1: 'red', 2: 'orange', 3: 'normal', 4: 'normal', 5: 'green_plus' };
+  const READINESS = { greenPlus: 0.75, orange: -0.5, red: -1.25, aggressiveShift: 0.25, f3: -0.75 };
+  function readinessR(c) {
+    if (!c) return null;
+    if (c.note != null) return Math.min(5, Math.max(1, Math.round(c.note))) - 3;
+    if (c.answers && c.answers.length) return sumOf(c.answers) / c.answers.length - 3;
+    return null;
+  }
+  function readiness(c, ctx) {
+    const R = readinessR(c);
+    if (R == null) return { zone: 'normal', R: null, source: null };
+    if (c.note != null) return { zone: NOTE_ZONE[R + 3], R: R, source: 'note' };
+    const sh = ctx && ctx.aggressive ? READINESS.aggressiveShift : 0, eps = 1e-9;
+    const zone = R <= READINESS.red + sh + eps ? 'red' : R <= READINESS.orange + sh + eps ? 'orange'
+      : R >= READINESS.greenPlus + sh - eps ? 'green_plus' : 'normal';
+    return { zone: zone, R: R, source: 'questions' };
+  }
+  // F3 (§12.1) : moyenne de R sur 7 jours ≤ −0,75, soit une note moyenne de 2,25 ou moins. checkins : [{ day, note | answers }]
+  function readiness7(checkins, end) {
+    const xs = (checkins || []).filter(function (c) { return c.day > end - 7 && c.day <= end; })
+      .map(readinessR).filter(function (r) { return r != null; });
+    return xs.length ? sumOf(xs) / xs.length : null;
+  }
+
+  // Série témoin (§9.6, §10.2) : le palier d'échauffement à 90 % du top set, pour 1 rep.
+  const WITNESS = { pct: 0.9, bonus: 0.025 };
+  function witnessSet(topLine, opt) {
+    const inc = (opt && opt.inc) || 2.5;
+    return { kind: 'witness', n: 1, reps: 1, load: Math.min(roundLoad(WITNESS.pct * topLine.load, inc), topLine.load - inc) };
+  }
+  // La série témoin prime sur la note : « plus facile » ramène au moins en Normal et donne +2,5 % sur le top set, à la
+  // place du +0,5 RPE de Vert + (sans cumul) ; « plus dur » donne au moins les effets Orange, sans bonus.
+  function todayEffects(zone, feel) {
+    if (feel === 'easier') return { zone: 'normal', loadBonus: WITNESS.bonus };
+    if (feel === 'harder') return { zone: zone === 'red' ? 'red' : 'orange', loadBonus: 0 };
+    return { zone: zone || 'normal', loadBonus: 0 };
+  }
+  // Effets d'une zone (§10.1). Vert + : top set +0,5 RPE sous le plafond du bloc. Orange : −0,5 RPE et une série de moins
+  // (plancher 2). Rouge : −0,5 RPE et RPE 7 au plus, séries au plancher : jamais moins prudent qu'Orange, même quand le
+  // RPE prévu est déjà de 7. cap : plafond RPE des bonus (null : pas de bonus).
+  function zoneParams(eff, cap) {
+    if (eff.zone === 'green_plus') return { delta: 0.5, bonusCap: cap };
+    if (eff.zone === 'orange') return { delta: -0.5, minus: 1 };
+    if (eff.zone === 'red') return { delta: -0.5, cap: 7, floor: true };
+    return { loadBonus: eff.loadBonus, bonusCap: cap };
+  }
+  // Remodèle un créneau. p : { delta (RPE du top set, ou des séries droites quand il baisse), cap (RPE maximal),
+  // minus (séries en moins, plancher 2), floor (2 séries), loadBonus (+2,5 % sur le top set), bonusCap (plafond RPE des
+  // bonus ; null : pas de bonus) }. Quand le RPE du top set baisse, les back-offs gardent leur écart au top set et restent
+  // sous sa charge (INV-05). Les deloads, le mock, les ouvertures et les % de l'ouverture ne changent pas.
+  function reshapeItem(item, p, e, opt) {
+    const lines = item.lines, first = lines && lines[0];
+    if (!first || first.rpe == null || ['top', 'single', 'straight'].indexOf(first.kind) < 0) return item;
+    const isStraight = first.kind === 'straight';
+    let rpe = first.rpe;
+    if (p.delta > 0 && !isStraight && p.bonusCap != null) rpe = Math.max(rpe, Math.min(rpe + p.delta, p.bonusCap));
+    if (p.delta < 0) rpe = Math.max(6, rpe + p.delta);
+    if (p.cap != null) rpe = Math.max(6, Math.min(rpe, p.cap));
+    const total = sumOf(lines.map(function (l) { return l.n; }));
+    const floor = Math.min(2, total);
+    const n = p.floor ? floor : Math.max(floor, total - (p.minus || 0));
+    const bonus = !isStraight && p.loadBonus && p.bonusCap != null ? p.loadBonus : 0;
+    if (rpe === first.rpe && n === total && !bonus) return item;
+    if (isStraight) return Object.assign({}, item, { lines: [Object.assign({}, first, { n: n, rpe: rpe, load: roundLoad(e * pct(first.reps, rpe), opt.inc) })] });
+    let top = roundLoad(e * pct(first.reps, rpe), opt.inc);
+    if (bonus) top = Math.max(top, Math.min(roundLoad(top * (1 + bonus), opt.inc), roundDown(e * pct(first.reps, p.bonusCap), opt.inc)));
+    const out = [Object.assign({}, first, { rpe: rpe, load: top })];
+    const bo = lines[1];
+    if (bo && n > 1) {
+      const boRpe = Math.max(6, Math.min(bo.rpe, rpe - (first.rpe - bo.rpe)));
+      const eDay = top / pct(first.reps, rpe);
+      out.push(Object.assign({}, bo, { n: n - 1, rpe: boRpe, load: Math.min(roundLoad(eDay * pct(bo.reps, boRpe) * (1 - opt.buffer), opt.inc), top - opt.inc) }));
+    }
+    return Object.assign({}, item, { lines: out });
+  }
+  // Séance du jour. o : paramètres de weekSessions + { day, checkin ({ note } ou { answers }), witness ({ exId :
+  // 'easier' | 'normal' | 'harder' }) }. Les bonus (Vert +, série témoin) ne s'appliquent qu'en ACC, TRANS et INT, jamais
+  // une semaine allégée (décision hebdomadaire, reprise, semaine chargée), ni sur un lift en douleur ou en technique
+  // dégradée ; Vert + jamais en déficit agressif (§10.1).
+  function sessionToday(o) {
+    const opt = optionsOf(o);
+    const sessions = weekSessions(o);
+    const s = sessions.find(function (x) { return x.day === o.day; });
+    if (!s) return null;
+    const wk = o.plan[o.w];
+    const mods = Object.assign({}, o.mods || {}, { offsetRoles: adaptiveRoles(o.tpl) });
+    const rd = readiness(o.checkin, { aggressive: !!mods.aggressive });
+    if (s.special) return Object.assign({}, s, { zone: rd.zone, R: rd.R, swap: null });
+    const caps = o.pain ? painCaps(o.pain, 7 * o.w + DAY_INDEX[o.day], opt.equipment) : null;
+    const open = isLoadingWeek(wk) && !wk.floorSets && !wk.busy;
+    const items = s.items.map(function (it) {
+      const m = liftMods(mods, it.lift);
+      const reduced = (wk.rpeAdj && wk.rpeAdj[it.lift] < 0) || m.techCap || !!(caps && caps.lifts[it.lift]);
+      const cap = open && !reduced ? rpeMaxFor(wk.block, wk.wavePhase || o.phase, m) : null;
+      const feel = (o.witness && o.witness[it.exId]) || null;
+      const eff = todayEffects(rd.zone, feel);
+      const p = zoneParams(eff, eff.zone === 'green_plus' && m.aggressive ? null : cap);
+      return Object.assign({}, reshapeItem(it, p, e1rmOf(it.exId, o.E, opt.ratios), opt), { zone: eff.zone, witness: feel });
+    });
+    const acc = rd.zone === 'red' ? s.acc.map(function (a) { return Object.assign({}, a, { sets: Math.max(1, a.sets - 1) }); }) : s.acc;
+    return { day: s.day, j: s.j, zone: rd.zone, R: rd.R, items: items, acc: acc,
+      swap: rd.zone === 'red' && (isLoadingWeek(wk) || wk.block === 'CALIB') ? swapSuggestion(sessions, o.day) : null };
+  }
+  // Zone Rouge (§10.1) : échange proposé avec la séance la plus légère qui reste dans la semaine. Lourdeur d'une séance :
+  // créneau Lourd 3, Volume ou Modéré 2, Technique 1. Les séances gardent leur contenu : INV-07 reste respecté.
+  const ROLE_WEIGHT = { heavy: 3, volume: 2, medium: 2, technique: 1 };
+  function heaviness(s) { return sumOf(s.items.map(function (it) { return ROLE_WEIGHT[it.role] || 0; })); }
+  function swapSuggestion(sessions, day) {
+    const i = sessions.findIndex(function (s) { return s.day === day; });
+    if (i < 0 || sessions[i].special) return null;
+    const h = heaviness(sessions[i]);
+    let best = null;
+    for (let j = i + 1; j < sessions.length; j++) {
+      const s = sessions[j];
+      if (s.special || !s.items.length) continue;
+      const hj = heaviness(s);
+      if (hj < h && (!best || hj < best.weight)) best = { day: s.day, weight: hj, from: h };
+    }
+    return best;
+  }
+
+  // Règles d'arrêt pendant les back-offs (§10.4, INV-04). set : back-off validée { status, gap, rpe (saisi), pain }.
+  // RPE réalisé ≥ RPE prévu + 1,5, ou ≥ 9,5 → arrêt des back-offs restantes (ou −5 %) ; série manquée → arrêt ;
+  // douleur ≥ 4/10 → arrêt de l'exercice et substitution (§12.4). En un geste, « plus dur » (+1) n'arrête pas,
+  // « plus dur, à la limite » (+2) arrête.
+  function backoffCheck(boLine, set, opt) {
+    const inc = (opt && opt.inc) || 2.5;
+    if (set.pain != null && set.pain >= PAIN.stop) return { action: 'stop_exercise', reason: 'pain' };
+    if (set.status === 'failed') return { action: 'stop', reason: 'failed' };
+    const rpe = set.rpe != null ? set.rpe : implicitRpe(set.status || 'as_planned', boLine.rpe, set.gap);
+    if (rpe >= boLine.rpe + 1.5 - 1e-9 || rpe >= 9.5) {
+      return { action: 'stop', reason: 'rpe', rpe: rpe, lighter: Math.min(roundLoad(boLine.load * 0.95, inc), boLine.load - inc) };
+    }
+    return { action: 'continue', rpe: rpe };
+  }
+
+  // Douleur (§12.4). Une douleur ≥ 4/10 pendant un exercice l'arrête et active sa zone : le mouvement douloureux est
+  // remplacé par le premier substitut disponible avec le matériel de l'athlète, et les lifts de la zone passent à −1 série
+  // et RPE ≤ 7, jusqu'à 2 séances de suite sous 3/10. Retour ensuite par paliers : RPE ≤ 7,5 la première semaine, puis
+  // +0,5 par semaine (INV-09). F6 : ≥ 4/10 sur la même zone 2 séances de suite. Consultation recommandée à 7/10, ou après
+  // 14 jours de douleur : le moteur n'est pas un outil médical.
+  const PAIN = { stop: 4, low: 3, lowSessions: 2, consult: 7, consultDays: 14, cap: 7, rampStep: 0.5 };
+  const PAIN_ZONES = {
+    shoulder: { label: 'Épaule', lifts: ['bench'], subs: { bench: ['bench_close', 'bench_larsen', 'bench_spoto'] } },
+    knee: { label: 'Genou', lifts: ['squat'], subs: { squat: ['squat_tempo', 'squat_ssb'] } },
+    low_back: { label: 'Bas du dos', lifts: ['deadlift', 'squat'], subs: { deadlift: ['dl_blocks'], squat: ['squat_hb'] } },
+    elbow: { label: 'Coude', lifts: ['bench'], subs: {}, acc: ['triceps'] },
+  };
+  function isAvailable(exId, equipment) {
+    return (EXERCISES[exId].needs || []).every(function (x) { return (equipment || []).indexOf(x) >= 0; });
+  }
+  function substituteFor(exId, zone, equipment) {
+    const z = PAIN_ZONES[zone], list = (z && z.subs[EXERCISES[exId].lift]) || [];
+    for (let i = 0; i < list.length; i++) if (list[i] !== exId && isAvailable(list[i], equipment)) return list[i];
+    return null;
+  }
+  // state : { zone : { active, exId, lifts, since, low, streak, resolved, last } } ; rep : { zone, score, exId, day }.
+  // Une zone hors du tableau (poignet, hanche…) touche le lift de l'exercice, sans substitut.
+  function painUpdate(state, rep) {
+    const st = Object.assign({}, state || {});
+    const z = Object.assign({ active: false, low: 0, streak: 0 }, st[rep.zone] || {});
+    if (rep.score >= PAIN.stop) {
+      if (!z.active) {
+        z.active = true; z.since = rep.day == null ? null : rep.day; z.exId = rep.exId || null;
+        z.lifts = PAIN_ZONES[rep.zone] ? PAIN_ZONES[rep.zone].lifts.slice() : rep.exId ? [EXERCISES[rep.exId].lift] : [];
+      }
+      z.low = 0; z.streak += 1; z.resolved = null;
+    } else {
+      z.streak = 0;
+      if (z.active) {
+        z.low = rep.score < PAIN.low ? z.low + 1 : 0;
+        if (z.low >= PAIN.lowSessions) { z.active = false; z.resolved = rep.day == null ? null : rep.day; z.low = 0; }
+      }
+    }
+    z.last = rep.score;
+    st[rep.zone] = z;
+    return {
+      state: st, stop: rep.score >= PAIN.stop, F6: z.streak >= 2,
+      consult: rep.score >= PAIN.consult || (z.active && rep.day != null && z.since != null && rep.day - z.since >= PAIN.consultDays),
+    };
+  }
+  // Effets de la douleur un jour donné : { lifts: { lift: { cap, minus, subs: { exId: substitut } } }, acc: { accId: true } }.
+  // L'état suffit à retrouver chaque jour : une zone résolue le jour R était active de son début (since) à R − 1.
+  function painCaps(state, day, equipment) {
+    const out = { lifts: {}, acc: {} };
+    const at = function (l) { return out.lifts[l] || (out.lifts[l] = { cap: 9, minus: 0, subs: {} }); };
+    Object.keys(state || {}).forEach(function (zone) {
+      const z = state[zone];
+      const started = z.since == null || day >= z.since;
+      if (started && (z.active || (z.resolved != null && day < z.resolved))) {
+        (z.lifts || []).forEach(function (l) { const c = at(l); c.cap = Math.min(c.cap, PAIN.cap); c.minus = 1; });
+        if (z.exId) { const sub = substituteFor(z.exId, zone, equipment); if (sub) at(EXERCISES[z.exId].lift).subs[z.exId] = sub; }
+        ((PAIN_ZONES[zone] && PAIN_ZONES[zone].acc) || []).forEach(function (a) { out.acc[a] = true; });
+      } else if (z.resolved != null && day >= z.resolved) {
+        const cap = PAIN.cap + PAIN.rampStep * (Math.floor((day - z.resolved) / 7) + 1);
+        if (cap < 9) (z.lifts || []).forEach(function (l) { const c = at(l); c.cap = Math.min(c.cap, cap); });
+      }
+    });
+    return out;
   }
 
   // ---------- Vitesse de progression (§11.3, §11.7)
@@ -1331,5 +1617,10 @@
     IPF_CLASSES: IPF_CLASSES, weighInProjection: weighInProjection, deficitReminder: deficitReminder, GL: GL, glPoints: glPoints,
     phaseAt: phaseAt, REACTIVE_DAYS: REACTIVE_DAYS, setPhase: setPhase, runOf: runOf, freezeWave: freezeWave,
     relabel: relabel, moveDeload: moveDeload, insertWeek: insertWeek, placeDeloads: placeDeloads, markReprise: markReprise,
+    optionsOf: optionsOf, TECH: TECH, RULES: RULES, techniqueCap: techniqueCap,
+    ZONE_LABEL: ZONE_LABEL, NOTE_ZONE: NOTE_ZONE, READINESS: READINESS, readinessR: readinessR, readiness: readiness, readiness7: readiness7,
+    WITNESS: WITNESS, witnessSet: witnessSet, todayEffects: todayEffects, zoneParams: zoneParams, reshapeItem: reshapeItem,
+    sessionToday: sessionToday, ROLE_WEIGHT: ROLE_WEIGHT, heaviness: heaviness, swapSuggestion: swapSuggestion, backoffCheck: backoffCheck,
+    PAIN: PAIN, PAIN_ZONES: PAIN_ZONES, isAvailable: isAvailable, substituteFor: substituteFor, painUpdate: painUpdate, painCaps: painCaps,
   };
 });

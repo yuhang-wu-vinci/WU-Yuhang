@@ -444,6 +444,80 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
     ['A1/3 OFF A2/3 A3/3 D T1/2 T2/2 D', 16, [], 'week_lost', 16, []]);
 }
 
+// =====================================================================================================
+// v0.6 · Lot 2 : séance du jour (§10.1 à §10.4, §12.4, §14, technique dégradée)
+// =====================================================================================================
+{
+  const cut = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  const base = { plan: cut, w: 0, tpl: 5, phase: 'deficit', E: E175, opt };
+  const today = (day, extra, w) => P.sessionToday(Object.assign({}, base, { day, w: w || 0 }, extra || {}));
+  const ln = (it) => it.lines.map((l) => [l.n, l.reps, l.rpe, l.load]);
+  const item = (s, exId) => s.items.find((it) => it.exId === exId);
+  const plain = P.weekSessions(base).find((s) => s.day === 'Sam');
+  eq('T15 readiness Orange sur le squat Lourd prévu à 3 séries (ACC S1 en sèche) : top set −0,5 RPE, 1 back-off (2 séries)',
+    [ln(item(plain, 'squat')), ln(item(today('Sam', { checkin: { note: 2 } }), 'squat'))], [[[1, 5, 7.5, 135], [2, 5, 6.5, 127.5]], [[1, 5, 7, 132.5], [1, 5, 6, 125]]]);
+  eq('T51 note de forme 1 à 5 → Rouge, Orange, Normal, Normal, Vert + ; sans check-in : Normal, séance identique à celle de la semaine',
+    [[1, 2, 3, 4, 5].map((n) => P.readiness({ note: n }).zone), today('Sam').zone, JSON.stringify(today('Sam').items.map(ln)) === JSON.stringify(plain.items.map(ln))],
+    [['red', 'orange', 'normal', 'normal', 'green_plus'], 'normal', true]);
+  eq('T51 option 5 questions : 4 partout → Vert + ; 3, 2, 3, 2, 3 → Normal, mais Orange en déficit agressif (seuils +0,25)',
+    [P.readiness({ answers: [4, 4, 4, 4, 4] }).zone, P.readiness({ answers: [3, 2, 3, 2, 3] }).zone, P.readiness({ answers: [3, 2, 3, 2, 3] }, { aggressive: true }).zone], ['green_plus', 'normal', 'orange']);
+  const r7a = P.readiness7([{ day: 1, note: 2 }, { day: 2, note: 2 }, { day: 3, note: 3 }], 6);
+  const r7b = P.readiness7([{ day: 1, note: 2 }, { day: 2, note: 2 }, { day: 3, note: 2 }, { day: 4, note: 3 }], 6);
+  eq('T51 F3 : notes 2, 2, 3 sur 7 jours → pas de signal ; 2, 2, 2, 3 → moyenne 2,25 → F3',
+    [+r7a.toFixed(3), P.fatigueSignals({ readiness7: r7a }).F3, r7b, P.fatigueSignals({ readiness7: r7b }).F3], [-0.667, false, -0.75, true]);
+  const green = today('Sam', { checkin: { note: 5 } });
+  eq('T52 Vert + : squat 5 @ 8 à 137,5 kg, back-offs inchangées ; rien en déficit agressif, ni en S3 (déjà au plafond du bloc)',
+    [ln(item(green, 'squat')), ln(item(today('Sam', { checkin: { note: 5 }, mods: { aggressive: true } }), 'squat'))[0], ln(item(today('Sam', { checkin: { note: 5 } }, 2), 'squat'))[0]],
+    [[[1, 5, 8, 137.5], [2, 5, 6.5, 127.5]], [1, 5, 7, 132.5], [1, 5, 8.5, 140]]);
+  const easier = today('Sam', { checkin: { note: 2 }, witness: { squat: 'easier' } });
+  const harder = today('Sam', { checkin: { note: 5 }, witness: { squat: 'harder' } });
+  eq('T53 série témoin à 90 % × 1 (122,5 kg pour un top set à 135 kg) ; « plus facile » avec une note de 2 → Normal et +2,5 % (137,5 kg, back-offs à 130 kg), le bench reste en Orange',
+    [P.witnessSet({ load: 135 }, opt).load, ln(item(easier, 'squat')), item(easier, 'bench').zone, ln(item(easier, 'bench'))[0]], [122.5, [[1, 5, 7.5, 137.5], [2, 5, 6.5, 130]], 'orange', [1, 5, 7, 90]]);
+  eq('T53 « plus dur » avec une note de 5 → effets Orange sur le squat, Vert + sur le bench ; « plus facile » au plafond du bloc (S3) → pas de bonus',
+    [ln(item(harder, 'squat')), ln(item(harder, 'bench'))[0], ln(item(today('Sam', { witness: { squat: 'easier' } }, 2), 'squat'))[0]], [[[1, 5, 7, 132.5], [1, 5, 6, 125]], [1, 5, 8, 92.5], [1, 5, 8.5, 140]]);
+  const red = today('Lun', { checkin: { note: 1 } });
+  eq('T54 Rouge le lundi : −0,5 RPE et RPE 7 au plus (squat high-bar prévu à 7 → 6,5 à 112,5 kg, jamais moins prudent qu\'Orange), 2 séries, renforcement −1 série ; échange proposé avec la séance la plus légère (jeudi)',
+    [ln(item(red, 'squat_hb')), red.acc.map((a) => a.sets), red.swap], [[[1, 7, 6.5, 112.5], [1, 7, 6, 107.5]], [1, 1], { day: 'Jeu', weight: 1, from: 4 }]);
+  eq('T54 échange : mercredi → jeudi ; jeudi et samedi : aucune séance plus légère ensuite', ['Mer', 'Jeu', 'Sam'].map((d) => (today(d, { checkin: { note: 1 } }).swap || {}).day || null), ['Jeu', null, null]);
+  const bo = { kind: 'backoff', n: 2, reps: 5, rpe: 6.5, load: 127.5 };
+  eq('T55 arrêt des back-offs : « plus dur » → on continue ; « à la limite » (RPE 8,5) → arrêt, ou −5 % (120 kg) ; RPE 9,5 saisi → arrêt ; raté → arrêt ; douleur 4/10 → arrêt de l\'exercice',
+    [P.backoffCheck(bo, { status: 'harder' }).action, [P.backoffCheck(bo, { status: 'harder', gap: 2 }).action, P.backoffCheck(bo, { status: 'harder', gap: 2 }).lighter], P.backoffCheck(bo, { rpe: 9.5 }).action, P.backoffCheck(bo, { status: 'failed' }).action, P.backoffCheck(bo, { pain: 4 }).action],
+    ['continue', ['stop', 120], 'stop', 'stop', 'stop_exercise']);
+  const p1 = P.painUpdate({}, { zone: 'shoulder', score: 5, exId: 'bench', day: 5 });
+  const wk2 = P.weekSessions(Object.assign({}, base, { w: 1, pain: p1.state }));
+  const at = (d, ex) => wk2.find((s) => s.day === d).items.find((it) => it.exId === ex);
+  eq('T56 épaule à 5/10 au bench du samedi : en S2, bench remplacé par le bench prise serrée, RPE ≤ 7 et −1 série sur le bench (lundi 80 / 75 kg, samedi 85 / 80 kg, 2ct du mardi 82,5 / 77,5 kg)',
+    [p1.stop, at('Lun', 'bench_close').replaces, ln(at('Lun', 'bench_close')), ln(at('Sam', 'bench_close')), ln(at('Mar', 'bench_2ct'))],
+    [true, 'bench', [[1, 7, 7, 80], [1, 7, 6, 75]], [[1, 5, 7, 85], [1, 5, 6, 80]], [[1, 6, 7, 82.5], [1, 6, 6, 77.5]]]);
+  let ps = P.painUpdate(p1.state, { zone: 'shoulder', score: 2, day: 8 }).state;
+  ps = P.painUpdate(ps, { zone: 'shoulder', score: 2, day: 10 }).state;
+  const capOn = (d) => { const c = P.painCaps(ps, d).lifts.bench; return c ? c.cap : null; };
+  eq('T56 2 séances sous 3/10 (jours 8 et 10) → fin de la restriction ; retour par paliers : RPE ≤ 7,5, 8, 8,5 puis plus rien (INV-09)',
+    [ps.shoulder.active, [10, 16, 17, 24, 31].map(capOn)], [false, [7.5, 7.5, 8, 8.5, null]]);
+  const k2 = P.painUpdate(P.painUpdate({}, { zone: 'knee', score: 4, exId: 'squat', day: 5 }).state, { zone: 'knee', score: 4, exId: 'squat', day: 7 });
+  eq('T56 F6 : 4/10 deux séances de suite ; consultation recommandée à 7/10 ou après 14 jours',
+    [k2.F6, P.painUpdate({}, { zone: 'knee', score: 7, exId: 'squat', day: 5 }).consult, P.painUpdate(k2.state, { zone: 'knee', score: 5, exId: 'squat', day: 19 }).consult], [true, true, true]);
+  const lb = (eq_) => P.painCaps(P.painUpdate({}, { zone: 'low_back', score: 5, exId: 'deadlift', day: 5 }).state, 6, eq_);
+  eq('T56 matériel : genou → squat tempo (barre seule) ; bas du dos → deadlift sans substitut sans blocs, sur blocs s\'ils sont déclarés ; coude → triceps allégé',
+    [P.substituteFor('squat', 'knee', []), P.substituteFor('squat_tempo', 'knee', []), P.substituteFor('squat_tempo', 'knee', ['ssb']), lb([]).lifts.deadlift.subs, lb(['blocks']).lifts.deadlift.subs, P.painCaps(P.painUpdate({}, { zone: 'elbow', score: 5, exId: 'bench', day: 5 }).state, 6).acc],
+    ['squat_tempo', null, 'squat_ssb', {}, { deadlift: 'dl_blocks' }, { triceps: true }]);
+  const line = P.loadingSlot('squat', 'heavy', { block: 'ACC', k: 1, L: 3 }, 'deficit', E175, opt)[0];
+  const st0 = { E: E175, ratios: {}, prev: {}, lastComp: {} };
+  const t1 = P.applyTopSet(st0, { exId: 'squat', line, status: 'easier', day: 1, technique: true });
+  const t2 = P.applyTopSet(st0, { exId: 'squat', line, status: 'harder', day: 1, technique: true });
+  const t3 = P.applyTopSet(t1.st, { exId: 'squat', line, status: 'as_planned', day: 9, technique: true });
+  eq('T57 technique dégradée : « plus facile » ne fait pas monter l\'e1RM (170), « plus dur » le fait baisser (167,5) ; 2 fois en 14 jours → plafond RPE −0,5, gardé jusqu\'au début du bloc suivant',
+    [t1.st.E.squat, +t2.st.E.squat.toFixed(1), P.techniqueCap(t3.st, 'squat', 10).cap, P.techniqueCap(t3.st, 'squat', 30, true, false).cap, P.techniqueCap(t3.st, 'squat', 30, true, true).cap], [170, 167.5, true, true, false]);
+  eq('T57 plafond technique sur le squat : 5 @ 7 à 132,5 kg en ACC S1 (au lieu de 7,5 à 135 kg), le bench ne change pas ; pas de Vert + sur le squat',
+    [ln(item(P.weekSessions(Object.assign({}, base, { mods: { techCap: { squat: true } } })).find((s) => s.day === 'Sam'), 'squat'))[0], ln(item(today('Sam', { checkin: { note: 5 }, mods: { techCap: { squat: true } } }), 'squat'))[0], ln(item(today('Sam', { checkin: { note: 5 }, mods: { techCap: { squat: true } } }), 'bench'))[0]],
+    [[1, 5, 7, 132.5], [1, 5, 7, 132.5], [1, 5, 8, 92.5]]);
+  const f1 = P.applyTopSet(st0, { exId: 'squat', role: 'heavy', line, status: 'failed', repsDone: 3, day: 1 });
+  const f2 = P.applyTopSet(f1.st, { exId: 'squat', role: 'heavy', line, status: 'failed', repsDone: 3, day: 8 });
+  const f2cut = P.applyTopSet(f1.st, { exId: 'squat', role: 'heavy', line, status: 'failed', repsDone: 3, day: 8, failCut: true });
+  eq('T58 échecs répétés (2 top sets ratés en 14 jours sur le squat Lourd) : indicateur technique ; e1RM 154,4 par le lissage (tendance), 150,6 avec l\'option −2,5 %, désactivée par défaut',
+    [f2.repeatedFail, f2.st.tech.squat, +f2.st.E.squat.toFixed(1), +f2cut.st.E.squat.toFixed(1), P.RULES.failCut], [true, [8], 154.4, 150.6, false]);
+}
+
 // ---- Plans
 ['deficit', 'maintenance', 'surplus'].forEach(ph => {
   ['offseason', 'comp16'].forEach(goal => {

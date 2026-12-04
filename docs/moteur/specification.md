@@ -166,8 +166,9 @@ flowchart LR
 |---|---|---|
 | Inscription | e1RM tirés de séries récentes (§4.2) ; template choisi selon les jours disponibles (§6.5) ; plan construit (§7.5, §7.6) ; 2 semaines en mode calibration (§10.5) | `buildMacroPlan` |
 | Début de semaine | Revue de la semaine écoulée (§12.2), e1RM prédit (§11.3), puis génération des séances | `weeklyReview`, `predictE1rm`, `generateWeek` |
-| Avant la séance | Échauffements générés ; check-in facultatif (§10.1) | `adjustForReadiness` |
-| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5). Autres séries : simple enregistrement | `onSetValidated` |
+| Avant la séance | Échauffements générés ; check-in facultatif en un geste, série témoin, douleur en cours (§10.1, §10.2, §12.4) | `adjustForReadiness` (référence : `sessionToday`) |
+| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5). Back-off : règles d'arrêt (§10.4). Autres séries : simple enregistrement | `onSetValidated` (référence : `applyTopSet`, `backoffCheck`) |
+| Douleur signalée | Arrêt de l'exercice, substitution, −1 série et RPE ≤ 7 sur le pattern, retour par paliers (§12.4) | `painUpdate`, `painCaps` |
 | Fin de séance | e1RM mis à jour (§11.3) ; double progression du renforcement (§9.7) | `updateState` |
 | Fin de bloc | Volume adaptatif (§12.3) ; deload repoussé ou avancé (§7.7) | `weeklyReview` |
 | Pesée | Moyenne sur 7 jours, vitesse sur 2 semaines, déficit agressif mesuré, F4, notes (§8.2, §8.3) | `weightTrend`, `nutritionStatus` |
@@ -262,6 +263,8 @@ Ces ratios servent à la première séance de chaque variante. Ensuite, chaque t
 | Deadlift sur blocs (sous les genoux) | 1,05 | 1,00–1,12 | 0,70 |
 
 Valeurs calculées pour l'exemple : high-bar 156,4 · squat pausé 147,9 · bench 2ct 109,2 · deadlift pausé 145,2 · deadlift en déficit 161 kg.
+
+Le SSB et le deadlift sur blocs demandent du matériel en plus de la barre, des disques, du rack et du banc : ils ne sont proposés que si l'athlète l'a déclaré (§4.1). Pour l'athlète de l'exemple, barre et disques seulement (v0.6). Toutes ces variantes sont dans le moteur de référence depuis la v0.6.
 
 ### 5.4 Chemin de spécificité (rotation par bloc)
 
@@ -857,24 +860,34 @@ Top set et singles 3–5 min · back-offs 2–4 min · Technique 2–3 min · re
 
 **Facultatif.** Sans réponse, la séance reste en zone Normale : rien n'est exigé avant de s'entraîner. Les données passives (sommeil ou VFC d'une montre, poids d'une balance connectée) peuvent alimenter les signaux F3 et F4 (§12.1), mais ne modifient jamais une séance à elles seules.
 
-Cinq questions notées de 1 à 5 : sommeil, énergie, courbatures (inversée), stress (inversée), motivation. On ajoute une douleur par zone, de 0 à 10.
-`R = moyenne − 3`, donc R ∈ [−2 ; +2].
+**En un geste (v0.6, choix de l'athlète).** Une seule note de forme, de 1 à 5, tapée avant la séance. Une seule note de récupération demandée avant l'effort suit déjà le sens de la performance de la séance (échelle PRS, Laurent et al., 2011). La série témoin (§10.2), qui mesure au lieu de demander, prime sur la note.
 
-| Zone | Score R | Effets sur la séance |
+| Note | Zone | Effets sur la séance |
 |---|---|---|
-| **Vert +** | ≥ 0,75 | Standard. Top set +0,5 RPE autorisé sous le plafond du bloc (jamais en déficit agressif, en RÉAL ou en affûtage) |
-| **Normal** | −0,5 < R < 0,75 | Standard |
-| **Orange** | −1,25 < R ≤ −0,5 | Top set −0,5 RPE ; −1 back-off (plancher : 2 séries au total) |
-| **Rouge** | ≤ −1,25 | Top set plafonné à RPE 7, séries au plancher, renforcement −1 série. Le moteur propose d'échanger avec une séance moins lourde de la semaine |
+| 5 | **Vert +** | Top set +0,5 RPE sous le plafond du bloc ; back-offs inchangées |
+| 4 ou 3 | **Normal** | Séance prévue |
+| 2 | **Orange** | Top set −0,5 RPE et une série de moins (plancher : 2 séries au total) ; les back-offs gardent leur écart de RPE au top set |
+| 1 | **Rouge** | −0,5 RPE et RPE 7 au plus, séries au plancher, renforcement −1 série. Échange proposé avec la séance la plus légère qui reste dans la semaine |
 
-En déficit agressif, les seuils sont décalés de +0,25 : on bascule plus tôt en Orange ou en Rouge.
+- Avec une seule note, plus grossière que cinq, seule la note maximale débloque Vert +.
+- **Rouge n'est jamais moins prudent qu'Orange (v0.6).** Un créneau prévu à RPE 7 restait à 7 en Rouge alors qu'Orange le descendait à 6,5 : Rouge enlève donc aussi 0,5 RPE avant de plafonner à 7. L'audit l'a trouvé (contrôle `SEANCE-DU-JOUR`).
+- **Bonus seulement en ACC, TRANS et INT** (Vert +, et le +2,5 % de la série témoin), jamais une semaine allégée (décision hebdomadaire, reprise, semaine chargée), ni sur un lift en douleur (§12.4) ou en technique dégradée (§10.6). Vert + jamais en déficit agressif. Le plafond est celui du bloc (`rpeMaxFor`), donc INV-04 et INV-10 tiennent.
+- **Créneaux Technique** (séries droites) : Orange et Rouge baissent le RPE et le nombre de séries de la même façon ; Vert + ne les change pas.
+- **Échange (Rouge)** : la séance la plus légère qui reste dans la semaine (Lourd 3 points, Volume ou Modéré 2, Technique 1). Les deux séances gardent leur contenu, donc INV-07 tient. Pas d'échange en deload ni pendant le pic.
+- **Les deloads, le mock, les ouvertures et les % de l'ouverture ne changent jamais.**
+
+**Option : les 5 questions.** Sommeil, énergie, courbatures, stress, motivation, chacune notée de 1 (mauvais) à 5 (très bien). `R = moyenne − 3`, donc R ∈ [−2 ; +2] : Vert + si R ≥ 0,75, Normal si −0,5 < R < 0,75, Orange si −1,25 < R ≤ −0,5, Rouge si R ≤ −1,25. En déficit agressif, les seuils sont décalés de +0,25 : on bascule plus tôt en Orange ou en Rouge. Avec la note unique, ce décalage ne change aucune note.
+
+Dans le moteur de référence : `readiness`, `sessionToday`, `swapSuggestion` (T15, T51 à T54). L'audit applique les notes, les séries témoins et les douleurs à chaque séance de chaque plan (`SEANCE-DU-JOUR`, 216 720 séances) : INV-01 à INV-07, zones ordonnées (Rouge ≤ Orange ≤ Normal ≤ Vert +), bonus seulement là où ils sont permis.
 
 ### 10.2 Série témoin
 
-Après le dernier palier d'échauffement (environ 90 % du top set, 1 rep), l'athlète peut indiquer « plus facile / normal / plus dur que d'habitude » (facultatif, « normal » par défaut). La vitesse est mesurée si l'option VBT est activée (§11.6).
+Après le palier d'échauffement à 90 % du top set, pour 1 rep (`witnessSet`), l'athlète peut indiquer « plus facile / normal / plus dur que d'habitude » (facultatif, « normal » par défaut). La vitesse est mesurée si l'option VBT est activée (§11.6).
 
-- **Plus dur** → effets Orange.
-- **Plus facile** → +2,5 % autorisé sur le top set, sous le plafond RPE du bloc.
+- **La série témoin prime sur la note du check-in (v0.6)** : elle mesure le jour même, la note est un ressenti. Elle vaut pour l'exercice qu'elle précède.
+- **Plus dur** → effets Orange, ou Rouge si la note donnait Rouge. Pas de bonus, même avec une note de 5.
+- **Plus facile** → au moins Normal, même avec une note de 1 ou 2, et +2,5 % sur le top set, sous le plafond RPE du bloc (arrondi vers le bas) ; les back-offs suivent l'e1RM du jour. Ce bonus remplace le +0,5 RPE de Vert + : ils ne se cumulent pas. Au plafond du bloc (dernière semaine), il n'y a pas de bonus.
+- Exemple (T53) : squat Lourd en ACC S1, sèche, top set prévu 5 @ 7,5 à 135 kg. Série témoin à 122,5 kg. « Plus facile » : 137,5 kg, back-offs à 130 kg. « Plus dur » : 5 @ 7 à 132,5 kg, puis 1 back-off à 125 kg.
 - Si l'athlète a fait le top set à une autre charge que la charge prescrite (série témoin, ou charge changée à la main) et le valide « comme prévu », le moteur le compte à la charge réellement faite : c'est une vraie mesure, pas une confirmation de la prédiction (§11.3, T39). En v0.4, cette séance plus lourde était perdue.
 
 ### 10.3 Après le top set (recalcul en direct)
@@ -889,8 +902,10 @@ Avec la validation en un geste : « plus dur » déclenche la règle 2, ou la r�
 
 ### 10.4 Règles d'arrêt
 
-- Pendant les back-offs : si le RPE dépasse la cible de 1,5 ou plus, on arrête les back-offs restantes (ou −5 %).
+- Pendant les back-offs : si le RPE dépasse la cible de 1,5 ou plus, ou atteint 9,5 (INV-04), on arrête les back-offs restantes (ou −5 %).
+- Une back-off manquée arrête l'exercice (signal F5).
 - Douleur ≥ 4/10 pendant l'exercice → arrêt de l'exercice et substitution proposée (§12.4).
+- **En un geste (v0.6)** : une back-off « plus dur » (+1 RPE) n'arrête rien ; « plus dur, à la limite » (+2) arrête. Exemple (T55) : back-offs prévues 2 × 5 @ 6,5 à 127,5 kg ; « à la limite » sur la première → arrêt, ou la seconde à 120 kg (`backoffCheck`).
 
 ### 10.5 Validation en un geste
 
@@ -924,6 +939,15 @@ L'app est conçue pour que l'athlète **n'ait rien d'autre à faire que valider 
 | Plus dur | 8 | 163,4 | 2 × 5 à 122,5 kg (règle 2) | 167,4 (α = 0,4) |
 | Plus dur, à la limite | 9 | 158,3 | 2 × 5 à 117,5 kg (règle 2) | 165,3 (α = 0,4) |
 | Raté, 4 reps | 10 | 148,5 | arrêt, ou 1 × 5 à 120 kg (règle 5) | 166,8 (écart de −12,6 % : α = 0,15 et confirmation demandée) |
+
+### 10.6 Technique dégradée (v0.6)
+
+Un geste facultatif sur un top set ou un single : **« technique dégradée »** (dos qui s'arrondit, genoux qui rentrent, barre qui part loin…). Un RPE ne dit rien de la technique : une charge levée avec une technique qui casse n'est pas une force acquise.
+
+- **La série ne fait pas monter l'e1RM.** « Plus facile » avec ce geste laisse l'e1RM tel quel ; « plus dur » le fait baisser normalement (T57 : 170 reste 170, ou passe à 167,5).
+- **2 indicateurs en 14 jours sur un lift** → plafond RPE du lift −0,5 et une note technique (filmer la série, revoir le placement, alléger la variante). Le plafond est posé tout de suite et levé seulement au début d'un bloc, comme le déficit agressif, pour respecter INV-09 (`techniqueCap`). Pas de bonus de séance sur ce lift (§10.1).
+- **Échecs répétés** (2 top sets ratés en 14 jours sur un même créneau, §14) : un indicateur technique de plus.
+- L'audit pose le plafond à chaque semaine de chaque plan, sur chaque lift : jamais plus de +0,5 RPE d'une semaine à l'autre (`RETOURS`).
 
 ---
 
@@ -1033,6 +1057,11 @@ Une caméra de smartphone ou un capteur peut mesurer la vitesse moyenne concentr
 - **Ratios des variantes faux** : erreur sur les variantes en top set 1,6 % (3,0 % en v0.4), séries ratées 0,4 % (1,1 %).
 - **Coût de la v0.5 au rythme normal** : écart de suivi inchangé (1,0 %), séries ratées 0,3 % dans les deux versions.
 - **Limite** : la force de l'athlète virtuel progresse à vitesse fixe, quoi que fasse le moteur. Les simulations mesurent si le moteur suit la force et dose bien l'effort, pas si un meilleur dosage rend plus fort.
+- **Règles candidates de la v0.6.** Une règle nouvelle qui touche l'e1RM ne devient la règle par défaut que si, sur les mêmes athlètes, l'erreur moyenne de suivi baisse d'au moins 10 % et qu'aucun scénario ne se dégrade de plus de 5 %, validateurs paresseux compris (`compareRule`). Sinon elle reste une option, avec ses chiffres :
+
+| Règle | Erreur moyenne de suivi | Pire scénario | Décision |
+|---|---|---|---|
+| Échecs répétés : e1RM −2,5 % après 2 top sets ratés en 14 jours sur un créneau (§14) | −0,01 % | +0,08 % (baisse de forme de −5 %) | Option, désactivée. Les échecs sont rares (0,3 à 3,7 % des top sets), et après deux échecs la tendance (α = 0,6) a déjà fait baisser l'e1RM |
 
 ---
 
@@ -1046,7 +1075,7 @@ Les signaux sont évalués chaque semaine, et en continu pour F6.
 |---|---|---|
 | **F1** | Performance | e1RM lissé en baisse sur 14 j d'au moins 3 % (intermédiaire), 2,5 % (avancé) ou 2 % (élite) sur au moins 2 lifts, ou de 4 % sur un seul (§7.8). La v0.4 donnait ici 2,5 % pour tous les niveaux, en contradiction avec le §7.8 |
 | **F2** | Dérive du RPE | Moyenne (RPE réalisé − cible) des top sets de la semaine ≥ +0,75 |
-| **F3** | Readiness | Moyenne sur 7 j ≤ −0,75 |
+| **F3** | Readiness | Moyenne de R sur 7 j ≤ −0,75, soit une note de forme moyenne de 2,25 ou moins (`readiness7`, T51). Sans check-in, pas de F3 |
 | **F4** | Poids | Perte > 1 %/sem. pendant 2 semaines, ou > 1,5 % en 1 semaine |
 | **F5** | Échecs | Au moins 2 séries manquées non planifiées dans la semaine |
 | **F6** | Douleur | ≥ 4/10 sur la même zone 2 séances de suite |
@@ -1096,16 +1125,21 @@ FI       = part des semaines de charge du cycle avec au moins un signal de fatig
 
 ### 12.4 Douleur et substitution
 
-| Zone | Substitutions proposées (même pattern, moins de contrainte) |
-|---|---|
-| Épaule (bench) | Prise plus serrée, Larsen, amplitude réduite (Spoto ou pin press), RPE ≤ 7 |
-| Genou (squat) | Tempo, box squat, SSB, amplitude contrôlée |
-| Bas du dos (DL / squat) | Deadlift sur blocs, high-bar léger, hip thrust à la place du renforcement lombaire |
-| Coude (bench / bras) | Retirer les extensions triceps lourdes, prise neutre |
+| Zone | Lifts touchés | Substitutions (même pattern, moins de contrainte), dans l'ordre | Avec la barre seule (v0.6) |
+|---|---|---|---|
+| Épaule | Bench | Prise serrée, Larsen, Spoto ; pin press (pins) | **Bench prise serrée** |
+| Genou | Squat | Squat tempo 3-0-0, SSB (SSB) ; box squat (box) | **Squat tempo** |
+| Bas du dos | Deadlift, squat | Deadlift sur blocs (blocs) ; squat high-bar léger ; hip thrust à la place du renforcement lombaire | Deadlift gardé, à RPE ≤ 7 ; **squat high-bar** |
+| Coude | Bench | Retirer les extensions triceps lourdes, prise neutre | Triceps allégé (−1 série, RIR 3–4) |
 
-Le moteur applique alors −1 série et RPE ≤ 7 sur le pattern, jusqu'à ce que la douleur reste sous 3/10 pendant 2 séances.
+- **Douleur ≥ 4/10 pendant un exercice** → arrêt de l'exercice ; sa zone devient active. Le mouvement douloureux est remplacé par le premier substitut disponible avec le matériel déclaré (§4.1), au même rôle (`substituteFor`). Les lifts de la zone passent à **−1 série et RPE ≤ 7**, jusqu'à ce que la douleur reste sous 3/10 pendant 2 séances.
+- **Retour par paliers (v0.6).** Revenir d'un coup sur la vague ferait +1,5 RPE en une semaine, ce qu'interdit INV-09. Le plafond remonte donc de 0,5 par semaine : 7,5 la première semaine sans douleur, puis 8, puis 8,5, puis plus de plafond (T56). Le mouvement de compétition revient dès la fin de la restriction, sous ce plafond.
+- **F6** : ≥ 4/10 sur la même zone 2 séances de suite (§12.1).
+- Le mock, les ouvertures et les % de l'ouverture restent sur le mouvement de compétition.
+- L'état de douleur suffit à retrouver chaque jour : une zone résolue le jour R était active de son début à R − 1. Sans cette règle, une douleur résolue un mercredi levait aussi le plafond du lundi précédent ; l'audit l'a trouvé (`RETOURS`).
+- Exemple (T56) : épaule à 5/10 au bench du samedi, en sèche. La semaine suivante, le bench du lundi et du samedi devient du bench prise serrée (lundi 7 @ 7 à 80 kg, puis 7 @ 6 à 75 kg), le bench 2ct du mardi passe à 6 @ 7 à 82,5 kg, et chaque créneau perd une série.
 
-> ⚠️ Le moteur n'est pas un outil médical. Une douleur ≥ 7/10, ou qui persiste plus de 2 semaines, déclenche la recommandation de consulter un professionnel de santé.
+> ⚠️ Le moteur n'est pas un outil médical. Une douleur ≥ 7/10, ou qui persiste plus de 2 semaines, déclenche la recommandation de consulter un professionnel de santé (`painUpdate`).
 
 ### 12.5 Échelle de réponse à la fatigue
 
@@ -1207,7 +1241,7 @@ Option « stratégie de total » : le 3e deadlift peut être choisi pour atteind
 | **Phase nutritionnelle modifiée** | Par l'athlète seulement (§8.5). Modulateurs appliqués dès le lundi suivant. La vague RPE du bloc en cours et de son deload reste figée (`freezeWave`). |
 | **Compétition dans moins de 3 semaines** | Mode « peak express » : RÉAL → Affûtage → Compét uniquement. |
 | **Nouvel utilisateur** | Mode calibration sur les 2 premières semaines de charge : le ressenti des top sets pèse plus, α = 0,6 (§10.5). Aucune semaine n'est ajoutée. Échelle RPE guidée (descriptions et vidéos) si l'athlète ne connaît pas le RPE. Semaine d'introduction CALIB seulement si l'e1RM est incertain (§7.2). |
-| **Échecs répétés sur un même créneau** | e1RM du créneau −2,5 % et flag technique. |
+| **Échecs répétés sur un même créneau** | 2 top sets ratés en 14 jours : indicateur technique (§10.6). L'e1RM du créneau −2,5 % est une option, désactivée : dans les simulations, elle ne change presque rien (§11.8). |
 | **Manque de temps** | On coupe dans cet ordre : renforcement optionnel → renforcement → back-offs des créneaux Technique → back-offs des Modéré/Volume. **Jamais le top set d'un Lourd.** |
 | **Rattrapage de deux séances le même jour** | Interdit par défaut. |
 | **Envie de connaître son max** | Test de max sur demande (§13.5) : mini-peak de 2–3 semaines, traité comme une compétition à domicile. Hors déficit de préférence, refusé en déficit agressif. |
@@ -1448,7 +1482,7 @@ rotation:
 
 ## 16. Cas de test de référence
 
-Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14, T16 à T18, T20 à T35 et T37 à T50 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur des modules qu'il n'implémente pas encore : tentatives en direct (T12, T13), readiness (T15) et renforcement (T19).
+Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14 à T18, T20 à T35 et T37 à T58 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur des modules qu'il n'implémente pas encore : tentatives en direct (T12, T13) et renforcement (T19).
 
 | # | Entrée | Attendu |
 |---|---|---|
@@ -1466,7 +1500,7 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T12 | 2e en direct : ouverture 155 @ RPE 7 | 155 × 0,955 / 0,892 = 165,9 → **165** |
 | T13 | 3e en direct : 2e = 165 @ RPE 8,5, RPE visé 9,5 | 165 × 0,978 / 0,939 = 171,9 → **172,5** |
 | T14 | Phase déficit → maintien en semaine 3 d'un bloc INT commencé en déficit | Le RPE reste 8,5 (vague figée) ; le Volume passe de 2 à 3 séries |
-| T15 | Readiness Orange sur un créneau Lourd prévu à 3 séries | Top set −0,5 RPE, 1 back-off (2 séries au total) |
+| T15 | Readiness Orange sur un créneau Lourd prévu à 3 séries | Top set −0,5 RPE, 1 back-off (2 séries au total). Squat en ACC S1 en sèche : 5 @ 7,5 à 135 kg puis 2 × 5 à 127,5 kg → **5 @ 7 à 132,5 kg, puis 1 × 5 @ 6 à 125 kg** |
 | T16 | Planificateur sans compétition, déficit | ACC3 → Deload → INT3 → Deload (8 semaines), sans semaine de test |
 | T17 | Single de contrôle, squat, e1RM 170, INT en déficit, k = L (RPE prévu 8,5), 3 séries | Single @ 8 : 170 × 0,922 = 156,7 → **157,5 kg** ; e1RM du jour 170,8 → 2 back-offs de 3 @ 7,5 : 170,8 × 0,85 × 0,98 = 142,3 → **142,5 kg** |
 | T18 | Fin du cycle 1, intermédiaire, deadlift prioritaire. DL pausé du samedi en place depuis 1 cycle, progression conforme | Score 1 + 1 = 2 → rotation vers le **DL en déficit** (ratio 0,92 → 161 kg). Semaine 1 : 2 × 4 @ max(6 ; 6 − 0,5) = RPE 6 → 161 × 0,786 = 126,5 → **127,5 kg**. Les créneaux à 1 point ne changent pas |
@@ -1476,7 +1510,7 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T22 | Même top set, « plus facile » | RPE 6 → e1RM du jour 132,5 / 0,762 = 173,9 → back-offs 173,9 × 0,762 × 0,98 = 129,9 → **3 × 5 à 130 kg** ; E = 170 + 0,4 × 3,9 = **171,6** |
 | T23 | Même top set, « plus dur » | RPE 8 → e1RM du jour 163,4 → **2 × 5 à 122,5 kg** (règle 2 du §10.3) ; E = **167,4** |
 | T24 | Même top set, « raté » à 4 reps | 4 @ 10 → e1RM du jour 132,5 / 0,892 = 148,5 ; écart −12,6 % → α = 0,15 → E = **166,8**, confirmation demandée ; arrêt ou **1 × 5 à 120 kg** |
-| T25 | Cohérence du RPE affiché : 8 exercices × 3 rôles à top set × toutes les semaines d'ACC (3 à 6), TRANS 3, INT (2 à 4) et CALIB, dans les 3 phases (2 232 combinaisons) | « Plus facile » fait **toujours monter** l'e1RM, « plus dur » le fait **toujours baisser** |
+| T25 | Cohérence du RPE affiché : 17 exercices (8 avant la v0.6) × 3 rôles à top set × toutes les semaines d'ACC (3 à 6), TRANS 3, INT (2 à 4) et CALIB, dans les 3 phases (4 743 combinaisons) | « Plus facile » fait **toujours monter** l'e1RM, « plus dur » le fait **toujours baisser** |
 | T26 | Progression par défaut, intermédiaire, maintien : cycle off-season ACC5 → Deload → INT4 → Deload validé entièrement « comme prévu », E squat = 170 | 9 passages à une semaine de charge jusqu'à la S1 du cycle suivant : 170 × 1,002⁹ = **173,1** |
 | T27 | Prédiction en sèche, intermédiaire, E squat = 170, passage à une semaine de charge | 170 × 1,001 = **170,17** ; en déficit agressif : **170** ; vers un deload : **170** |
 | T28 | Tendance : squat validé « plus facile » deux fois de suite | 2e validation : α = **0,6** (0,4 si la précédente était « comme prévu » ou « plus dur ») |
@@ -1502,6 +1536,14 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T48 | Sèche → maintien décidé le jour 17 | Effet le **jour 21** (lundi suivant) ; « plus facile » le jour 23 : α = **0,6** ; le jour 40 : α = 0,4 |
 | T49 | Sèche → surplus en S2 du cycle off-season (ACC3, Deload, INT3, Deload) | L'ACC garde sa vague de sèche : RPE **8** en S2 (8,5 en surplus) ; l'INT prend celle du surplus : **8,5** en INT S2 (8 en sèche) |
 | T50 | Calendrier, cycle off-season en sèche (ACC3 → D → INT3* → D) | Examens en S3 : **ACC2 → D → INT4*** ; en S5 : **ACC4 → D → INT2*** ; en S6 : séries au plancher, renforcement −1 série, RPE inchangés. Pas de salle en S6 : **ACC3 → D → INT1 → OFF → INT2 → INT3* → D**, reprise à RPE −1 et 2 séries, RPE −1 jusqu'à la fin de l'INT. Prépa de 16 semaines : pas de salle en S2 → la TRANS passe de 3 à 2 semaines, date inchangée ; en S10 → semaine perdue. Plans valides |
+| T51 | Check-in en un geste | Notes 1 à 5 → **Rouge, Orange, Normal, Normal, Vert +** ; sans check-in : séance prévue, à l'identique. 5 questions : 4 partout → Vert + ; 3, 2, 3, 2, 3 → Normal, **Orange en déficit agressif**. F3 : notes 2, 2, 3 → non ; 2, 2, 2, 3 (moyenne 2,25) → **oui** |
+| T52 | Vert +, squat en ACC S1 en sèche | **5 @ 8 à 137,5 kg**, back-offs inchangées (2 × 5 @ 6,5 à 127,5 kg). Rien en déficit agressif ; rien en S3 (déjà au plafond du bloc) |
+| T53 | Série témoin, même créneau | Témoin à **122,5 kg** (90 % de 135). « Plus facile » avec une note de 2 : Normal et **137,5 kg**, back-offs à **130 kg** ; le bench reste en Orange. « Plus dur » avec une note de 5 : effets Orange (132,5 puis 1 × 125 kg) ; le bench garde Vert +. « Plus facile » en S3 : pas de bonus (140 kg) |
+| T54 | Rouge le lundi (template 5 jours, ACC S1 en sèche) | Squat high-bar prévu 7 @ 7 → **7 @ 6,5 à 112,5 kg** et 2 séries ; renforcement 2 → **1** série ; échange proposé avec le **jeudi**. Mercredi → jeudi ; jeudi et samedi : pas d'échange |
+| T55 | Back-offs prévues 2 × 5 @ 6,5 à 127,5 kg | « Plus dur » : on continue ; « à la limite » : **arrêt, ou 120 kg** ; RPE 9,5 saisi : arrêt ; raté : arrêt ; douleur 4/10 : **arrêt de l'exercice** |
+| T56 | Épaule à 5/10 au bench du samedi, en sèche | S2 : bench → **bench prise serrée** (lundi 80 puis 75 kg, samedi 85 puis 80 kg), 2ct du mardi à 82,5 puis 77,5 kg, −1 série. Sous 3/10 aux jours 8 et 10 → fin ; plafond **7,5 / 8 / 8,5** puis rien. F6 après 2 séances à 4/10 ; consultation à 7/10 ou après 14 jours. Genou → squat tempo ; bas du dos → deadlift gardé sans blocs, sur blocs s'ils sont déclarés |
+| T57 | Technique dégradée, squat 5 @ 7,5 à 135 kg | « Plus facile » : E reste **170** ; « plus dur » : **167,5**. 2 fois en 14 jours → plafond −0,5 : **5 @ 7 à 132,5 kg**, pas de Vert + sur le squat, gardé jusqu'au début du bloc suivant |
+| T58 | 2 top sets ratés en 14 jours sur le squat Lourd (3 reps sur 5) | Indicateur technique ; E = **154,4** par le lissage (tendance) ; 150,6 avec l'option −2,5 %, **désactivée** par défaut (§11.8) |
 
 ---
 
@@ -1537,6 +1579,7 @@ Le moteur combine des pratiques de coaching établies et des résultats de reche
 - **Score IPF GL** : formule et coefficients publiés par l'IPF, en vigueur depuis le 1er mai 2020 (§8.4).
 - **Autorégulation contre charges fixes** : chez des athlètes, l'autorégulation (RPE, vitesse, APRE) développe un peu plus la force maximale que des charges fixes (Zhang et al., 2021, *Frontiers in Physiology*). Autoréguler la charge fait au moins aussi bien que des pourcentages standardisés (Hickmott et al., 2022, *Sports Medicine – Open*). À séries et reps égales, le RPE a donné des gains de force au squat et au bench au moins égaux à ceux des pourcentages, avec un léger avantage non significatif (Helms et al., 2018, *Frontiers in Physiology*).
 - **Périodisation** : à volume égal, un programme périodisé fait plus progresser le 1RM qu'un programme non périodisé, et l'ondulation fait mieux que la périodisation linéaire chez les pratiquants entraînés (Moesgaard et al., 2022, *Sports Medicine*). Le moteur combine les deux : des blocs, et une ondulation dans la semaine grâce aux rôles.
+- **Check-in en une note** : une seule note de récupération, donnée avant l'effort, a suivi le sens de la performance de la séance (échelle PRS, Laurent et al., 2011, *JSCR*). D'où le check-in en un geste (§10.1), complété par la série témoin, qui mesure au lieu de demander.
 - **Précision du RIR** : en moyenne, on sous-estime d'environ une répétition le nombre de reps qu'il reste, et l'estimation est plus précise près de l'échec et sur les séries lourdes (Halperin et al., 2022, *Sports Medicine*). D'où le ressenti demandé seulement sur les top sets (§10.5).
 - **Volume et fréquence** : volume et fréquence ont des relations dose-réponse distinctes avec la force et l'hypertrophie, et la relation volume-force n'est pas celle du volume-hypertrophie (Pelland et al., 2024, prépublication SportRxiv). Durée et intensité sont les facteurs qui pèsent le plus sur les gains (Swinton, Schoenfeld et Murphy, 2024, *Sports Medicine*).
 - **VBT** : prédiction du 1RM par la vitesse (Greig et al., 2023, *Sports Medicine*) ; validité des apps smartphone (Trowell et al., 2024, *PeerJ* ; validation sur des powerlifteurs, *PLOS ONE*, 2024).

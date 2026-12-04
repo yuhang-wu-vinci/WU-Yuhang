@@ -223,17 +223,19 @@ INV-03 (échauffements) n'est pas vérifié : le moteur de référence ne génè
 |---|---|---|---|
 | PLAN | Structure des plans : durée, calibration, introduction, single de contrôle, bilan, fin de bloc au plafond | 72 | OK |
 | TEMPLATES | Un même créneau (exercice × rôle) donne les mêmes séries et charges dans les templates 3, 4 et 5 jours | 1 350 | OK |
-| VALIDATION | « Plus facile » fait toujours monter l'e1RM ; « plus dur » et « raté » le font baisser ; « comme prévu » ne le change pas | 40 176 | OK |
+| VALIDATION | « Plus facile » fait toujours monter l'e1RM ; « plus dur » et « raté » le font baisser ; « comme prévu » ne le change pas | 85 374 | OK |
 | PROGRESSION | Modèle de progression : prédiction = attendu, apprentissage stable, borné et seulement avec ressenti, ordre des vitesses, décisions du bilan, rappel | 28 | OK |
 | TENTATIVES | Tentatives : ouverture < 2e < 3e, ouverture entre 90 et 93 % du PM, mock ≤ 2e, 3e ≈ PM | 4 086 | OK |
 | BLOCS | Prépa de 16 semaines : l'intensité du squat Lourd monte et le volume baisse à chaque bloc (ACC → TRANS → INT → RÉAL) | 9 | OK |
 | PRIORITE | Lift prioritaire : exactement +1 série par semaine sur le lift (sauf si tous ses créneaux sont déjà à 4) | 648 | OK |
 | DELOAD-REPOUSSE | Deload repoussé : plan valide (INV-08, INV-09), une seule fois par cycle, refusé en prépa et en déficit agressif, refusé seulement si INV-08 l'interdit | 219 | OK |
 | PLANIFICATEUR | Planificateur, de 2 à 60 semaines : durée exacte, sans semaine ajoutée, sans erreur du validateur (3 phases × 3 niveaux × 3 templates) | 1 593 | OK |
-| DE-COMBIEN | « De combien ? » : plus l'écart déclaré est grand, plus l'e1RM bouge, dans le bon sens, y compris en tendance et en calibration ; variantes : 50 % vers le lift, ratio corrigé dans sa plage et dans le bon sens | 10 044 | OK |
+| DE-COMBIEN | « De combien ? » : plus l'écart déclaré est grand, plus l'e1RM bouge, dans le bon sens, y compris en tendance et en calibration ; variantes : 50 % vers le lift, ratio corrigé dans sa plage et dans le bon sens | 24 624 | OK |
 | PREMIER-BILAN | Premier bilan : facteur appris inchangé, aucune série ajoutée, une série retirée seulement si la fatigue est haute | 90 | OK |
 | CALENDRIER | Calendrier : deload déplacé ou semaine allégée, semaine sans salle insérée ou perdue ; plans valides, compétition et pic inchangés | 1 878 | OK |
 | SECHE-AGRESSIVE | Déficit agressif mesuré : activé à n'importe quelle semaine, levé au début d'un bloc, jamais plus de +0,5 RPE d'une semaine à l'autre (INV-09) | 6 600 | OK |
+| SEANCE-DU-JOUR | Séance du jour : notes × séries témoins × douleurs sur toutes les séances ; INV-01 à 07, zones ordonnées, bonus seulement en ACC, TRANS et INT, « plus dur » = Orange, douleur : RPE ≤ 7 et jamais plus de séries | 216 720 | OK |
+| RETOURS | Retour après une douleur (paliers de +0,5) et plafond technique (levé au début d'un bloc) : jamais plus de +0,5 RPE d'une semaine à l'autre (INV-09) | 334 725 | OK |
 
 **Règles souples** : aucun avertissement sur les plans sans modulateur, aucun sur toutes les combinaisons. Les plages de séries hebdomadaires (§8.1) ne sont vérifiées que sur le volume de base : le volume adaptatif et le déficit agressif les déplacent volontairement.
 
