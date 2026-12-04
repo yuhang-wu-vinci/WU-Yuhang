@@ -15,7 +15,10 @@
 // v0.6, lot 2 : check-in en un geste et séance du jour, série témoin, échange de séance en zone Rouge (§10.1, §10.2),
 // règles d'arrêt des back-offs (§10.4), technique dégradée (§10.6), douleur, substitution selon le matériel et retour
 // par paliers (§12.4), variantes du §5.3 avec leur matériel.
-// Pas encore implémenté : actions de la décision hebdomadaire et deload réactif (§12.2), rotation des variantes (§5.6),
+// v0.6, lot 3 : décision hebdomadaire (RPE −0,5, −1 série, deload réactif avancé, inséré ou à la place d'une semaine,
+// §12.2), fatigue par lift et deload partiel (§12.6), séance manquée, manque de temps, semaine perdue, absence,
+// compétition annoncée ou déplacée et peak express (§14).
+// Pas encore implémenté : rotation des variantes (§5.6),
 // échauffements (§9.6), buffer de fatigue appris (§9.3), tentatives en direct (§13.3), double progression du
 // renforcement (§9.7), incrément par lift.
 (function (root, factory) {
@@ -83,15 +86,16 @@
     return ratios && ratios[exId] != null ? ratios[exId] : EXERCISES[exId].ratio;
   }
 
-  // ---------- Renforcement (§9.7, §8.1). assoc : renforcement associé au lift prioritaire (§6.4)
+  // ---------- Renforcement (§9.7, §8.1). assoc : renforcement associé au lift prioritaire (§6.4) ;
+  // optional : premier coupé quand le temps manque (§14, v0.6)
   const ACCESSORIES = {
     row_chest: { name: 'Rowing buste appuyé', type: 'compound' },
     row: { name: 'Rowing', type: 'compound' },
     leg_curl: { name: 'Leg curl', type: 'isolation', lower: true, assoc: 'deadlift' },
-    hammer: { name: 'Curl marteau', type: 'isolation' },
-    lateral: { name: 'Élévations latérales', type: 'light' },
+    hammer: { name: 'Curl marteau', type: 'isolation', optional: true },
+    lateral: { name: 'Élévations latérales', type: 'light', optional: true },
     triceps: { name: 'Triceps', type: 'isolation', assoc: 'bench' },
-    rear_delt: { name: 'Oiseau', type: 'light' },
+    rear_delt: { name: 'Oiseau', type: 'light', optional: true },
     pullup: { name: 'Tractions', type: 'bodyweight' },
   };
   const ACC_REPS = {
@@ -257,13 +261,16 @@
 
   // Créneau d'un bloc de charge (CALIB, ACC, TRANS, INT). La vague suit la phase figée au début du bloc (§7.3).
   // Ajustements d'une semaine (v0.6), posés par la décision hebdomadaire (§12.2), le calendrier (§7.10) ou une reprise (§14) :
-  //   wk.rpeAdj  { lift: Δ ≤ 0 } sur les rôles Lourd, Volume et Modéré (Technique aussi si wk.rpeAdjTech) ; il reste
-  //              jusqu'à la fin du bloc, car le RPE d'un créneau ne remonte que de 0,5 par semaine (INV-09) ;
+  //   wk.rpeAdj  { lift: Δ ≤ 0 } sur les rôles Lourd, Volume et Modéré ; wk.techAdj { lift: Δ ≤ 0 } sur les créneaux
+  //              Technique (reprise seulement). Ils restent jusqu'à la fin du bloc, car le RPE d'un créneau ne remonte
+  //              que de 0,5 par semaine (INV-09), comme la vague ;
   //   wk.setsAdj { lift: −1 } sur les créneaux du volume adaptatif (Volume et Modéré, Technique pour le deadlift) ;
-  //   wk.floorSets : tous les créneaux principaux au plancher de 2 séries.
+  //   wk.floorSets : tous les créneaux principaux au plancher de 2 séries ;
+  //   wk.deloadLifts [lift], wk.deloadRef { block, k, L } : deload partiel d'un lift (§12.6) ;
+  //   wk.missed [jour] : séances manquées de la semaine (§14).
   function rpeAdjFor(wk, lift, role) {
-    if (!wk.rpeAdj || !wk.rpeAdj[lift]) return 0;
-    return role === 'technique' && !wk.rpeAdjTech ? 0 : wk.rpeAdj[lift];
+    const a = role === 'technique' ? wk.techAdj : wk.rpeAdj;
+    return (a && a[lift]) || 0;
   }
   function loadingSlot(exId, role, wk, phase, E, opt, mods) {
     const block = wk.block, lift = EXERCISES[exId].lift;
@@ -287,10 +294,12 @@
   }
 
   // Deload (§7.7) : 2 × max(2 ; reps − 2) à 90 % de la charge prévue la dernière semaine de charge
+  // (semaine prevK du bloc prevBlock de prevL semaines ; un deload planifié suit la dernière, prevK = prevL ;
+  // un deload réactif suit la semaine où la fatigue est apparue, §12.2)
   function deloadSlot(exId, role, wk, phase, E, opt, mods) {
     const m = liftMods(mods, EXERCISES[exId].lift);
     const prevReps = BLOCKS[wk.prevBlock].reps[role];
-    const prevRpe = rpeFor(role, wk.prevBlock, wk.prevL, wk.prevL, wk.wavePhase || phase, m);
+    const prevRpe = rpeFor(role, wk.prevBlock, wk.prevK || wk.prevL, wk.prevL, wk.wavePhase || phase, m);
     const planned = roundLoad(e1rmOf(exId, E, opt.ratios) * pct(prevReps, prevRpe), opt.inc);
     return [{ kind: 'deload', n: 2, reps: Math.max(2, prevReps - 2), load: roundLoad(0.9 * planned, opt.inc), planned: planned }];
   }
@@ -547,7 +556,7 @@
       const sched = PEAK[o.tpl][wk.peak];
       const weeksBefore = PEAK_WEEKS_BEFORE[wk.peak];
       const days = Object.keys(DAY_OFFSET).filter(function (d) { return sched[d] !== undefined; });
-      return days.map(function (d) {
+      return applyMissed(days.map(function (d) {
         const dayOffset = 7 * weeksBefore + DAY_OFFSET[d];
         const s = sched[d];
         if (s === 'rest' || s === 'meet') return { day: d, j: dayOffset, special: s, items: [], acc: [] };
@@ -563,20 +572,30 @@
         const acc = (tday && !isMock && wk.peak !== 'COMP')
           ? tday.acc.map(function (a) { return accessoryFor(a, wk, o.phase, dayOffset, mods); }).filter(Boolean).map(function (a) { return painAcc(a, caps); }) : [];
         return { day: d, j: dayOffset, items: items, acc: acc };
-      });
+      }), wk.missed);
     }
-    return tpl.days.map(function (d) {
+    // Deload partiel (§12.6, v0.6) : les créneaux du lift fatigué passent en deload, référence = semaine où la fatigue est apparue
+    const partial = wk.deloadLifts && wk.deloadRef
+      ? { block: 'DELOAD', prevBlock: wk.deloadRef.block, prevK: wk.deloadRef.k, prevL: wk.deloadRef.L, wavePhase: wk.wavePhase } : null;
+    return applyMissed(tpl.days.map(function (d) {
       const caps = capsAt(d.day);
       const items = d.slots.map(function (sl) {
-        const exId = subOf(caps, sl[0]), role = sl[1];
-        const lines = wk.block === 'DELOAD' ? deloadSlot(exId, role, wk, o.phase, o.E, opt, mods) : loadingSlot(exId, role, wk, o.phase, o.E, opt, mods);
-        const it = { exId: exId, name: EXERCISES[exId].name, lift: EXERCISES[exId].lift, role: role, lines: lines };
+        const exId = subOf(caps, sl[0]), role = sl[1], lift = EXERCISES[exId].lift;
+        const part = partial && wk.deloadLifts.indexOf(lift) >= 0;
+        const lines = wk.block === 'DELOAD' ? deloadSlot(exId, role, wk, o.phase, o.E, opt, mods)
+          : part ? deloadSlot(exId, role, partial, o.phase, o.E, opt, mods) : loadingSlot(exId, role, wk, o.phase, o.E, opt, mods);
+        const it = { exId: exId, name: EXERCISES[exId].name, lift: lift, role: role, lines: lines };
         if (exId !== sl[0]) it.replaces = sl[0];
+        if (part) it.partialDeload = true;
         return painItem(it, caps);
       });
       const acc = d.acc.map(function (a) { return accessoryFor(a, wk, o.phase, 99, mods); }).filter(Boolean).map(function (a) { return painAcc(a, caps); });
       return { day: d.day, items: items, acc: acc };
-    });
+    }), wk.missed);
+  }
+  // Séances manquées de la semaine (§14), dans l'ordre
+  function applyMissed(sessions, missed) {
+    return (missed || []).reduce(function (s, day) { return missedSession(s, day).sessions; }, sessions);
   }
 
   function weeklySets(sessions) {
@@ -1041,23 +1060,39 @@
   // ---------- Signaux de fatigue de la semaine (§12.1) et score (§12.2)
   // F1 : baisse de l'e1RM lissé sur 14 jours, d'au moins le seuil du niveau (§7.8) sur 2 lifts, ou de 4 % sur un seul.
   const F1_DROP = { intermediate: 0.03, advanced: 0.025, elite: 0.02 }, F1_DROP_ONE = 0.04;
-  // o : { tops: [{ target, rpe, failed }] (top sets et singles de la semaine, RPE implicite ou saisi),
-  //       e1rmChange14: { lift: ΔE / E sur 14 jours }, misses (autres séries manquées), readiness7 (moyenne de R sur 7 j),
-  //       weightSignal (F4, calculé depuis la courbe de poids, §8.3), pain (F6) }
+  // o : { tops: [{ target, rpe, failed, lift }] (top sets et singles de la semaine, RPE implicite ou saisi),
+  //       e1rmChange14: { lift: ΔE / E sur 14 jours }, misses (autres séries manquées : nombre, ou { lift: nombre }),
+  //       readiness7 (moyenne de R sur 7 j), weightSignal (F4, calculé depuis la courbe de poids, §8.3), pain (F6),
+  //       painLifts (lifts de la zone douloureuse) }
+  // v0.6 (§12.6) : lifts[F] = lifts d'où vient chaque signal de performance (F1, F2, F5) et de douleur (F6). Un signal
+  // qu'on ne peut pas rattacher à un lift (top set sans lift, séries manquées sans lift, douleur sans zone) les concerne
+  // tous. F3 (forme) et F4 (poids) concernent tout l'athlète : systemic.
   function fatigueSignals(o, level) {
     const tops = o.tops || [];
-    const drift = tops.length ? sumOf(tops.map(function (t) { return t.rpe - t.target; })) / tops.length : 0;
+    const mean = function (t) { return t.length ? sumOf(t.map(function (x) { return x.rpe - x.target; })) / t.length : 0; };
+    const drift = mean(tops);
     const drops = LIFTS.map(function (l) { return o.e1rmChange14 && o.e1rmChange14[l] != null ? -o.e1rmChange14[l] : 0; });
     const thr = F1_DROP[level || 'intermediate'];
-    return {
+    const missN = typeof o.misses === 'number' ? o.misses : o.misses ? sumOf(LIFTS.map(function (l) { return o.misses[l] || 0; })) : 0;
+    const sig = {
       F1: drops.filter(function (d) { return d >= thr - 1e-12; }).length >= 2 || drops.some(function (d) { return d >= F1_DROP_ONE - 1e-12; }),
       F2: drift >= 0.75 - 1e-12,
       F3: o.readiness7 != null && o.readiness7 <= -0.75 + 1e-12,
       F4: !!o.weightSignal,
-      F5: tops.filter(function (t) { return t.failed; }).length + (o.misses || 0) >= 2,
+      F5: tops.filter(function (t) { return t.failed; }).length + missN >= 2,
       F6: !!o.pain,
       drift: drift,
     };
+    const lifts = {};
+    if (sig.F1) lifts.F1 = LIFTS.filter(function (l, i) { return drops[i] >= thr - 1e-12; });
+    if (sig.F2) lifts.F2 = tops.some(function (t) { return !t.lift; }) ? LIFTS.slice()
+      : LIFTS.filter(function (l) { const t = tops.filter(function (x) { return x.lift === l; }); return t.length > 0 && mean(t) >= 0.75 - 1e-12; });
+    if (sig.F5) lifts.F5 = tops.some(function (t) { return t.failed && !t.lift; }) || typeof o.misses === 'number' && o.misses > 0 ? LIFTS.slice()
+      : LIFTS.filter(function (l) { return tops.some(function (t) { return t.failed && t.lift === l; }) || (o.misses && o.misses[l] > 0); });
+    if (sig.F6) lifts.F6 = o.painLifts && o.painLifts.length ? o.painLifts.slice() : LIFTS.slice();
+    sig.lifts = lifts;
+    sig.systemic = sig.F3 || sig.F4;
+    return sig;
   }
   // Score : nombre de signaux de la semaine ; en déficit, F1 (performance) et F4 (poids) comptent double
   function fatigueScore(sig, phase) {
@@ -1076,10 +1111,12 @@
     if (nx.control && nx.block === wk.block && plan[w + 2] && plan[w + 2].block === 'DELOAD') return { insertAt: w + 1, copy: nx, end: w + 1 };
     return null;
   }
-  // Semaines de charge consécutives qui se terminent à la semaine i (comptées comme pour INV-08)
+  // Semaines de charge consécutives qui se terminent à la semaine i (comptées comme pour INV-08 : une semaine sans
+  // salle remet à zéro)
   function loadingStreakAt(plan, i) {
     let n = 0;
     for (let j = i; j >= 0; j--) {
+      if (plan[j].off) break;
       if (isLoadingWeek(plan[j]) || plan[j].block === 'CALIB') n++;
       else if (plan[j].block !== 'REAL') break;
     }
@@ -1116,18 +1153,23 @@
   // Prépa de 10 semaines ou moins : la dernière suite de semaines de charge avant RÉAL a droit à une semaine de plus (§7.5).
   function streakViolations(plan, phase) {
     const comp = plan.some(function (x) { return !!x.peak; });
-    const firstReal = plan.findIndex(function (x) { return x.block === 'REAL'; });
+    // Une prépa re-planifiée (§14) commence à la semaine prepStart : c'est sa durée qui compte, pas celle de l'historique.
+    // Les semaines d'avant sont l'historique, déjà validé avec le plan d'origine : elles comptent dans la série de semaines
+    // de charge, mais ne sont pas signalées.
+    const ps = Math.max(0, plan.findIndex(function (x) { return x.prepStart; }));
+    const firstReal = plan.findIndex(function (x, i) { return i >= ps && x.block === 'REAL'; });
     let lastRunStart = firstReal;
     while (lastRunStart > 0 && (isLoadingWeek(plan[lastRunStart - 1]) || plan[lastRunStart - 1].block === 'CALIB')) lastRunStart--;
-    const shortPrep = comp && plan.length <= PLANNER.shortPrep;
+    const shortPrep = comp && plan.length - ps <= PLANNER.shortPrep;
     const out = [];
     let streak = 0;
     plan.forEach(function (wk, w) {
       if (wk.off) { streak = 0; return; }
       if (isLoadingWeek(wk) || wk.block === 'CALIB') {
         streak++;
-        const max = MAX_LOADING_STREAK[phase] + (shortPrep && w >= lastRunStart && w < firstReal ? 1 : 0);
-        if (streak > max) out.push({ w: w, streak: streak });
+        // Un plan qui couvre plusieurs phases (wk.phase, ex. une année simulée) prend la limite de la phase de la semaine
+        const max = MAX_LOADING_STREAK[wk.phase || phase] + (shortPrep && w >= lastRunStart && w < firstReal ? 1 : 0);
+        if (streak > max && w >= ps) out.push({ w: w, streak: streak });
       } else if (wk.block !== 'REAL') streak = 0;
     });
     return out;
@@ -1299,7 +1341,7 @@
   function fixDeloads(plan) {
     plan.forEach(function (x, i) {
       if (x.block !== 'DELOAD' || i === 0 || !isLoadingWeek(plan[i - 1])) return;
-      plan[i] = Object.assign({}, x, { prevBlock: plan[i - 1].block, prevL: plan[i - 1].L });
+      plan[i] = Object.assign({}, x, { prevBlock: plan[i - 1].block, prevL: plan[i - 1].L, prevK: plan[i - 1].k });
     });
     return plan;
   }
@@ -1418,17 +1460,364 @@
     return { plan: out, notes: notes };
   }
   // Semaine de reprise après une semaine sans entraînement (§14) : séries au plancher, RPE −1 sur tous les créneaux ;
-  // le RPE ne remontant que de 0,5 par semaine (INV-09), le reste du bloc garde −1. L'e1RM × 0,97 est appliqué à l'état.
+  // le RPE ne remontant que de 0,5 par semaine (INV-09), le reste du bloc garde −1. L'e1RM × 0,97 est appliqué à l'état
+  // (REPRISE, repriseE1rm).
   function markReprise(plan, i) {
     const wk = plan[i];
     if (!wk || !isLoadingWeek(wk)) return plan;
     const r = runOf(plan, i);
     for (let j = i; j <= r.e; j++) {
-      const adj = {}; LIFTS.forEach(function (l) { adj[l] = Math.min(0, ((plan[j].rpeAdj || {})[l] || 0)) - 1; });
-      plan[j] = Object.assign({}, plan[j], { rpeAdj: adj, rpeAdjTech: true });
+      const adj = {}, tech = {};
+      LIFTS.forEach(function (l) {
+        adj[l] = Math.min(0, ((plan[j].rpeAdj || {})[l] || 0)) - 1;
+        tech[l] = Math.min(0, ((plan[j].techAdj || {})[l] || 0)) - 1;
+      });
+      plan[j] = Object.assign({}, plan[j], { rpeAdj: adj, techAdj: tech });
     }
     plan[i] = Object.assign({}, plan[i], { floorSets: true, reprise: true });
     return plan;
+  }
+
+  // =====================================================================================================
+  // v0.6 · Décision hebdomadaire (§12.2), deload réactif, fatigue par lift (§12.6)
+  // =====================================================================================================
+  // step : baisse de RPE d'une décision ; minAdj : baisse cumulée au plus ; deload : score qui déclenche un deload réactif ;
+  // repeat : score qui le déclenche s'il se répète la semaine suivante ; minStreak : semaines de charge d'affilée avant
+  // un deload réactif (jamais la semaine qui suit un deload ou une semaine sans salle).
+  const FATIGUE = { step: -0.5, minAdj: -1.5, deload: 3, repeat: 2, minStreak: 2 };
+  // Un seul lift concerné : tous les signaux présents viennent de ce lift (F1, F2, F5, F6), sans F3 ni F4
+  function fatigueTarget(sig) {
+    if (!sig || sig.systemic || !sig.lifts) return null;
+    const u = {};
+    ['F1', 'F2', 'F5', 'F6'].forEach(function (k) { if (sig[k]) (sig.lifts[k] || LIFTS).forEach(function (l) { u[l] = true; }); });
+    const ks = Object.keys(u);
+    return ks.length === 1 ? ks[0] : null;
+  }
+  // Dernière semaine du bloc de la semaine i (elle-même si ce n'est pas une semaine de charge)
+  function runEnd(plan, i) { return isLoadingWeek(plan[i]) ? runOf(plan, i).e : i; }
+  // RPE −0,5 sur les rôles Lourd, Volume et Modéré des lifts, de la semaine at à la fin de son bloc. Cumulable jusqu'à
+  // −1,5 ; une baisse déjà plus forte (reprise) est gardée. Le RPE d'un créneau ne remonte que de 0,5 par semaine
+  // (INV-09), comme la vague : le créneau reste donc sous la vague jusqu'au bloc suivant, ou jusqu'au prochain deload.
+  function lowerRpe(plan, at, lifts, step) {
+    for (let j = at, e = runEnd(plan, at); j <= e; j++) {
+      const adj = Object.assign({}, plan[j].rpeAdj || {});
+      lifts.forEach(function (l) { const x = adj[l] || 0; adj[l] = Math.min(x, Math.max(FATIGUE.minAdj, x + step)); });
+      plan[j] = Object.assign({}, plan[j], { rpeAdj: adj });
+    }
+    return plan;
+  }
+  // Après un deload (complet, ou du lift), la suite du même bloc repart sur la vague : ajustements des lifts retirés
+  function clearAdj(plan, from, lifts) {
+    const wk = plan[from];
+    if (!wk || !isLoadingWeek(wk) || wk.k === 1) return plan;
+    for (let j = from, e = runOf(plan, from).e; j <= e; j++) {
+      const x = Object.assign({}, plan[j]);
+      ['rpeAdj', 'techAdj', 'setsAdj'].forEach(function (key) {
+        if (!x[key]) return;
+        const a = Object.assign({}, x[key]);
+        lifts.forEach(function (l) { delete a[l]; });
+        if (Object.keys(a).length) x[key] = a; else delete x[key];
+      });
+      plan[j] = x;
+    }
+    return plan;
+  }
+  // Dernière semaine de charge (ou d'introduction) faite jusqu'à la semaine i : référence des charges d'un deload réactif
+  function lastLoadingWeek(plan, i) {
+    for (let j = Math.min(i, plan.length - 1); j >= 0; j--) if (!plan[j].off && (isLoadingWeek(plan[j]) || plan[j].block === 'CALIB')) return plan[j];
+    return null;
+  }
+  // Deload partiel (§12.6) : les créneaux du lift passent en deload la semaine at (90 % des charges de la semaine w),
+  // les autres lifts suivent le plan ; la suite du bloc repart sur la vague pour ce lift
+  function partialDeload(plan, at, lift, w) {
+    const ref = lastLoadingWeek(plan, w) || plan[at];
+    const out = plan.map(function (x) { return Object.assign({}, x); });
+    const lifts = (out[at].deloadLifts || []).filter(function (l) { return l !== lift; }).concat([lift]);
+    out[at] = Object.assign({}, out[at], { deloadLifts: lifts, deloadRef: { block: ref.block, k: ref.k, L: ref.L } });
+    return clearAdj(out, at + 1, [lift]);
+  }
+  // Deload réactif à la semaine at (§12.2). Sans compétition, la suite du plan glisse d'une semaine ; avec compétition, le
+  // bloc de charge le plus en amont qui a au moins 3 semaines en perd une et la date ne bouge pas (insertWeek). Si le
+  // deload planifié tombe la semaine d'après, il est avancé d'une semaine plutôt que doublé (moveDeload), sauf quand la
+  // semaine at porte le single de contrôle. En prépa, si aucun bloc après la semaine at ne peut raccourcir, le deload
+  // prend la place de la semaine at quand son bloc garde au moins 2 semaines. Les charges du deload partent de la
+  // dernière semaine faite (prevK). Renvoie null si c'est impossible (semaine de pic, bloc trop court).
+  function insertReactiveDeload(plan, at, phase) {
+    const nx = plan[at];
+    if (!nx || nx.peak) return null;
+    if (nx.block === 'DELOAD' || nx.off) return { plan: plan, action: 'already_deload' };
+    const nn = plan[at + 1];
+    if (nn && nn.block === 'DELOAD' && isLoadingWeek(nx) && !nx.control) {
+      const moved = moveDeload(plan, at + 1, -1);
+      if (moved && !streakViolations(moved, phase).length) {
+        moved[at] = Object.assign({}, moved[at], { reactive: true });
+        return { plan: moved, action: 'deload_advanced' };
+      }
+    }
+    let out = insertWeek(plan, at, { block: 'DELOAD', reactive: true }, phase), action = 'reactive_deload';
+    if (!out && isLoadingWeek(nx) && !nx.control && runOf(plan, at).n >= 3) {
+      // Prépa sans bloc à raccourcir après la semaine at : le deload prend la place de la semaine at, son bloc garde au
+      // moins 2 semaines et la date ne bouge pas
+      out = plan.map(function (x) { return Object.assign({}, x); });
+      out[at] = { block: 'DELOAD', k: 1, L: 1, reactive: true };
+      fixDeloads(out);
+      action = 'deload_replaces';
+      if (streakViolations(out, phase).length) out = null;
+    }
+    if (!out) return null;
+    if (!out[at].prevBlock) {
+      const ref = lastLoadingWeek(out, at - 1) || out.slice(at + 1).find(function (x) { return isLoadingWeek(x) || x.block === 'CALIB'; });
+      if (!ref) return null;
+      out[at] = Object.assign({}, out[at], { prevBlock: ref.block, prevL: ref.L, prevK: ref.k });
+    }
+    return { plan: clearAdj(out, at + 1, LIFTS), action: action };
+  }
+  // Décision de fin de semaine (§12.2, §12.5, §12.6).
+  // o : { plan, w (semaine qui vient de se terminer), phase, sig (fatigueSignals de la semaine w),
+  //       prevScore (score de la semaine d'avant, 0 par défaut) }
+  // → { score, lift (seul lift concerné, ou null), action, scale (niveau de l'échelle du §12.5), plan (nouveau plan),
+  //     substitute (F6 : substitution du §12.4), blocked ('deload_too_soon' | 'deload_impossible') }
+  // action : 'none' | 'rpe' (RPE −0,5) | 'rpe_sets' (RPE −0,5 et −1 série Volume/Modéré) | 'reactive_deload' |
+  //          'deload_advanced' | 'deload_replaces' | 'partial_deload' | 'already_deload' | 'peak_unchanged' |
+  //          'after_rest' (semaine de deload ou sans salle : pas de décision)
+  // Le moteur ne propose jamais de diet break ni de changement de phase (§8.5).
+  function weeklyDecision(o) {
+    const plan = o.plan, at = o.w + 1, nx = plan[at], sig = o.sig || {};
+    const score = fatigueScore(sig, o.phase), lift = fatigueTarget(sig);
+    const lifts = lift ? [lift] : LIFTS;
+    const out = { score: score, lift: lift, action: 'none', scale: 0, plan: plan, substitute: !!sig.F6 };
+    if (score === 0 || !nx) return out;
+    // Après un deload ou une semaine sans salle, rien de plus : le repos était la réponse, et la semaine n'a rien remesuré
+    // (sans cette règle, un e1RM encore sous celui d'il y a 14 jours, F1, baissait le RPE de tout le bloc suivant)
+    const wk = plan[o.w];
+    if (wk.off || !(isLoadingWeek(wk) || wk.block === 'CALIB')) return Object.assign(out, { action: 'after_rest' });
+    if (nx.block === 'DELOAD' || nx.off) return Object.assign(out, { action: 'already_deload' });
+    if (nx.peak) return Object.assign(out, { action: 'peak_unchanged' });
+    const wantDeload = score >= FATIGUE.deload || (score >= FATIGUE.repeat && (o.prevScore || 0) >= FATIGUE.repeat);
+    if (wantDeload) {
+      if (loadingStreakAt(plan, o.w) < FATIGUE.minStreak) out.blocked = 'deload_too_soon';
+      else if (lift) return Object.assign(out, { action: 'partial_deload', scale: 5, plan: partialDeload(plan, at, lift, o.w) });
+      else {
+        const r = insertReactiveDeload(plan, at, o.phase);
+        if (r) return Object.assign(out, { action: r.action, scale: 5, plan: r.plan });
+        out.blocked = 'deload_impossible';
+      }
+    }
+    const next = plan.map(function (x) { return Object.assign({}, x); });
+    lowerRpe(next, at, lifts, FATIGUE.step);
+    if (score >= FATIGUE.repeat) {
+      const sa = Object.assign({}, next[at].setsAdj || {});
+      lifts.forEach(function (l) { sa[l] = -1; });
+      next[at] = Object.assign({}, next[at], { setsAdj: sa });
+    }
+    return Object.assign(out, { action: score >= FATIGUE.repeat ? 'rpe_sets' : 'rpe', scale: 4, plan: next });
+  }
+
+  // =====================================================================================================
+  // v0.6 · Cas limites (§14) : séance manquée, manque de temps, semaine perdue, absence, compétition déplacée
+  // =====================================================================================================
+  // Séance manquée : chaque Lourd de la séance va sur la première séance suivante de la semaine où il est permis :
+  // INV-07 (pas deux Lourds du même lift, pas de squat Lourd et de deadlift Lourd le même jour), 48 h avant et après un
+  // autre Lourd du lift, et rien au-dessus de l'ouverture après J-14 (J-17 au deadlift, INV-10). Il y remplace le créneau
+  // Technique du lift, à défaut son Modéré ou son Volume ; sinon il s'ajoute en tête de séance. S'il ne trouve pas de
+  // place, il est perdu. Le reste de la séance manquée est abandonné : on ne rattrape jamais deux séances le même jour.
+  const MOVE_INTO = ['technique', 'medium', 'volume'];
+  function missedSession(sessions, day) {
+    const out = sessions.map(function (s) { return Object.assign({}, s, { items: s.items.slice(), acc: s.acc.slice() }); });
+    const i = out.findIndex(function (s) { return s.day === day; });
+    const res = { sessions: out, moved: [], lost: [] };
+    if (i < 0 || out[i].special) return res;
+    const heavyOn = function (s, lift) { return s.items.some(function (x) { return x.role === 'heavy' && x.lift === lift; }); };
+    out[i].items.forEach(function (it) {
+      if (it.role !== 'heavy' || ['top', 'single'].indexOf(it.lines[0].kind) < 0) return;
+      for (let j = i + 1; j < out.length; j++) {
+        const s = out[j], d = DAY_INDEX[s.day];
+        if (s.special || heavyOn(s, it.lift)) continue;
+        if ((it.lift === 'squat' && heavyOn(s, 'deadlift')) || (it.lift === 'deadlift' && heavyOn(s, 'squat'))) continue;
+        if (s.j != null && s.j < (it.lift === 'deadlift' ? 17 : 14)) continue;
+        if (out.some(function (x, k) { return k !== i && k !== j && !x.special && heavyOn(x, it.lift) && Math.abs(DAY_INDEX[x.day] - d) < 2; })) continue;
+        let r = -1;
+        for (let q = 0; q < MOVE_INTO.length && r < 0; q++) r = s.items.findIndex(function (x) { return x.lift === it.lift && x.role === MOVE_INTO[q]; });
+        const mv = Object.assign({}, it, { movedFrom: day });
+        res.moved.push({ exId: it.exId, lift: it.lift, to: s.day, replaces: r >= 0 ? s.items[r].exId : null });
+        if (r >= 0) s.items[r] = mv; else s.items.unshift(mv);
+        return;
+      }
+      res.lost.push(it.exId);
+    });
+    out[i] = Object.assign({}, out[i], { special: 'missed', items: [], acc: [] });
+    return res;
+  }
+  // Manque de temps : durée estimée d'une séance, en minutes, repos du §9.8 compris (top set et single 4, back-off 3,
+  // série droite 2,5, renforcement 1,5 par série ; mock 15 ; échauffement 8 par lift, 4 pour une variante d'un lift déjà
+  // chaud), puis coupes dans l'ordre : renforcement optionnel → renforcement → séries Technique au-delà de la 1re →
+  // back-offs des Volume et Modéré → back-offs du Lourd → créneaux Technique → créneaux Volume et Modéré.
+  // Jamais le top set d'un Lourd, ni un mock, ni une ouverture.
+  const TIME = { top: 4, single: 4, backoff: 3, straight: 2.5, deload: 2.5, pct: 2.5, opener: 4, mock: 15, accessory: 1.5, warmup: 8, warmupWarm: 4 };
+  function lineMinutes(l) { return l.kind === 'mock' ? TIME.mock : l.n * (TIME[l.kind] || TIME.backoff); }
+  function sessionMinutes(s) {
+    const warm = {};
+    let t = 0;
+    s.items.forEach(function (it) {
+      t += warm[it.lift] ? TIME.warmupWarm : TIME.warmup; warm[it.lift] = true;
+      it.lines.forEach(function (l) { t += lineMinutes(l); });
+    });
+    (s.acc || []).forEach(function (a) { t += a.sets * TIME.accessory; });
+    return t;
+  }
+  const HEAVY_ROLES = ['heavy', 'mock', 'opener'];
+  // Retire une série « en plus » d'un créneau : la dernière back-off, ou une série droite au-delà de la 1re. La 1re ligne
+  // d'un Lourd (top set, single, ou séries du deload) n'est jamais touchée.
+  function cutOneSet(it) {
+    for (let k = it.lines.length - 1; k >= 1; k--) {
+      if (it.lines[k].n > 0) {
+        it.lines[k] = Object.assign({}, it.lines[k], { n: it.lines[k].n - 1 });
+        if (!it.lines[k].n) it.lines.splice(k, 1);
+        return true;
+      }
+    }
+    const l = it.lines[0];
+    if (l && HEAVY_ROLES.indexOf(it.role) < 0 && ['straight', 'deload', 'pct'].indexOf(l.kind) >= 0 && l.n > 1) { it.lines[0] = Object.assign({}, l, { n: l.n - 1 }); return true; }
+    return false;
+  }
+  function trimSession(s, minutes) {
+    const out = Object.assign({}, s, {
+      items: s.items.map(function (it) { return Object.assign({}, it, { lines: it.lines.map(function (l) { return Object.assign({}, l); }) }); }),
+      acc: (s.acc || []).map(function (a) { return Object.assign({}, a); }),
+    });
+    const cuts = [];
+    const fits = function () { return sessionMinutes(out) <= minutes + 1e-9; };
+    const note = function (step, id, sets) {
+      const c = cuts.find(function (x) { return x.step === step && x.id === id; });
+      if (c) c.sets += sets; else cuts.push({ step: step, id: id, sets: sets });
+    };
+    [true, false].forEach(function (optional) {
+      for (let i = out.acc.length - 1; i >= 0 && !fits(); i--) {
+        const a = out.acc[i];
+        if (!!ACCESSORIES[a.accId].optional !== optional) continue;
+        note(optional ? 'optional_accessory' : 'accessory', a.accId, a.sets);
+        out.acc.splice(i, 1);
+      }
+    });
+    const isTech = function (it) { return it.role === 'technique'; };
+    const isVM = function (it) { return it.role === 'volume' || it.role === 'medium'; };
+    const isHeavy = function (it) { return HEAVY_ROLES.indexOf(it.role) >= 0; };
+    // Une série à la fois, chaque créneau à son tour en partant du dernier de la séance
+    const sets = function (step, pred) {
+      let any = true;
+      while (!fits() && any) {
+        any = false;
+        for (let i = out.items.length - 1; i >= 0 && !fits(); i--) if (pred(out.items[i]) && cutOneSet(out.items[i])) { any = true; note(step, out.items[i].exId, 1); }
+      }
+    };
+    const items = function (step, pred) {
+      for (let i = out.items.length - 1; i >= 0 && !fits(); i--) {
+        if (!pred(out.items[i])) continue;
+        note(step, out.items[i].exId, workSets(out.items[i]));
+        out.items.splice(i, 1);
+      }
+    };
+    sets('technique_sets', isTech);
+    sets('backoffs', isVM);
+    sets('heavy_backoffs', isHeavy);
+    items('technique_slot', isTech);
+    items('slot', isVM);
+    return { session: out, minutes: sessionMinutes(out), before: sessionMinutes(s), cuts: cuts, fits: fits() };
+  }
+
+  // Reprise : e1RM × 0,97 après une semaine perdue, × 0,95 après une absence de 14 jours ou plus
+  const REPRISE = { lostWeek: 0.97, absence: 0.95, absenceDays: 14 };
+  function repriseE1rm(E, days) {
+    const f = days >= REPRISE.absenceDays ? REPRISE.absence : REPRISE.lostWeek;
+    const out = {};
+    LIFTS.forEach(function (l) { out[l] = E[l] * f; });
+    return out;
+  }
+  // Semaine perdue sans prévenir (maladie, imprévu). Le deload planifié la semaine d'après est avancé sur la semaine
+  // perdue, qui tient lieu de repos, sauf si elle portait le single de contrôle ; sinon elle devient une semaine sans
+  // salle insérée (sans compétition, le plan glisse ; avec, le bloc le plus en amont raccourcit), ou perdue en prépa.
+  // La semaine qui suit est une semaine de reprise (markReprise). e1RM × 0,97 (repriseE1rm, à appliquer à l'état).
+  function lostWeek(plan, b, phase) {
+    const wk = plan[b];
+    const copy = plan.map(function (x) { return Object.assign({}, x); });
+    if (!wk) return { plan: copy, action: 'none' };
+    if (wk.block === 'DELOAD' || wk.off || wk.peak) {
+      copy[b] = Object.assign({}, wk, { off: true });
+      return { plan: copy, action: wk.peak ? 'peak_lost' : 'already_deload' };
+    }
+    if (!wk.control) {
+      const moved = moveDeload(plan, b + 1, -1);
+      if (moved && !streakViolations(moved, phase).length) {
+        moved[b] = Object.assign({}, moved[b], { off: true });
+        return { plan: moved, action: 'deload_advanced' };
+      }
+    }
+    const ins = insertWeek(plan, b, { block: 'OFF', off: true }, phase);
+    if (!ins) {
+      copy[b] = Object.assign({}, wk, { off: true });
+      markReprise(copy, b + 1);
+      return { plan: copy, action: 'week_lost' };
+    }
+    markReprise(ins, b + 1);
+    return { plan: ins, action: 'off_inserted' };
+  }
+  // Absence de 2 semaines ou plus : semaines d'absence insérées (sans salle), bloc en cours relancé à sa semaine 1,
+  // semaine de reprise, e1RM × 0,95 ; le bilan du cycle est traité comme un premier bilan (firstReview, §12.3). Une
+  // absence qui commence sur un deload le remplace. Avec compétition, la date ne bouge pas : la suite est re-planifiée
+  // (buildPlan), en peak express (RÉAL → Affûtage → Compét) à 3 semaines ou moins.
+  // o : { plan, at (1re semaine manquée), weeks (semaines manquées), phase, level }
+  const PEAK_EXPRESS = 3;
+  const CLEAN_KEYS = ['calib', 'replaces', 'pushed', 'rpeAdj', 'techAdj', 'setsAdj', 'floorSets', 'reprise', 'deloadLifts', 'deloadRef', 'missed', 'busy', 'off'];
+  function cleanWeek(x) { const c = Object.assign({}, x); CLEAN_KEYS.forEach(function (k) { delete c[k]; }); return c; }
+  function absence(o) {
+    if (o.weeks < 2) return Object.assign(lostWeek(o.plan, o.at, o.phase), { factor: REPRISE.lostWeek, firstReview: false });
+    const plan = o.plan, at = o.at, back = at + o.weeks;
+    const off = [];
+    for (let i = 0; i < o.weeks; i++) off.push({ block: 'OFF', k: 1, L: 1, off: true, absence: true });
+    const ci = plan.findIndex(function (x) { return x.block === 'COMP'; });
+    let out, action;
+    if (ci >= 0) {
+      const W = ci - back + 1;
+      if (W < 1) return { plan: plan.map(function (x) { return Object.assign({}, x); }), action: 'comp_missed', factor: REPRISE.absence, firstReview: true, back: back };
+      const prep = buildPlan({ goal: 'comp', weeks: W, phase: o.phase, level: o.level || 'intermediate' });
+      prep[0] = Object.assign({}, prep[0], { prepStart: true });
+      out = plan.slice(0, at).concat(off, prep);
+      action = W <= PEAK_EXPRESS ? 'peak_express' : 'replanned';
+    } else {
+      let rest = plan.slice(at);
+      if (rest[0] && isLoadingWeek(rest[0])) {
+        const r = runOf(plan, at);
+        rest = plan.slice(r.s, r.e + 1).map(cleanWeek).concat(plan.slice(r.e + 1));
+      } else if (rest[0] && rest[0].block === 'DELOAD') rest = rest.slice(1);
+      out = plan.slice(0, at).concat(off, rest);
+      fixDeloads(out);
+      action = 'block_restarted';
+    }
+    markReprise(out, back);
+    const rv = out.findIndex(function (x, i) { return i >= back && x.cycleReview; });
+    if (rv >= 0) out[rv] = Object.assign({}, out[rv], { firstReview: true });
+    return { plan: out, action: action, factor: REPRISE.absence, firstReview: true, back: back };
+  }
+  // Compétition ajoutée, déplacée ou annulée : la suite du plan est re-planifiée à partir de la semaine at, l'historique
+  // est gardé. weeks : semaines de at à la compétition comprise (null : cycles off-season) ; 3 ou moins : peak express.
+  // Si les semaines de charge déjà faites et le début du nouveau plan dépassent la limite d'INV-08, le nouveau plan
+  // commence par un deload (et compte une semaine de moins).
+  function replanComp(o) {
+    const level = o.level || 'intermediate', head = o.plan.slice(0, o.at);
+    const build = function (W) {
+      if (!W) return buildPlan({ goal: 'offseason', phase: o.phase, level: level });
+      const t = buildPlan({ goal: 'comp', weeks: W, phase: o.phase, level: level });
+      t[0] = Object.assign({}, t[0], { prepStart: true });
+      return t;
+    };
+    let tail = build(o.weeks), deloadFirst = false;
+    if (streakViolations(head.concat(tail), o.phase).length && (!o.weeks || o.weeks > 2)) {
+      const ref = lastLoadingWeek(head, head.length - 1);
+      const dl = Object.assign({ block: 'DELOAD', k: 1, L: 1 }, ref ? { prevBlock: ref.block, prevL: ref.L, prevK: ref.k } : {});
+      const t2 = [dl].concat(build(o.weeks ? o.weeks - 1 : null));
+      if (ref && !streakViolations(head.concat(t2), o.phase).length) { tail = t2; deloadFirst = true; }
+    }
+    return { plan: head.concat(tail), peakExpress: !!o.weeks && o.weeks <= PEAK_EXPRESS, deloadFirst: deloadFirst };
   }
 
   // ---------- Validateur d'invariants (§2) : erreurs (règles dures) et avertissements (règles souples)
@@ -1506,9 +1895,12 @@
       // Règles souples : séries hebdomadaires par lift (ACC, TRANS ; INT avec un bas de plage abaissé de 2).
       // La plage vérifie le volume de base d'un template : le volume adaptatif et le déficit agressif la déplacent volontairement.
       // Le lift prioritaire a droit à une série de plus que le haut de la plage (§6.4).
-      if (isLoadingWeek(wk) && baseVolume) {
+      // Les baisses voulues d'une semaine (semaine chargée, reprise, décision hebdomadaire, deload partiel, séance manquée)
+      // ne sont pas signalées.
+      if (isLoadingWeek(wk) && baseVolume && !wk.floorSets && !wk.busy && !(wk.missed && wk.missed.length)) {
         const v = weeklySets(sessions);
         LIFTS.forEach(function (l) {
+          if ((wk.setsAdj && wk.setsAdj[l]) || (wk.deloadLifts && wk.deloadLifts.indexOf(l) >= 0)) return;
           const r = WEEKLY_SETS_RANGE[o.phase][l], lo = wk.block === 'INT' ? r[0] - 2 : r[0];
           const hi = r[1] + (o.mods && o.mods.priorityLift === l ? 1 : 0);
           if (v[l] < lo || v[l] > hi) warn('SERIES-HEBDO', w, wk.block + ' ' + l + ' : ' + v[l] + ' séries (plage ' + lo + '–' + hi + ')');
@@ -1521,14 +1913,18 @@
       }
     });
 
-    // INV-09 : le RPE d'un même créneau monte de 0,5 au plus d'une semaine à l'autre dans un bloc
+    // INV-09 : le RPE d'un même créneau monte de 0,5 au plus d'une semaine à l'autre dans un bloc (une semaine 1 commence
+    // un bloc). Un créneau déplacé (séance manquée) ou en deload partiel n'est pas comparé.
     // Règle souple : la charge d'un même créneau (mêmes reps) monte de 5 % au plus d'une semaine à l'autre
     for (let w = 1; w < plan.length; w++) {
       const a = plan[w - 1], b = plan[w];
-      if (!isLoadingWeek(a) || !isLoadingWeek(b) || a.block !== b.block || a.off || b.off) continue;
+      if (!isLoadingWeek(a) || !isLoadingWeek(b) || a.block !== b.block || a.off || b.off || b.k === 1) continue;
       weeks[w].forEach(function (s, si) {
         s.items.forEach(function (it, ii) {
-          const p = weeks[w - 1][si].items[ii].lines[0], c = it.lines[0];
+          const ps = weeks[w - 1][si], pi = ps && ps.items[ii];
+          if (!pi || pi.lift !== it.lift || pi.role !== it.role || pi.movedFrom || it.movedFrom) return;
+          const p = pi.lines[0], c = it.lines[0];
+          if (p.kind === 'deload' || c.kind === 'deload') return;
           if (c.rpe - p.rpe > 0.5 + 1e-9) err('INV-09', w, s.day + ' ' + it.exId + ' : RPE ' + p.rpe + ' → ' + c.rpe);
           // Un seul incrément de plus n'est jamais signalé : c'est le plus petit saut possible
           if (c.reps === p.reps && c.load - p.load > Math.max(0.05 * p.load, opt.inc) + 1e-9) warn('SAUT-5%', w, s.day + ' ' + it.exId + ' : ' + p.load + ' → ' + c.load + ' kg');
@@ -1586,7 +1982,8 @@
       });
       if (lastSession < 2 || lastSession > 3) err('INV-10', plan.length - 1, 'dernière séance à J-' + lastSession);
       // INV-12 : la semaine de compétition fait au plus 50 % du volume moyen des semaines de Réalisation
-      const real = weeks.filter(function (s, w) { return plan[w].block === 'REAL'; }).map(volumeOf);
+      // Les semaines de Réalisation perdues (sans salle, §14) ne comptent pas dans la moyenne
+      const real = weeks.filter(function (s, w) { return plan[w].block === 'REAL' && !plan[w].off; }).map(volumeOf);
       const compW = weeks.filter(function (s, w) { return plan[w].block === 'COMP'; }).map(volumeOf)[0];
       const avg = real.reduce(function (a, b) { return a + b; }, 0) / real.length;
       if (real.length && compW > 0.5 * avg + 1e-9) err('INV-12', plan.length - 1, 'semaine de compétition à ' + Math.round(100 * compW / avg) + ' % de la Réalisation');
@@ -1617,10 +2014,14 @@
     IPF_CLASSES: IPF_CLASSES, weighInProjection: weighInProjection, deficitReminder: deficitReminder, GL: GL, glPoints: glPoints,
     phaseAt: phaseAt, REACTIVE_DAYS: REACTIVE_DAYS, setPhase: setPhase, runOf: runOf, freezeWave: freezeWave,
     relabel: relabel, moveDeload: moveDeload, insertWeek: insertWeek, placeDeloads: placeDeloads, markReprise: markReprise,
-    optionsOf: optionsOf, TECH: TECH, RULES: RULES, techniqueCap: techniqueCap,
+    optionsOf: optionsOf, applyMissed: applyMissed, TECH: TECH, RULES: RULES, techniqueCap: techniqueCap,
     ZONE_LABEL: ZONE_LABEL, NOTE_ZONE: NOTE_ZONE, READINESS: READINESS, readinessR: readinessR, readiness: readiness, readiness7: readiness7,
     WITNESS: WITNESS, witnessSet: witnessSet, todayEffects: todayEffects, zoneParams: zoneParams, reshapeItem: reshapeItem,
     sessionToday: sessionToday, ROLE_WEIGHT: ROLE_WEIGHT, heaviness: heaviness, swapSuggestion: swapSuggestion, backoffCheck: backoffCheck,
     PAIN: PAIN, PAIN_ZONES: PAIN_ZONES, isAvailable: isAvailable, substituteFor: substituteFor, painUpdate: painUpdate, painCaps: painCaps,
+    FATIGUE: FATIGUE, fatigueTarget: fatigueTarget, runEnd: runEnd, lowerRpe: lowerRpe, clearAdj: clearAdj, lastLoadingWeek: lastLoadingWeek,
+    partialDeload: partialDeload, insertReactiveDeload: insertReactiveDeload, weeklyDecision: weeklyDecision,
+    MOVE_INTO: MOVE_INTO, missedSession: missedSession, TIME: TIME, lineMinutes: lineMinutes, sessionMinutes: sessionMinutes, cutOneSet: cutOneSet, trimSession: trimSession,
+    REPRISE: REPRISE, repriseE1rm: repriseE1rm, lostWeek: lostWeek, PEAK_EXPRESS: PEAK_EXPRESS, cleanWeek: cleanWeek, absence: absence, replanComp: replanComp,
   };
 });

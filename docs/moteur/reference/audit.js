@@ -23,6 +23,9 @@ function runAudit() {
   const out = { plans: 0, errors: {}, warnings: {}, defaultWarnings: {}, checks: [] };
   function add(map, id, ex) { if (!map[id]) map[id] = { count: 0, example: ex }; map[id].count++; }
   function check(id, label, n, failures, example) { out.checks.push({ id: id, label: label, n: n, failures: failures, example: example || null }); }
+  const EXAMPLES = {};   // AUDIT_EX=1 : quelques exemples de plus par contrôle en échec (mise au point)
+  function more(id, msg) { if (process.env.AUDIT_EX) { (EXAMPLES[id] = EXAMPLES[id] || []); if (EXAMPLES[id].length < 12) EXAMPLES[id].push(msg); } }
+  out.examples = EXAMPLES;
 
   // ---------- 1. Invariants (§2) sur toutes les combinaisons, via le validateur du moteur
   GOALS.forEach((goal) => PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => CALIBS.forEach((cal) => {
@@ -528,6 +531,192 @@ function runAudit() {
     check('RETOURS', 'Retour après une douleur (paliers de +0,5) et plafond technique (levé au début d\'un bloc) : jamais plus de +0,5 RPE d\'une semaine à l\'autre (INV-09)', n, f, ex);
   }
 
+  // ---------- 17. v0.6 · Décision hebdomadaire (§12.2, §12.6) : chaque motif de fatigue à chaque semaine de chaque plan,
+  // puis des suites de semaines tirées au hasard. Plans valides (INV-01 à 12), compétition et pic inchangés, semaines
+  // passées inchangées, action conforme au score, baisses seulement (RPE et séries), jamais de proposition de phase.
+  {
+    let n = 0, f = 0, ex = null, seqN = 0, seqF = 0, seqEx = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; };
+    const E = PROFILES[1].E;
+    const T = (lift, d) => ({ target: 8, rpe: 8 + d, lift, failed: d >= 2 });
+    const PATTERNS = [
+      { id: 'F2 global', o: { tops: P.LIFTS.map((l) => T(l, 1)) } },
+      { id: 'F1+F2 global', o: { tops: P.LIFTS.map((l) => T(l, 1)), e1rmChange14: { squat: -0.035, bench: -0.035 } } },
+      { id: 'F2+F3+F5', o: { tops: P.LIFTS.map((l) => T(l, 2)), readiness7: -1 } },
+      { id: 'F4 seul', o: { weightSignal: true } },
+    ].concat(P.LIFTS.map((l) => ({ id: `F2 ${l}`, o: { tops: [T(l, 1.5), T(l, 1)] } })),
+      P.LIFTS.map((l) => ({ id: `F1+F2+F5 ${l}`, o: { tops: [T(l, 2), T(l, 2)], e1rmChange14: { [l]: -0.05 } } })));
+    const plans = [];
+    PHASES.forEach((phase) => LEVELS.forEach((level) => [{}, { calib: true }].forEach((cal) => plans.push({ phase, level, plan: P.buildPlan(Object.assign({ goal: 'offseason', phase, level }, cal)), tag: `off-season ${phase} ${level} ${JSON.stringify(cal)}` }))));
+    PHASES.forEach((phase) => [6, 8, 10, 12, 14, 16, 20, 24].forEach((W) => plans.push({ phase, level: 'intermediate', plan: P.buildPlan({ goal: 'comp', weeks: W, phase, level: 'intermediate' }), tag: `prépa ${W} sem. ${phase}` })));
+    const DELOADS = ['reactive_deload', 'deload_advanced', 'deload_replaces', 'partial_deload'];
+    const compOf = (pl) => [pl.length, pl.findIndex((x) => x.block === 'COMP'), pl.filter((x) => x.peak).map((x) => x.peak).join(',')].join('|');
+    const tops = (ss) => ss.map((s) => s.items.map((it) => it.lines[0]));
+    plans.forEach(({ phase, level, plan, tag }) => {
+      const comp = plan.some((x) => !!x.peak);
+      const base = plan.map((wk, w) => P.weekSessions({ plan, w, tpl: 5, phase, E }));
+      for (let w = 0; w < plan.length; w++) PATTERNS.forEach((pt) => [0, 2].forEach((prevScore) => {
+        n++;
+        const sig = P.fatigueSignals(pt.o, level);
+        const d = P.weeklyDecision({ plan, w, phase, sig, prevScore });
+        const where = `${tag}, S${w + 1}, ${pt.id}, score d'avant ${prevScore}`;
+        if (Object.keys(d).some((k) => /phase|diet/i.test(k))) fail(`${where} : la décision parle de phase`);
+        const v = P.validatePlan({ plan: d.plan, tpl: 5, phase, E });
+        if (v.errors.length) fail(`${where} : ${d.action} → ${v.errors[0].id} ${v.errors[0].msg}`);
+        if (comp && compOf(d.plan) !== compOf(plan)) fail(`${where} : la compétition ou le pic a bougé`);
+        if (!comp && (d.plan.length < plan.length || d.plan.length > plan.length + 1)) fail(`${where} : ${d.plan.length} semaines`);
+        for (let i = 0; i <= w; i++) if (d.plan[i].block !== plan[i].block || !!d.plan[i].off !== !!plan[i].off) fail(`${where} : semaine passée S${i + 1} modifiée`);
+        const nx = plan[w + 1], streak = P.loadingStreakAt(plan, w);
+        const want = d.score >= P.FATIGUE.deload || (d.score >= P.FATIGUE.repeat && prevScore >= P.FATIGUE.repeat);
+        const loadable = nx && !nx.peak && nx.block !== 'DELOAD' && !nx.off;
+        if (d.score === 0 && d.action !== 'none') fail(`${where} : action sans signal`);
+        if (loadable && want && streak >= P.FATIGUE.minStreak && DELOADS.indexOf(d.action) < 0 && d.blocked !== 'deload_impossible') fail(`${where} : pas de deload (${d.action})`);
+        if (DELOADS.indexOf(d.action) >= 0 && (!want || streak < P.FATIGUE.minStreak)) fail(`${where} : deload sans raison`);
+        if ((d.action === 'partial_deload') !== (DELOADS.indexOf(d.action) >= 0 && !!d.lift)) fail(`${where} : deload partiel incohérent`);
+        if (d.action === 'partial_deload' && (d.plan[w + 1].deloadLifts || []).indexOf(d.lift) < 0) fail(`${where} : deload partiel absent`);
+        if (['reactive_deload', 'deload_advanced', 'deload_replaces'].indexOf(d.action) >= 0 && d.plan[w + 1].block !== 'DELOAD') fail(`${where} : pas de deload la semaine suivante`);
+        if (d.action === 'rpe' || d.action === 'rpe_sets') {
+          // Structure inchangée : RPE et séries jamais plus hauts ; la semaine suivante, −0,5 exactement sur les lifts visés
+          const lifts = d.lift ? [d.lift] : P.LIFTS;
+          for (let i = w + 1; i < plan.length; i++) {
+            const ss = P.weekSessions({ plan: d.plan, w: i, tpl: 5, phase, E });
+            ss.forEach((s, si) => s.items.forEach((it, ii) => {
+              const a = base[i][si].items[ii], la = a.lines[0], lb = it.lines[0];
+              if (lb.rpe != null && la.rpe != null && lb.rpe > la.rpe + 1e-9) fail(`${where} : RPE monté en S${i + 1} ${it.exId}`);
+              if (P.volumeOf([{ items: [it] }]) > P.volumeOf([{ items: [a] }]) + 1e-9) fail(`${where} : volume monté en S${i + 1} ${it.exId}`);
+              if (i === w + 1 && lifts.indexOf(it.lift) >= 0 && it.role !== 'technique' && la.rpe != null && Math.abs(lb.rpe - Math.max(6, la.rpe - 0.5)) > 1e-9) fail(`${where} : ${it.exId} RPE ${la.rpe} → ${lb.rpe}`);
+              if (i === w + 1 && lifts.indexOf(it.lift) < 0 && JSON.stringify(it.lines) !== JSON.stringify(a.lines)) fail(`${where} : ${it.exId} modifié alors que le lift n'est pas visé`);
+            }));
+          }
+        }
+      }));
+      // Suites de semaines tirées au hasard (graines fixes)
+      for (let seed = 1; seed <= 6; seed++) TPLS.forEach((tpl) => {
+        seqN++;
+        let s = seed * 7919 + tpl, pl = plan, prev = 0;
+        const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+        for (let w = 0; w < pl.length - 1; w++) {
+          const x = rnd();
+          const pt = x < 0.55 ? null : PATTERNS[Math.floor(rnd() * PATTERNS.length)];
+          const sig = P.fatigueSignals(pt ? pt.o : {}, level);
+          const d = P.weeklyDecision({ plan: pl, w, phase, sig, prevScore: prev });
+          pl = d.plan; prev = d.score;
+        }
+        const v = P.validatePlan({ plan: pl, tpl, phase, E });
+        const bad = v.errors.length ? `${v.errors[0].id} ${v.errors[0].msg}` : comp && compOf(pl) !== compOf(plan) ? 'compétition déplacée' : null;
+        if (bad) { seqF++; if (!seqEx) seqEx = `${tag}, ${tpl} j, graine ${seed} : ${bad}`; }
+      });
+    });
+    check('DECISION-HEBDO', 'Décision hebdomadaire, chaque motif de fatigue à chaque semaine : plan valide, compétition fixe, passé intact, action conforme au score, baisses seulement, lift visé seul touché', n, f, ex);
+    check('SUITES-FATIGUE', 'Suites de semaines de fatigue tirées au hasard (6 graines × 3 templates par plan) : plans valides, compétition fixe', seqN, seqF, seqEx);
+  }
+
+  // ---------- 18. v0.6 · Séance manquée et manque de temps (§14), à chaque séance de chaque semaine
+  {
+    let n = 0, f = 0, ex = null, tn = 0, tf = 0, tex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; };
+    const tfail = (msg) => { tf++; if (!tex) tex = msg; };
+    const E = PROFILES[1].E;
+    const ORDER = ['optional_accessory', 'accessory', 'technique_sets', 'backoffs', 'heavy_backoffs', 'technique_slot', 'slot'];
+    GOALS.forEach((goal) => PHASES.forEach((phase) => TPLS.forEach((tpl) => {
+      const plan = P.buildPlan({ goal, phase, level: 'intermediate' });
+      for (let w = 0; w < plan.length; w++) {
+        const ss = P.weekSessions({ plan, w, tpl, phase, E, mods: { priorityLift: 'deadlift' } });
+        ss.forEach((s) => {
+          if (s.special) return;
+          n++;
+          const where = `${goal} ${phase} ${tpl} j, S${w + 1} ${s.day}`;
+          const r = P.missedSession(ss, s.day);
+          const heavies = s.items.filter((it) => it.role === 'heavy' && ['top', 'single'].indexOf(it.lines[0].kind) >= 0);
+          if (r.moved.length + r.lost.length !== heavies.length) fail(`${where} : ${heavies.length} Lourds, ${r.moved.length} déplacés, ${r.lost.length} perdus`);
+          r.moved.forEach((m) => { if (P.DAY_INDEX[m.to] <= P.DAY_INDEX[s.day]) fail(`${where} : ${m.exId} déplacé avant la séance manquée`); });
+          r.sessions.forEach((x) => {
+            if (x.special) return;
+            const h = x.items.filter((it) => it.role === 'heavy').map((it) => it.lift);
+            if (new Set(h).size !== h.length) fail(`${where} : deux Lourds du même lift le ${x.day}`);
+            if (h.indexOf('squat') >= 0 && h.indexOf('deadlift') >= 0 && !x.items.some((it) => it.role === 'mock')) fail(`${where} : squat et deadlift Lourds le ${x.day}`);
+          });
+          const mp = plan.map((x, i) => (i === w ? Object.assign({}, x, { missed: [s.day] }) : x));
+          const v = P.validatePlan({ plan: mp, tpl, phase, E, mods: { priorityLift: 'deadlift' } });
+          // Une ouverture manquée ne se rattrape pas (plus tard, elle tomberait après J-7, J-10 au deadlift) : INV-10 le signale
+          const openers = s.items.filter((it) => it.role === 'opener').map((it) => it.lift);
+          // De même, une séance manquée en semaine de compétition peut avancer la dernière séance (INV-10 : J-2 ou J-3)
+          const errs = v.errors.filter((e) => !(e.id === 'INV-10' && (openers.some((l) => e.msg === l + ' : pas de séance d\'ouverture')
+            || (plan[w].block === 'COMP' && /^dernière séance/.test(e.msg)))));
+          if (errs.length) fail(`${where} : ${errs[0].id} ${errs[0].msg}`);
+          // Manque de temps : de 15 à 90 min
+          let prevKept = -1;
+          for (let m = 15; m <= 90; m += 5) {
+            tn++;
+            const t = P.trimSession(s, m), tw = `${where}, ${m} min`;
+            const steps = t.cuts.map((c) => ORDER.indexOf(c.step));
+            if (steps.some((x, i) => x < 0 || (i > 0 && x < steps[i - 1]))) tfail(`${tw} : ordre des coupes ${t.cuts.map((c) => c.step).join(' ')}`);
+            s.items.forEach((it) => {
+              if (['heavy', 'mock', 'opener'].indexOf(it.role) < 0) return;
+              const k = t.session.items.find((x) => x.exId === it.exId && x.role === it.role);
+              if (!k || JSON.stringify(k.lines[0]) !== JSON.stringify(it.lines[0])) tfail(`${tw} : top set de ${it.exId} touché`);
+            });
+            if (Math.abs(t.minutes - P.sessionMinutes(t.session)) > 1e-9) tfail(`${tw} : durée incohérente`);
+            const onlyProtected = !t.session.acc.length && t.session.items.every((it) => ['heavy', 'mock', 'opener'].indexOf(it.role) >= 0 && it.lines.length === 1);
+            if (!t.fits && !onlyProtected) tfail(`${tw} : ne tient pas alors qu'il reste de quoi couper`);
+            if (t.fits && t.minutes > m + 1e-9) tfail(`${tw} : ${t.minutes} min`);
+            const kept = P.volumeOf([t.session]) + t.session.acc.reduce((a, x) => a + x.sets, 0);
+            if (kept < prevKept) tfail(`${tw} : plus de temps, moins de travail`);
+            prevKept = kept;
+          }
+        });
+      }
+    })));
+    check('SEANCE-MANQUEE', 'Séance manquée : chaque Lourd déplacé plus tard dans la semaine ou perdu, jamais deux Lourds du même lift ni squat et deadlift Lourds le même jour ; plans valides (48 h compris)', n, f, ex);
+    check('MANQUE-TEMPS', 'Manque de temps (15 à 90 min) : coupes dans l\'ordre du §14, top sets des Lourds jamais touchés, plus de temps → jamais moins de travail', tn, tf, tex);
+  }
+
+  // ---------- 19. v0.6 · Semaine perdue, absence, compétition annoncée ou déplacée (§14), à chaque semaine de chaque plan
+  {
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('ABSENCES', msg); };
+    const E = PROFILES[1].E;
+    const plans = [];
+    PHASES.forEach((phase) => LEVELS.forEach((level) => plans.push({ phase, level, plan: P.buildPlan({ goal: 'offseason', phase, level }), tag: `off-season ${phase} ${level}` })));
+    PHASES.forEach((phase) => [6, 10, 16, 24].forEach((W) => plans.push({ phase, level: 'intermediate', plan: P.buildPlan({ goal: 'comp', weeks: W, phase, level: 'intermediate' }), tag: `prépa ${W} sem. ${phase}` })));
+    plans.forEach(({ phase, level, plan, tag }) => {
+      const ci = plan.findIndex((x) => x.block === 'COMP');
+      const valid = (pl, where, skipPeak) => {
+        const v = P.validatePlan({ plan: pl, tpl: 5, phase, E });
+        const errs = v.errors.filter((e) => !(skipPeak && e.id === 'INV-10'));
+        if (errs.length) fail(`${where} : ${errs[0].id} ${errs[0].msg}`);
+      };
+      for (let b = 0; b < plan.length; b++) {
+        n++;
+        const lw = P.lostWeek(plan, b, phase), where = `${tag}, semaine perdue S${b + 1} (${lw.action})`;
+        valid(lw.plan, where, !!plan[b].peak);
+        if (ci >= 0 && lw.plan.findIndex((x) => x.block === 'COMP') !== ci) fail(`${where} : la compétition a bougé`);
+        if (lw.plan.filter((x) => x.control).length !== plan.filter((x) => x.control).length) fail(`${where} : single de contrôle perdu`);
+        [2, 3, 4].forEach((weeks) => {
+          n++;
+          const a = P.absence({ plan, at: b, weeks, phase, level }), aw = `${tag}, absence de ${weeks} sem. dès S${b + 1} (${a.action})`;
+          if (a.action === 'comp_missed') { if (b + weeks <= ci) fail(`${aw} : compétition déclarée manquée`); return; }
+          const W = ci >= 0 ? ci - (b + weeks) + 1 : null;
+          valid(a.plan, aw, W === 1);
+          if (ci >= 0 && (a.plan.length !== plan.length || a.plan.findIndex((x) => x.block === 'COMP') !== ci)) fail(`${aw} : la compétition a bougé`);
+          if (a.factor !== P.REPRISE.absence || !a.firstReview) fail(`${aw} : reprise incomplète`);
+          if (a.plan.slice(b, b + weeks).some((x) => !x.off)) fail(`${aw} : semaines d'absence non marquées`);
+          const back = a.plan[b + weeks];
+          if (ci < 0 && back && P.isLoadingWeek(back) && (back.k !== 1 || !back.reprise)) fail(`${aw} : bloc non relancé à sa semaine 1`);
+        });
+      }
+      // Compétition annoncée ou déplacée à chaque semaine, de 2 à 24 semaines
+      for (let at = 0; at < plan.length; at++) for (let W = 2; W <= 24; W += 1) {
+        n++;
+        const r = P.replanComp({ plan, at, weeks: W, phase, level }), where = `${tag}, compétition à ${W} sem. annoncée en S${at + 1}`;
+        valid(r.plan, where, false);
+        if (r.plan.length !== at + W || r.plan[r.plan.length - 1].block !== 'COMP') fail(`${where} : ${r.plan.length} semaines`);
+        if (r.peakExpress !== (W <= P.PEAK_EXPRESS)) fail(`${where} : peak express`);
+      }
+    });
+    check('ABSENCES', 'Semaine perdue, absence de 2 à 4 semaines, compétition annoncée (2 à 24 semaines) à chaque semaine : plans valides, compétition fixe, bloc relancé, singles de contrôle gardés', n, f, ex);
+  }
+
   out.ms = Date.now() - t0;
   out.hardErrors = Object.values(out.errors).reduce((a, b) => a + b.count, 0) + out.checks.reduce((a, c) => a + c.failures, 0);
   return out;
@@ -544,6 +733,7 @@ if (require.main === module) {
   Object.keys(r.errors).filter((id) => !/^INV-|^48H$/.test(id)).forEach((id) => console.log(`  ${id} ÉCHEC × ${r.errors[id].count} — ${r.errors[id].example}`));
   console.log('\nContrôles de cohérence :');
   r.checks.forEach((c) => console.log(`  ${c.id.padEnd(15)} ${c.failures ? 'ÉCHEC × ' + c.failures + ' / ' + c.n + ' — ' + c.example : 'OK (' + c.n + ')'} · ${c.label}`));
+  Object.keys(r.examples).forEach((id) => r.examples[id].forEach((m) => console.log(`    ${id} : ${m}`)));
   console.log('\nComparaison avec la v0.4 :');
   console.log(`  Lift prioritaire : la règle de la v0.4 (+1 sur le Lourd seulement) était sans effet sur les principaux dans ${r.priorityV04Void.void} cas sur ${r.priorityV04Void.n}`);
   console.log(`  Planificateur de la v0.4 (répartition puis bornes) : plan invalide ou semaines CALIB ajoutées pour W = ${r.plannerV04Fail.join(', ') || 'aucun'}`);

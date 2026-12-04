@@ -518,6 +518,119 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
     [f2.repeatedFail, f2.st.tech.squat, +f2.st.E.squat.toFixed(1), +f2cut.st.E.squat.toFixed(1), P.RULES.failCut], [true, [8], 154.4, 150.6, false]);
 }
 
+// =====================================================================================================
+// v0.6 · Lot 3 : décision hebdomadaire, deload réactif, fatigue par lift, cas limites (§12.2, §12.5, §12.6, §14)
+// =====================================================================================================
+{
+  const cut = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  const comp = P.buildPlan({ goal: 'comp16', phase: 'deficit', level: 'intermediate' });
+  const chain3 = (pl) => pl.map((w) => (w.off ? 'OFF' : w.block === 'DELOAD' ? 'D' + (w.reactive ? 'r' : '') : w.peak ? w.peak : w.block[0] + w.k + '/' + w.L)
+    + (w.control ? '*' : '') + (w.reprise ? '+' : '') + (w.firstReview ? '#' : '') + (w.deloadLifts ? '[' + w.deloadLifts.join(',') + ']' : '')).join(' ');
+  const val = (pl) => P.validatePlan({ plan: pl, tpl: 5, phase: 'deficit', E: E175, opt }).errors.map((e) => e.id);
+  const day = (pl, w, d) => P.weekSessions({ plan: pl, w, tpl: 5, phase: 'deficit', E: E175, opt }).find((s) => s.day === d);
+  const ln = (it) => it.lines.map((l) => [l.n, l.reps, l.rpe == null ? null : l.rpe, l.load]);
+  const top = (t, r, lift, failed) => ({ target: t, rpe: r, lift, failed: !!failed });
+
+  // T59 : score 1 → RPE −0,5 sur Lourd, Volume et Modéré, jusqu'à la fin du bloc ; le bloc suivant repart sur la vague
+  const s1 = P.fatigueSignals({ tops: [top(7.5, 8.5, 'squat'), top(7.5, 8.5, 'bench')] });
+  const d1 = P.weeklyDecision({ plan: cut, w: 0, phase: 'deficit', sig: s1 });
+  eq('T59 score 1 (F2 sur squat et bench) en ACC S1 : RPE −0,5 en S2 et S3 (squat du samedi 5 @ 7,5 puis 5 @ 8), Technique inchangé, INT inchangée, plan valide',
+    [P.fatigueScore(s1, 'deficit'), d1.action, d1.scale, d1.lift, ln(day(d1.plan, 1, 'Sam').items[0]), ln(day(d1.plan, 2, 'Sam').items[0])[0], ln(day(d1.plan, 1, 'Sam').items[2]),
+      JSON.stringify(day(d1.plan, 4, 'Sam').items.map(ln)) === JSON.stringify(day(cut, 4, 'Sam').items.map(ln)), val(d1.plan)],
+    [1, 'rpe', 4, null, [[1, 5, 7.5, 135], [2, 5, 6.5, 127.5]], [1, 5, 8, 137.5], ln(day(cut, 1, 'Sam').items[2]), true, []]);
+
+  // T60 : score 2 → −1 série Volume/Modéré la semaine suivante seulement, et RPE −0,5 ; score ≥ 2 une 2e semaine → deload réactif
+  const s2 = P.fatigueSignals({ tops: [top(7.5, 8.5, 'squat'), top(7.5, 8.5, 'bench')], e1rmChange14: { squat: -0.031, bench: -0.03 } });
+  const d2 = P.weeklyDecision({ plan: cut, w: 0, phase: 'maintenance', sig: s2 });
+  const sets = (s) => s.items.map((it) => it.lines.reduce((x, l) => x + l.n, 0));
+  eq('T60 score 2 (F1 et F2, maintien) en S1 : S2 à −1 série Volume/Modéré (lundi 2+2, mardi 2), Lourd et Technique inchangés, squat high-bar à RPE 7 (7,5 − 0,5) ; S3 avec ses séries',
+    [P.fatigueScore(s2, 'maintenance'), d2.action, sets(day(d2.plan, 1, 'Lun')), sets(day(d2.plan, 1, 'Mar')), sets(day(d2.plan, 1, 'Mer')), sets(day(d2.plan, 1, 'Sam')), sets(day(d2.plan, 2, 'Lun')), day(d2.plan, 1, 'Lun').items[0].lines[0].rpe],
+    [2, 'rpe_sets', [2, 2], [2], [3, 2], [3, 3, 2], [3, 3], 7]);
+  const d3 = P.weeklyDecision({ plan: d2.plan, w: 1, phase: 'maintenance', sig: s2, prevScore: 2 });
+  eq('T60 score 2 deux semaines de suite → deload réactif ; le deload planifié de la semaine d\'après est avancé (l\'INT gagne la semaine), plan valide',
+    [d3.action, d3.scale, chain3(d3.plan), val(d3.plan)], ['deload_advanced', 5, 'A1/2 A2/2 Dr I1/4 I2/4 I3/4 I4/4* D', []]);
+
+  // T61 : score ≥ 3 → deload réactif. Sans compétition le plan s'allonge ; avec, la date ne bouge pas
+  const s3 = P.fatigueSignals({ tops: [top(7.5, 10, 'squat', true), top(7.5, 10, 'bench', true), top(7.5, 9, 'deadlift')], e1rmChange14: { squat: -0.05 } });
+  const d4 = P.weeklyDecision({ plan: cut, w: 0, phase: 'deficit', sig: s3 });
+  const d5 = P.weeklyDecision({ plan: cut, w: 5, phase: 'deficit', sig: s3 });
+  const dl = day(d5.plan, 6, 'Sam').items[0];
+  eq('T61 score 4 : pas de deload réactif après 1 seule semaine de charge (RPE −0,5 et −1 série) ; en INT S2 : deload inséré avant le single de contrôle, plan de 9 semaines, squat 2 × 2 à 90 % de la charge de la S2 (3 @ 8)',
+    [P.fatigueScore(s3, 'deficit'), d4.action, d4.blocked, d5.action, chain3(d5.plan), dl.lines[0].kind, dl.lines[0].n, dl.lines[0].reps, dl.lines[0].load, val(d5.plan)],
+    [4, 'rpe_sets', 'deload_too_soon', 'reactive_deload', 'A1/3 A2/3 A3/3 D I1/3 I2/3 Dr I3/3* D', 'deload', 2, 2, P.roundLoad(0.9 * P.roundLoad(170 * P.pct(3, 8))), []]);
+  const c1 = P.weeklyDecision({ plan: comp, w: 5, phase: 'deficit', sig: s3 });
+  const c2 = P.weeklyDecision({ plan: comp, w: 9, phase: 'deficit', sig: s3 });
+  const c3 = P.weeklyDecision({ plan: comp, w: 10, phase: 'deficit', sig: s3 });
+  eq('T61 prépa de 16 semaines : TRANS S2 → deload avancé, l\'INT passe à 4 semaines ; INT S2 → le deload remplace l\'INT S3 ; INT S3 → semaines de pic inchangées ; 16 semaines, plans valides',
+    [chain3(c1.plan), c1.plan.length, val(c1.plan), c2.action, chain3(c2.plan).split(' ').slice(8, 12).join(' '), c2.plan.length, val(c2.plan), c3.action],
+    ['A1/3 A2/3 A3/3 D T1/2 T2/2 Dr I1/4 I2/4 I3/4 I4/4 R1 R2 R3 TAPER COMP', 16, [], 'deload_replaces', 'I1/3 I2/3 Dr R1', 16, [], 'peak_unchanged']);
+
+  // T62 : fatigue d'un seul lift (§12.6) → réponse sur ce lift seulement
+  const sq = P.fatigueSignals({ tops: [top(7.5, 10, 'squat', true), top(7.5, 10, 'squat', true), top(7.5, 7.5, 'bench')], e1rmChange14: { squat: -0.045 } });
+  const d6 = P.weeklyDecision({ plan: cut, w: 1, phase: 'deficit', sig: sq });
+  const w2 = P.weekSessions({ plan: d6.plan, w: 2, tpl: 5, phase: 'deficit', E: E175, opt });
+  const w2n = P.weekSessions({ plan: cut, w: 2, tpl: 5, phase: 'deficit', E: E175, opt });
+  const kinds = (ss) => ss.map((s) => s.items.map((it) => it.exId + ':' + it.lines[0].kind).join(',')).join(' ');
+  const others = (ss) => JSON.stringify(ss.map((s) => s.items.filter((it) => it.lift !== 'squat').map(ln)));
+  eq('T62 F1, F2 et F5 viennent du squat (score 4) : deload partiel du squat en S3 (tous ses créneaux en deload, samedi 2 × 3 à 122,5 kg), bench et deadlift inchangés, plan valide',
+    [JSON.stringify(sq.lifts), P.fatigueTarget(sq), d6.action, d6.lift, chain3(d6.plan), kinds(w2), ln(w2[4].items[0]), others(w2) === others(w2n), val(d6.plan)],
+    ['{"F1":["squat"],"F2":["squat"],"F5":["squat"]}', 'squat', 'partial_deload', 'squat', 'A1/3 A2/3 A3/3[squat] D I1/3 I2/3 I3/3* D',
+      'squat_hb:deload,bench:top bench_2ct:top deadlift:top,squat_paused:deload bench_2ct:straight squat:deload,bench:top,dl_paused:straight', [[2, 3, null, 122.5]], true, []]);
+  const b1 = P.fatigueSignals({ tops: [top(7.5, 9, 'bench'), top(7.5, 8.5, 'bench'), top(7.5, 7.5, 'squat')] });
+  const d7 = P.weeklyDecision({ plan: cut, w: 0, phase: 'deficit', sig: b1 });
+  const sys = P.fatigueSignals({ tops: [top(7.5, 9, 'bench')], readiness7: -1 });
+  eq('T62 F2 du bench seul (score 1) : RPE −0,5 sur le bench seulement ; avec F3 (forme) en plus, la réponse touche tous les lifts',
+    [P.fatigueTarget(b1), d7.action, JSON.stringify(d7.plan[1].rpeAdj), P.fatigueTarget(sys), JSON.stringify(P.weeklyDecision({ plan: cut, w: 0, phase: 'deficit', sig: sys }).plan[1].rpeAdj)],
+    ['bench', 'rpe', '{"bench":-0.5}', null, '{"squat":-0.5,"bench":-0.5,"deadlift":-0.5}']);
+
+  // T63 : cumul et limites des baisses de RPE ; F6 ; jamais de diet break ni de changement de phase
+  let pl = cut;
+  [0, 1].forEach((w) => { pl = P.weeklyDecision({ plan: pl, w, phase: 'deficit', sig: s1 }).plan; });
+  const f6 = P.weeklyDecision({ plan: cut, w: 0, phase: 'deficit', sig: P.fatigueSignals({ pain: true, painLifts: ['bench'] }) });
+  const keys = Object.keys(P.weeklyDecision({ plan: cut, w: 1, phase: 'deficit', sig: s3 }));
+  eq('T63 deux scores 1 de suite : S2 à −0,5, S3 à −1 ; F6 (épaule) : substitution signalée, RPE −0,5 sur le bench ; aucune sortie ne parle de phase ni de diet break',
+    [pl[1].rpeAdj.squat, pl[2].rpeAdj.squat, val(pl), f6.substitute, f6.lift, f6.action, keys.some((k) => /phase|diet/i.test(k))], [-0.5, -1, [], true, 'bench', 'rpe', false]);
+
+  // T64 : séance manquée (§14)
+  const ses5 = P.weekSessions({ plan: cut, w: 0, tpl: 5, phase: 'deficit', E: E175, opt });
+  const ses3 = P.weekSessions({ plan: cut, w: 0, tpl: 3, phase: 'deficit', E: E175, opt });
+  const ses4 = P.weekSessions({ plan: cut, w: 0, tpl: 4, phase: 'deficit', E: E175, opt });
+  const m5 = P.missedSession(ses5, 'Mer'), m3 = P.missedSession(ses3, 'Lun'), m4 = P.missedSession(ses4, 'Jeu'), m5s = P.missedSession(ses5, 'Sam');
+  const names = (s) => s.items.map((it) => it.exId + (it.movedFrom ? '<' + it.movedFrom : '')).join(',');
+  const missPlan = cut.map((x, i) => (i === 0 ? Object.assign({}, x, { missed: ['Mer'] }) : x));
+  eq('T64 séance manquée : 5 jours, mercredi → deadlift Lourd jeudi (pas samedi : squat Lourd, INV-07) ; 3 jours, lundi → squat Lourd vendredi à la place du squat high-bar ; 4 jours, jeudi et 5 jours, samedi → perdu ; plan valide',
+    [JSON.stringify(m5.moved), names(m5.sessions[3]), m5.sessions[2].special, names(m3.sessions[2]), JSON.stringify(m4.lost), JSON.stringify(m5s.lost), names(day(missPlan, 0, 'Jeu')), val(missPlan)],
+    ['[{"exId":"deadlift","lift":"deadlift","to":"Jeu","replaces":null}]', 'deadlift<Mer,bench_2ct', 'missed', 'bench,squat<Lun', '["deadlift"]', '["squat","bench"]', 'deadlift<Mer,bench_2ct', []]);
+
+  // T65 : manque de temps (§14)
+  const ses = P.weekSessions({ plan: cut, w: 0, tpl: 5, phase: 'deficit', E: E175, opt, mods: { priorityLift: 'deadlift' } });
+  const t45 = P.trimSession(ses[4], 45), t30 = P.trimSession(ses[4], 30), t20 = P.trimSession(ses[4], 20), lun = P.trimSession(ses[0], 35), mar = P.trimSession(ses[1], 20);
+  const shape = (t) => t.session.items.map((it) => it.exId + ':' + it.lines.map((l) => l.n + 'x' + l.reps).join('+')).join(' ');
+  eq('T65 samedi (49 min) en 45 min : 1 série de dl pausé et 1 back-off de bench en moins ; en 30 min : top sets de squat et de bench seuls ; en 20 min : idem, ça ne tient pas',
+    [ses.map((s) => P.sessionMinutes(s)), shape(t45), t45.minutes, shape(t30), t30.minutes, shape(t20), t20.fits],
+    [[43.5, 27, 37, 25, 49], 'squat:1x5+2x5 bench:1x5+1x5 dl_paused:1x4', 43.5, 'squat:1x5 bench:1x5', 24, 'squat:1x5 bench:1x5', false]);
+  eq('T65 lundi en 35 min : le renforcement d\'abord (leg curl, rowing), puis une back-off de bench ; mardi en 20 min : l\'optionnel d\'abord (oiseau, élévations, curl), puis le reste',
+    [lun.cuts.map((c) => c.step + ':' + c.id), mar.cuts.map((c) => c.step + ':' + c.id), mar.minutes],
+    [['accessory:leg_curl', 'accessory:row_chest', 'backoffs:bench'], ['optional_accessory:rear_delt', 'optional_accessory:lateral', 'optional_accessory:hammer'], 18]);
+
+  // T66 : semaine perdue et absence (§14)
+  const lw = [1, 2, 6].map((b) => P.lostWeek(cut, b, 'deficit'));
+  eq('T66 semaine perdue : ACC S2 → semaine insérée, reprise ensuite ; ACC S3 (deload la semaine d\'après) → le deload est avancé ; INT S3 (single de contrôle) → le single est gardé, après la reprise ; e1RM × 0,97',
+    [lw.map((r) => r.action), lw.map((r) => chain3(r.plan)), lw.map((r) => val(r.plan)), P.repriseE1rm(E175, 7).squat],
+    [['off_inserted', 'deload_advanced', 'off_inserted'], ['A1/3 OFF A2/3+ A3/3 D I1/3 I2/3 I3/3* D', 'A1/2 A2/2 OFF I1/4 I2/4 I3/4 I4/4* D', 'A1/3 A2/3 A3/3 D I1/3 I2/3 OFF I3/3*+ D'], [[], [], []], 164.9]);
+  const ab = P.absence({ plan: cut, at: 5, weeks: 2, phase: 'deficit' });
+  const abc = P.absence({ plan: comp, at: 5, weeks: 3, phase: 'deficit' }), abx = P.absence({ plan: comp, at: 12, weeks: 2, phase: 'deficit' });
+  eq('T66 absence de 2 semaines en INT S2 : INT relancée à sa semaine 1 après la reprise, bilan traité comme un premier, e1RM × 0,95 ; en prépa : re-planification à date fixe, peak express à 2 semaines',
+    [ab.action, chain3(ab.plan), ab.firstReview, ab.factor, val(ab.plan), abc.action, chain3(abc.plan), abc.plan.length, val(abc.plan), abx.action, chain3(abx.plan).split(' ').slice(11).join(' ')],
+    ['block_restarted', 'A1/3 A2/3 A3/3 D I1/3 OFF OFF I1/3+ I2/3 I3/3* D#', true, 0.95, [], 'replanned', 'A1/3 A2/3 A3/3 D T1/3 OFF OFF OFF I1/4+ I2/4 I3/4 I4/4 R2 R3 TAPER COMP', 16, [], 'peak_express', 'R1 OFF OFF TAPER COMP']);
+
+  // T67 : compétition ajoutée ou déplacée, peak express (§14)
+  const rp = [3, 6, 12].map((W) => P.replanComp({ plan: cut, at: 2, weeks: W, phase: 'deficit' }));
+  eq('T67 compétition annoncée en ACC S3 : dans 3 semaines → peak express (RÉAL, Affûtage, Compét) ; dans 6 → INT puis pic ; dans 12 → deload d\'abord (5 semaines de charge sinon, INV-08) ; plans valides',
+    [rp.map((r) => chain3(r.plan)), rp.map((r) => r.peakExpress), rp.map((r) => r.deloadFirst), rp.map((r) => val(r.plan))],
+    [['A1/3 A2/3 R3 TAPER COMP', 'A1/3 A2/3 I1/2 I2/2 R2 R3 TAPER COMP', 'A1/3 A2/3 D T1/3 T2/3 T3/3 D I1/3 I2/3 I3/3 R2 R3 TAPER COMP'], [true, false, false], [false, false, true], [[], [], []]]);
+}
+
 // ---- Plans
 ['deficit', 'maintenance', 'surplus'].forEach(ph => {
   ['offseason', 'comp16'].forEach(goal => {

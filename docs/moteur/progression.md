@@ -236,6 +236,11 @@ INV-03 (échauffements) n'est pas vérifié : le moteur de référence ne génè
 | SECHE-AGRESSIVE | Déficit agressif mesuré : activé à n'importe quelle semaine, levé au début d'un bloc, jamais plus de +0,5 RPE d'une semaine à l'autre (INV-09) | 6 600 | OK |
 | SEANCE-DU-JOUR | Séance du jour : notes × séries témoins × douleurs sur toutes les séances ; INV-01 à 07, zones ordonnées, bonus seulement en ACC, TRANS et INT, « plus dur » = Orange, douleur : RPE ≤ 7 et jamais plus de séries | 216 720 | OK |
 | RETOURS | Retour après une douleur (paliers de +0,5) et plafond technique (levé au début d'un bloc) : jamais plus de +0,5 RPE d'une semaine à l'autre (INV-09) | 334 725 | OK |
+| DECISION-HEBDO | Décision hebdomadaire, chaque motif de fatigue à chaque semaine : plan valide, compétition fixe, passé intact, action conforme au score, baisses seulement, lift visé seul touché | 10 160 | OK |
+| SUITES-FATIGUE | Suites de semaines de fatigue tirées au hasard (6 graines × 3 templates par plan) : plans valides, compétition fixe | 756 | OK |
+| SEANCE-MANQUEE | Séance manquée : chaque Lourd déplacé plus tard dans la semaine ou perdu, jamais deux Lourds du même lift ni squat et deadlift Lourds le même jour ; plans valides (48 h compris) | 936 | OK |
+| MANQUE-TEMPS | Manque de temps (15 à 90 min) : coupes dans l'ordre du §14, top sets des Lourds jamais touchés, plus de temps → jamais moins de travail | 14 976 | OK |
+| ABSENCES | Semaine perdue, absence de 2 à 4 semaines, compétition annoncée (2 à 24 semaines) à chaque semaine : plans valides, compétition fixe, bloc relancé, singles de contrôle gardés | 6 939 | OK |
 
 **Règles souples** : aucun avertissement sur les plans sans modulateur, aucun sur toutes les combinaisons. Les plages de séries hebdomadaires (§8.1) ne sont vérifiées que sur le volume de base : le volume adaptatif et le déficit agressif les déplacent volontairement.
 

@@ -116,6 +116,12 @@ Le **validateur** vérifie ces règles avant de publier une séance ou un plan. 
 
 INV-01 et INV-05 sont vérifiés aussi après le recalcul en direct des back-offs, pour chacun des quatre boutons de validation (§10.3, §10.5) : un top set validé n'ajoute jamais de série et ne remonte jamais une back-off au niveau du top set.
 
+**Précisions de la v0.6**, pour les plans modifiés en cours de route (§12.2, §14) :
+
+- **INV-08.** Une prépa re-planifiée (compétition annoncée ou déplacée, absence) est jugée à partir de sa première semaine (`prepStart`) : l'exception des prépas courtes dépend de la durée de la nouvelle prépa, et les semaines déjà faites comptent dans la suite en cours sans être signalées. Dans un plan qui traverse plusieurs phases, chaque semaine prend la limite de sa phase.
+- **INV-09.** La semaine 1 d'un bloc fait exception, y compris un bloc relancé après une absence. Un créneau n'est comparé qu'à lui-même (même lift, même rôle). Un Lourd reporté après une séance manquée n'est donc pas comparé au créneau qu'il remplace, et un lift en deload partiel (§12.6) n'est pas comparé à ses semaines de charge.
+- **INV-12.** Une semaine de Réalisation perdue (§14) ne compte pas dans la moyenne : sinon, une semaine à 0 série la ferait baisser.
+
 Règles **souples** (simples avertissements) :
 
 - séries hebdomadaires par lift hors de la plage du §8.1, vérifiées sur le volume de base du template (le volume adaptatif et le déficit agressif la déplacent volontairement) ;
@@ -165,7 +171,7 @@ flowchart LR
 | Événement | Ce que fait le moteur | Fonctions |
 |---|---|---|
 | Inscription | e1RM tirés de séries récentes (§4.2) ; template choisi selon les jours disponibles (§6.5) ; plan construit (§7.5, §7.6) ; 2 semaines en mode calibration (§10.5) | `buildMacroPlan` |
-| Début de semaine | Revue de la semaine écoulée (§12.2), e1RM prédit (§11.3), puis génération des séances | `weeklyReview`, `predictE1rm`, `generateWeek` |
+| Début de semaine | Revue de la semaine écoulée : signaux, score, puis RPE −0,5, −1 série ou deload réactif, sur un lift ou sur tous (§12.2, §12.6) ; e1RM prédit (§11.3) ; génération des séances | `weeklyReview` (référence : `fatigueSignals`, `weeklyDecision`), `predictE1rm`, `generateWeek` |
 | Avant la séance | Échauffements générés ; check-in facultatif en un geste, série témoin, douleur en cours (§10.1, §10.2, §12.4) | `adjustForReadiness` (référence : `sessionToday`) |
 | Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5). Back-off : règles d'arrêt (§10.4). Autres séries : simple enregistrement | `onSetValidated` (référence : `applyTopSet`, `backoffCheck`) |
 | Douleur signalée | Arrêt de l'exercice, substitution, −1 série et RPE ≤ 7 sur le pattern, retour par paliers (§12.4) | `painUpdate`, `painCaps` |
@@ -175,6 +181,10 @@ flowchart LR
 | Fin de cycle | Bilan : apprentissage de la vitesse, volume adaptatif, rotation des variantes, point sur le poids (§7.6, §11.3, §12.3, §5.6, §8.5) | `cycleReview` |
 | Changement de phase (par l'athlète) | Effet le lundi suivant, vague du bloc figée, lissage réactif 2 semaines après une sèche (§8.5) | `setPhase`, `freezeWave` |
 | Calendrier (examens, voyage, vacances) | Deload déplacé, semaine allégée ou semaine sans salle insérée (§7.10) | `placeDeloads` |
+| Séance manquée | Le Lourd de la séance est reporté plus tard dans la semaine, ou perdu ; le reste est abandonné (§14) | `missedSession` |
+| Peu de temps aujourd'hui | Séance coupée dans l'ordre du §14 pour tenir dans le temps donné ; jamais le top set d'un Lourd | `trimSession` |
+| Semaine perdue, absence | Deload avancé ou semaine insérée, semaine de reprise, e1RM × 0,97 ou × 0,95, bloc relancé après 2 semaines ou plus (§14) | `lostWeek`, `absence`, `repriseE1rm` |
+| Compétition annoncée, déplacée ou annulée | Suite du plan re-planifiée, historique gardé ; peak express à 3 semaines ou moins (§14) | `replanComp` |
 | Compétition | Tentatives, puis 2e et 3e essais recalculés en direct (§13.3) | `selectAttempts`, `nextAttempt` |
 
 L'athlète n'intervient que pour valider ses séries. Il *peut* en faire plus (saisir le détail d'une série, répondre au check-in, changer ses jours ou sa phase nutritionnelle), mais rien de tout cela n'est obligatoire.
@@ -553,7 +563,7 @@ En v0.4, la répartition était proportionnelle, puis bornée, et rejetée si la
 | Bornes de longueur | ACC 3–6, TRANS 2–5, INT 2–4 | idem | idem |
 | Semaines de charge max sans deload (INV-08) | 4 | 5 | 6 |
 
-- **Faisable** si chaque suite de semaines de charge respecte le maximum. Pour une prépa de 10 semaines ou moins, la dernière suite avant RÉAL a droit à +1 : c'est l'exception d'INV-08 (§2). En v0.4, le planificateur l'autorisait mais pas INV-08, si bien que la table ci-dessous violait INV-08 à 9 semaines en déficit et à 10 au maintien.
+- **Faisable** si chaque suite de semaines de charge respecte le maximum. Pour une prépa de 10 semaines ou moins, la dernière suite avant RÉAL a droit à +1 : c'est l'exception d'INV-08 (§2). En v0.4, le planificateur l'autorisait mais pas INV-08, si bien que la table ci-dessous violait INV-08 à 9 semaines en déficit et à 10 au maintien. Une prépa re-planifiée en cours de route (§14) a droit à la même exception, d'après sa propre durée (`prepStart`, §2).
 - **Score** = Σ |L − L_préférée| + 0,5 × nb_deloads, + 2 s'il n'y a pas d'ACC en surplus, − 0,25 s'il y a un ACC hors déficit. Le score le plus bas gagne ; en cas d'égalité, le moins de blocs, puis la plus courte suite de semaines de charge.
 - **Aucune solution** : 1 semaine CALIB est ajoutée en tête (elle compte dans la première suite, INV-08) et on recommence avec W − 1, **une seule fois**. Avec la répartition bornée, ce cas n'arrive pour aucune durée de 2 à 60 semaines.
 
@@ -631,7 +641,7 @@ Les meilleurs programmes procèdent de la même façon : RTS et Barbell Medicine
   - **ACC ou TRANS** : décision à la fin du bloc ; la dernière semaine est répétée.
   - **INT** : décision à l'avant-dernière semaine ; la semaine répétée passe avant celle du single de contrôle, qui reste la dernière du cycle, pour que les bilans comparent toujours des singles pris au même moment.
   - **Avec les cycles d'un intermédiaire** : après ACC3 ou INT3 en sèche (ACC4, INT4) ; après INT4 seulement au maintien et en surplus (INT5), car ACC5 et ACC6 sont déjà au maximum d'INV-08. Dans l'audit, 192 fins de bloc sur 219 le permettent ; les 27 autres sont refusées par INV-08 (T20, `canPushDeload`, `pushDeload`).
-- **Deload avancé** : si la fatigue monte, un deload réactif arrive plus tôt (§12.2).
+- **Deload avancé** : si la fatigue monte, un deload réactif arrive plus tôt. Quand le deload planifié tombe la semaine d'après, c'est lui qui est avancé d'une semaine, plutôt que d'en faire deux de suite (§12.2).
 - Un diet break décidé par l'athlète (§8.5) est aligné sur un deload chaque fois que possible.
 
 **Pourquoi ce format.** Dans l'enquête de Rogerson et al. (2024) auprès de 246 athlètes de force et de physique, le deload est surtout planifié à l'avance, parfois combiné à l'autorégulation. Il est déclenché quand la performance stagne ou quand les courbatures et les douleurs articulaires augmentent, et les athlètes gardent en général les mêmes exercices. Coleman et al. (2024) ont comparé une semaine d'arrêt complet, au milieu de 9 semaines d'entraînement, à un entraînement continu : l'arrêt n'a rien changé à l'hypertrophie et a freiné les gains de force du bas du corps. D'où un deload actif : on réduit le volume, on garde la fréquence et une intensité modérée.
@@ -1063,6 +1073,23 @@ Une caméra de smartphone ou un capteur peut mesurer la vitesse moyenne concentr
 |---|---|---|---|
 | Échecs répétés : e1RM −2,5 % après 2 top sets ratés en 14 jours sur un créneau (§14) | −0,01 % | +0,08 % (baisse de forme de −5 %) | Option, désactivée. Les échecs sont rares (0,3 à 3,7 % des top sets), et après deux échecs la tendance (α = 0,6) a déjà fait baisser l'e1RM |
 
+- **Pics de fatigue et décision hebdomadaire (v0.6, §12.2, §12.6).**
+  - **Le modèle** : un pic masque 6 % de la force, sur les trois lifts ou sur un seul. Il en reste 60 % la semaine suivante, 20 % après un deload. Il arrive dans 8 % des semaines de charge, environ 3 fois par an.
+  - **La comparaison** : mêmes athlètes et mêmes pics, sans puis avec la décision hebdomadaire, sur 300 années par scénario. Le moteur ne voit que les validations des top sets (F1, F2, F5).
+
+  | Scénario | Top sets ratés | Séries à la limite (RPE ≥ 9,5 ou ratées) | Écart de suivi | Décisions par an |
+  |---|---|---|---|---|
+  | Sans pic | 0,32 → 0,31 % | 1,93 → 1,90 % | 1,04 → 1,05 % | 0,7 baisse de RPE, 0,06 avec une série en moins, aucun deload |
+  | Pics sur les 3 lifts | 2,13 → 1,95 % | 4,63 → 4,18 % | 1,56 → 1,56 % | 2,0 baisses de RPE, 1,1 avec une série en moins, 0,55 deload réactif ; année de 55,4 semaines au lieu de 55 |
+  | Pics sur le squat seul | 1,03 → 1,00 % | 2,93 → 2,85 % | 1,25 → 1,25 % | 1,7, 0,4, 0,07 deload complet et 0,08 partiel |
+  | Ton cas (sèche puis maintien), pics sur les 3 lifts | 2,15 → 1,88 % | 4,78 → 4,28 % | 1,53 → 1,53 % | 1,9, 1,1, 0,66 deload complet et 0,04 partiel ; 49,4 semaines au lieu de 49 |
+  | Pics sur les 3 lifts, tout validé « comme prévu » | 2,28 → 2,20 % | 4,90 → 4,80 % | 2,65 → 2,52 % | 0,2, 0,3, 0,29 deload |
+
+  - **Sans pic**, la décision ne déclenche aucun deload : il n'y a pas de fausse alerte.
+  - **Avec des pics**, elle évite environ un échec sur dix et une série à la limite sur dix, pour 0,55 à 0,66 deload réactif par an. Le suivi de l'e1RM ne change pas : la décision joue sur l'effort, pas sur l'estimation.
+  - **Quand tout est validé « comme prévu »**, le moteur ne voit presque que les échecs : il décide peu et l'effet est plus faible.
+  - **Limite** : dans le modèle, le repos efface la fatigue, sans effet d'entraînement en plus. Ces chiffres mesurent ce que la décision évite et ce qu'elle coûte en semaines, pas un gain de force.
+
 ---
 
 ## 12. Fatigue, deload réactif, volume adaptatif
@@ -1080,6 +1107,8 @@ Les signaux sont évalués chaque semaine, et en continu pour F6.
 | **F5** | Échecs | Au moins 2 séries manquées non planifiées dans la semaine |
 | **F6** | Douleur | ≥ 4/10 sur la même zone 2 séances de suite |
 
+Chaque signal note aussi **les lifts d'où il vient** (v0.6, `sig.lifts`) : F1 les lifts dont l'e1RM a baissé d'au moins le seuil du niveau, F2 ceux dont la dérive moyenne atteint +0,75, F5 ceux des échecs et des séries manquées, F6 ceux de la zone douloureuse (§12.4). Un signal qu'on ne peut pas attribuer, par exemple un top set saisi sans son lift, compte pour les trois. F3 (forme) et F4 (poids) viennent de l'athlète entier : ils sont **systémiques**. C'est ce qui permet de répondre sur un seul lift (§12.6).
+
 ### 12.2 Décision hebdomadaire
 
 **Score de fatigue** = nombre de signaux de la semaine. En déficit, F1 (performance) et F4 (poids) comptent **double** : en déficit, ce sont les deux signaux qui annoncent une vraie perte de force.
@@ -1088,18 +1117,44 @@ Les signaux sont évalués chaque semaine, et en continu pour F6.
 |---|---|
 | 0, et dérive RPE ≤ −0,75 pendant 2 semaines | L'e1RM monte déjà via le lissage et la tendance (§11.3). Le volume ne change qu'au bilan de cycle (§12.3) |
 | 0 sur tout le bloc, dérive RPE ≤ 0, readiness moyenne ≥ 0 et aucun e1RM en baisse | Le moteur propose de repousser le deload planifié d'une semaine (§7.7) |
-| 1 | Semaine suivante : RPE −0,5 sur les rôles Lourd, Volume et Modéré |
-| 2 | Semaine suivante : −1 série Volume/Modéré et RPE −0,5. Si le score reste ≥ 2 une 2e semaine → deload réactif |
+| 1 | RPE −0,5 sur les rôles Lourd, Volume et Modéré, de la semaine suivante à la fin du bloc |
+| 2 | Idem, et −1 série la semaine suivante sur les créneaux du volume adaptatif (Volume et Modéré, Technique pour le deadlift, §7.4), sans descendre sous 2. Si le score reste ≥ 2 une 2e semaine → deload réactif |
 | ≥ 3 | Deload réactif la semaine suivante. Le moteur ne propose pas de diet break (v0.6) : la nutrition reste la décision de l'athlète (§8.5) |
-| F6 (quel que soit le score) | Substitution du mouvement douloureux (§12.4) et −1 série sur le pattern |
+| F6 (quel que soit le score) | Substitution du mouvement douloureux et −1 série sur le pattern (§12.4). F6 compte aussi dans le score |
 
-- **Retour sur la vague après un RPE −0,5** : le RPE d'un créneau remonte de +0,5 au plus par semaine (INV-09). Comme la vague monte elle aussi de 0,5 par semaine, le créneau reste en général 0,5 sous la vague jusqu'à la fin du bloc ; le bloc suivant repart normalement. La v0.4 ne le précisait pas, et un retour direct sur la vague aurait fait +1 RPE en une semaine.
-- **Dans le moteur de référence** : les signaux et le score (`fatigueSignals`, `fatigueScore`, T42) et le deload repoussé (`canPushDeload`, `pushDeload`, T20). Les actions des scores 1 à 3 et le deload réactif ne le sont pas encore.
+Quand tous les signaux viennent d'un seul lift, la réponse ne touche que ce lift, et le deload réactif devient un deload partiel (§12.6).
 
-**Insertion d'un deload réactif :**
+**Règles d'application** (v0.6, `weeklyDecision`) :
 
-- **Sans compétition** : le bloc est prolongé d'une semaine (les semaines restantes glissent).
-- **Avec compétition** : la date ne bouge pas. Le moteur raccourcit le bloc le plus en amont qui le permet, et ne touche jamais à RÉAL ni à l'Affûtage.
+- **La baisse de RPE dure jusqu'à la fin du bloc.** Le RPE d'un créneau ne remonte que de 0,5 par semaine (INV-09), comme la vague : un créneau baissé de 0,5 reste donc 0,5 sous la vague jusqu'à la fin du bloc, et le bloc suivant repart normalement. La v0.4 ne le précisait pas, et un retour direct sur la vague aurait fait +1 RPE en une semaine. Deux décisions de suite se cumulent (−1), jusqu'à −1,5 au plus. Une baisse déjà plus forte, comme celle d'une semaine de reprise (§14), est gardée. Les créneaux Technique ne changent pas.
+- **La série en moins ne vaut que pour la semaine suivante.** Si le score retombe, les séries reviennent la semaine d'après : une série de plus ne fait pas monter le RPE, et INV-09 ne la limite pas.
+- **Pas de décision après un repos.** Le moteur ne décide rien à la fin d'une semaine de deload ou sans salle (`after_rest`) : le repos était déjà la réponse, et la semaine n'a rien remesuré. Sans cette règle, un e1RM encore sous celui d'il y a 14 jours (F1) baissait le RPE de tout le bloc suivant ; les simulations l'ont montré.
+- **Rien à changer** quand la semaine suivante est déjà un deload ou une semaine sans salle (`already_deload`), ou une semaine de pic (`peak_unchanged`) : RÉAL, affûtage et compétition ne bougent pas, ce sont les règles du module compétition qui s'appliquent (§13).
+- **Pas de deload réactif trop tôt.** Il faut au moins 2 semaines de charge d'affilée : la première semaine de charge après un deload ne suffit pas à en déclencher un autre. Le moteur applique alors les actions du score 2 (`deload_too_soon`).
+
+**Placement d'un deload réactif** (`insertReactiveDeload`). Le moteur essaie dans cet ordre et garde le premier placement qui respecte INV-08 :
+
+1. **Le deload planifié tombe la semaine d'après** : il est avancé d'une semaine, plutôt que d'en faire deux de suite (`deload_advanced`). Le bloc en cours perd sa dernière semaine, le bloc d'après en gagne une, comme au §7.10. Pas si la semaine qui vient porte le single de contrôle : il reste la dernière semaine d'INT.
+2. **Sinon, un deload est inséré** (`reactive_deload`). Sans compétition, la suite du plan glisse d'une semaine. Avec compétition, la date ne bouge pas : le premier bloc de charge à venir qui a au moins 3 semaines en perd une. RÉAL et l'affûtage ne bougent jamais.
+3. **En prépa, s'il ne reste aucun bloc à raccourcir**, le deload prend la place de la semaine qui vient, si son bloc garde au moins 2 semaines et qu'elle ne porte pas de single de contrôle (`deload_replaces`).
+4. **Sinon, le deload est impossible** (`deload_impossible`) et le moteur applique les actions du score 2.
+
+- **Charges** : celles d'un deload planifié (§7.7), calculées sur la dernière semaine de charge faite. Après l'INT S2 en sèche, le squat prévu 3 @ 8 à 147,5 kg donne un deload de 2 × 2 à **132,5 kg** (T61).
+- **Après le deload**, la suite du même bloc repart sur la vague, sans les baisses de RPE ni de séries d'avant : le deload a effacé la fatigue qui les justifiait. INV-09 ne compare que deux semaines de charge consécutives d'un même bloc, et le deload les sépare.
+
+**Exemples** (T59 à T61) :
+
+| Fin de semaine | Score | Décision | Plan |
+|---|---|---|---|
+| Cycle en sèche (ACC3 → D → INT3* → D), ACC S1 | 1 (F2 au squat et au bench) | RPE −0,5 en S2 et S3 : squat du samedi 5 @ 7,5 à 135 kg, puis 5 @ 8 à 137,5 kg | inchangé |
+| Même cycle, ACC S1 | 4 | Une seule semaine de charge : RPE −0,5 et −1 série | inchangé |
+| Même cycle, ACC S2, 2e semaine à 2 | 2 | Deload planifié avancé | ACC2 → **D** → INT4* → D, 8 semaines |
+| Même cycle, INT S2 | 4 | Deload inséré avant le single de contrôle | ACC3 → D → INT2 → **D** → INT S3* → D, 9 semaines |
+| Prépa de 16 semaines en sèche, TRANS S2 | 4 | Deload planifié avancé, l'INT passe à 4 semaines | … → TRANS2 → **D** → INT4 → RÉAL3 → Affût. → Compét, 16 semaines |
+| Même prépa, INT S2 | 4 | Plus de bloc à raccourcir : le deload remplace l'INT S3 | … → INT2 → **D** → RÉAL3 → …, 16 semaines |
+| Même prépa, INT S3 | 4 | Semaine de pic ensuite : rien ne change | inchangé |
+
+Dans l'audit (`DECISION-HEBDO`, `SUITES-FATIGUE`), chaque motif de fatigue à chaque semaine de chaque plan (10 160 cas), puis des suites de semaines de fatigue tirées au hasard (756), donnent des plans valides. La compétition ne bouge pas, les semaines passées restent intactes, le RPE et les séries ne font que baisser, et seulement sur le lift visé quand il y en a un.
 
 ### 12.3 Bilan de cycle et volume adaptatif
 
@@ -1149,13 +1204,23 @@ Le moteur répond au niveau le plus bas qui suffit, et ne monte d'un cran que si
 |---|---|---|---|
 | 1. Série | Top set plus dur que prévu | Back-offs recalculées plus légères, ou une de moins (§10.3, §10.4) | RTS : baisse de charge, arrêt sur un pourcentage de fatigue |
 | 2. Séance | Readiness Orange ou Rouge, série témoin plus dure | RPE −0,5, une back-off de moins, échange de séance (§10.1, §10.2) | Autorégulation avant séance (Juggernaut AI), RTS |
-| 3. Exercice | Douleur, échecs répétés sur un créneau | Substitution, −1 série sur le pattern, e1RM du créneau −2,5 % (§12.4, §14) | Pratique de coaching : adapter plutôt qu'arrêter |
-| 4. Semaine | Score de fatigue 1 ou 2 | Score 1 : RPE −0,5. Score 2 : RPE −0,5 et −1 série Volume/Modéré (§12.2) | Gestion de la fatigue (RP) |
-| 5. Deload | Score ≥ 3, ou ≥ 2 deux semaines de suite | Deload réactif (§12.2) | Juggernaut, RP |
+| 3. Exercice | Douleur, échecs répétés sur un créneau | Substitution, −1 série sur le pattern (§12.4) ; indicateur technique après 2 échecs en 14 jours (§10.6, §14) | Pratique de coaching : adapter plutôt qu'arrêter |
+| 4. Semaine | Score de fatigue 1 ou 2 | Score 1 : RPE −0,5 jusqu'à la fin du bloc. Score 2 : en plus, −1 série Volume/Modéré la semaine suivante. Sur un seul lift quand les signaux ne viennent que de lui (§12.2, §12.6) | Gestion de la fatigue (RP) |
+| 5. Deload | Score ≥ 3, ou ≥ 2 deux semaines de suite, après au moins 2 semaines de charge | Deload réactif, ou deload partiel du lift concerné (§12.2, §12.6) | Juggernaut, RP |
 | 6. Cycle | Au bilan : indice de fatigue élevé, progression sous le seuil | −1 série au cycle suivant (§12.3), rotation de variante (§5.6) | Volume adaptatif (RP) |
 | 7. Information | F4, déficit agressif, e1RM en baisse pendant la sèche | Le moteur affiche la vitesse de perte, le signal F4 et les e1RM. La nutrition reste la décision de l'athlète : pas de proposition de diet break ni de fin de sèche (§8.5) | 3DMJ / Helms ; essai ICECAP |
 
 Dans l'autre sens, quand c'est trop simple : « plus facile » et « de combien ? » recalent les charges dès la séance suivante (§10.5), la série témoin permet de prendre 2,5 % de plus sur le top set (§10.2), la zone Vert + autorise +0,5 RPE sur le top set (§10.1), le bilan apprend une vitesse plus rapide (§11.3), un cycle sans fatigue mais sous l'attendu gagne une série (§12.3), et le deload peut être repoussé d'une semaine (§7.7).
+
+### 12.6 Fatigue par lift (v0.6)
+
+Une mauvaise semaine au squat ne justifie pas d'alléger le bench. Le moteur regarde donc d'où viennent les signaux (§12.1) avant de répondre :
+
+- **Un seul lift visé** (`fatigueTarget`) : tous les signaux présents parmi F1, F2, F5 et F6 viennent du même lift, et il n'y a ni F3 (forme) ni F4 (poids). F3 et F4 disent que c'est l'athlète entier qui est fatigué : la réponse touche alors les trois lifts.
+- **Scores 1 et 2** : la baisse de RPE et la série en moins ne touchent que les créneaux de ce lift, variantes comprises. Les autres lifts suivent le plan.
+- **Deload partiel** au lieu d'un deload réactif (`partialDeload`) : la semaine suivante, tous les créneaux du lift passent en deload (§7.7, sur la dernière semaine de charge faite), et les autres lifts suivent le plan. Le plan ne s'allonge pas et la compétition ne bouge pas. Pour ce lift, la suite du bloc repart sur la vague. Un deload partiel ne remet pas à zéro le compteur d'INV-08 : la semaine reste une semaine de charge.
+- **Exemple (T62)**, en sèche : en ACC S2, deux top sets de squat ratés et un e1RM du squat à −4,5 % sur 14 jours. F1, F2 et F5 viennent tous du squat (score 4). En S3, tous les créneaux du squat passent en deload, dont le squat du samedi en 2 × 3 à **122,5 kg** (90 % des 137,5 kg prévus en S2). Le bench et le deadlift ne changent pas. Une semaine où seul le bench dérive (F2, score 1) baisse le RPE du bench seulement ; avec une forme moyenne basse en plus (F3), la baisse touche les trois lifts.
+- **Dans les simulations** (§11.8), quand les pics de fatigue ne touchent que le squat, un peu plus de la moitié des deloads sont partiels. Les autres restent complets parce qu'un autre lift a aussi donné un signal la même semaine, le plus souvent une dérive du RPE au deadlift.
 
 ---
 
@@ -1234,17 +1299,71 @@ Option « stratégie de total » : le 3e deadlift peut être choisi pour atteind
 
 | Événement | Règle |
 |---|---|
-| **1 séance manquée** | Le créneau Lourd d'un lift qui n'a pas encore été travaillé lourd cette semaine est reporté sur la séance suivante, à la place de son créneau Technique, dans le respect d'INV-07. Le reste de la séance est abandonné. |
-| **Semaine perdue** | Semaine de reprise : séries au plancher et e1RM × 0,97. Le RPE baisse de 1, créneaux Technique compris, et cette baisse reste jusqu'à la fin du bloc : remonter de 1 la semaine suivante violerait INV-09 (v0.6, `markReprise`). Le bloc reprend où il s'était arrêté. Une semaine sans salle connue à l'avance est placée par le calendrier (§7.10). |
-| **Absence ≥ 14 jours** | e1RM × 0,95, semaine de reprise, bloc relancé à sa semaine 1. Le bilan de ce cycle est traité comme un premier bilan, sans apprentissage de la vitesse (§12.3). Avec compétition : re-planification. |
-| **Date de compétition modifiée** | Re-planification à partir de la semaine en cours. L'historique est conservé. |
+| **1 séance manquée** | Chaque Lourd de la séance va sur la première séance suivante de la semaine où il est permis (conditions ci-dessous), à la place du créneau Technique de son lift, à défaut de son Modéré ou de son Volume. Sinon, il est perdu. Le reste de la séance est abandonné (`missedSession`). |
+| **Semaine perdue** (maladie, imprévu) | Si le deload planifié tombait la semaine d'après, il est avancé sur la semaine perdue, qui sert de repos. Sinon, une semaine sans salle est insérée comme au §7.10, puis vient une semaine de reprise : séries au plancher, RPE −1 jusqu'à la fin du bloc, créneaux Technique compris, car remonter de 1 la semaine suivante violerait INV-09 (`lostWeek`, `markReprise`). Le bloc reprend où il s'était arrêté. e1RM × 0,97 au retour. Une semaine sans salle connue à l'avance est placée par le calendrier (§7.10). |
+| **Absence ≥ 14 jours** | Semaines d'absence insérées, bloc en cours relancé à sa semaine 1, semaine de reprise, e1RM × 0,95. Le bilan de ce cycle est traité comme un premier bilan, sans apprentissage de la vitesse (§12.3). Avec compétition, la date ne bouge pas et la suite est re-planifiée (`absence`). |
+| **Compétition annoncée, déplacée ou annulée** | La suite du plan est re-planifiée à partir de la semaine en cours (§7.5, ou cycles off-season si elle est annulée), l'historique est gardé. La nouvelle prépa commence par un deload si INV-08 l'exige (`replanComp`). |
 | **Phase nutritionnelle modifiée** | Par l'athlète seulement (§8.5). Modulateurs appliqués dès le lundi suivant. La vague RPE du bloc en cours et de son deload reste figée (`freezeWave`). |
-| **Compétition dans moins de 3 semaines** | Mode « peak express » : RÉAL → Affûtage → Compét uniquement. |
+| **Compétition dans 3 semaines ou moins** | Mode « peak express » : RÉAL → Affûtage → Compét uniquement (Affûtage → Compét à 2 semaines). |
 | **Nouvel utilisateur** | Mode calibration sur les 2 premières semaines de charge : le ressenti des top sets pèse plus, α = 0,6 (§10.5). Aucune semaine n'est ajoutée. Échelle RPE guidée (descriptions et vidéos) si l'athlète ne connaît pas le RPE. Semaine d'introduction CALIB seulement si l'e1RM est incertain (§7.2). |
 | **Échecs répétés sur un même créneau** | 2 top sets ratés en 14 jours : indicateur technique (§10.6). L'e1RM du créneau −2,5 % est une option, désactivée : dans les simulations, elle ne change presque rien (§11.8). |
-| **Manque de temps** | On coupe dans cet ordre : renforcement optionnel → renforcement → back-offs des créneaux Technique → back-offs des Modéré/Volume. **Jamais le top set d'un Lourd.** |
+| **Manque de temps** | La séance est coupée pour tenir dans le temps donné, dans l'ordre ci-dessous. **Jamais le top set d'un Lourd**, ni un mock, ni une ouverture (`trimSession`). |
 | **Rattrapage de deux séances le même jour** | Interdit par défaut. |
 | **Envie de connaître son max** | Test de max sur demande (§13.5) : mini-peak de 2–3 semaines, traité comme une compétition à domicile. Hors déficit de préférence, refusé en déficit agressif. |
+
+**Séance manquée (v0.6, T64).** Un Lourd reporté doit respecter, sur la séance qui le reçoit :
+
+- pas d'autre Lourd du même lift ce jour-là, ni de squat Lourd avec un deadlift Lourd (INV-07) ;
+- 48 h d'écart avec les autres Lourds du lift (§6.5) ;
+- rien au-dessus de l'ouverture après J-14, ou J-17 au deadlift (INV-10).
+
+S'il n'y a pas de créneau du lift à remplacer, il s'ajoute en tête de séance. Exemples en ACC S1, en sèche :
+
+- template 5 jours, mercredi manqué : deadlift Lourd le jeudi, pas le samedi (squat Lourd ce jour-là) ;
+- 3 jours, lundi manqué : squat Lourd le vendredi, à la place du squat high-bar ;
+- 5 jours, samedi manqué, ou 4 jours, jeudi manqué : perdu, la semaine est finie.
+
+**Manque de temps (v0.6, T65).** L'athlète donne le temps dont il dispose. Le moteur estime la durée de la séance, repos du §9.8 compris :
+
+- 4 min par top set ou single, 3 par back-off, 2,5 par série droite (Technique, deload, % de l'ouverture), 1,5 par série de renforcement, 15 pour un mock ;
+- 8 min d'échauffement par lift, 4 pour une variante d'un lift déjà chaud.
+
+Il coupe ensuite dans cet ordre, en partant de la fin de la séance, jusqu'à ce qu'elle tienne :
+
+1. renforcement optionnel (curl marteau, élévations latérales, oiseau), exercice par exercice ;
+2. reste du renforcement, exercice par exercice ;
+3. séries des créneaux Technique au-delà de la 1re, une à la fois ;
+4. back-offs des Volume et Modéré, une à la fois ;
+5. back-offs des Lourds, une à la fois ;
+6. créneaux Technique entiers ;
+7. créneaux Volume et Modéré entiers.
+
+Si la séance ne tient toujours pas, elle garde ses top sets et le moteur le signale. La v0.5 s'arrêtait à l'étape 4 : une séance de Lourds ne pouvait pas être raccourcie.
+
+Exemple en ACC S1, en sèche, deadlift prioritaire : le samedi dure 49 min.
+
+- En 45 min : 1 série de deadlift pausé et 1 back-off de bench en moins.
+- En 30 min : il reste les top sets du squat et du bench (24 min).
+- En 20 min : ça ne tient pas.
+
+**Semaine perdue, absence, compétition (v0.6, T66, T67).** Exemples dans le cycle en sèche (ACC3 → D → INT3* → D) et la prépa de 16 semaines en sèche :
+
+| Événement | Plan |
+|---|---|
+| ACC S2 perdue | ACC S1 → **sans salle** → ACC S2 (reprise) → ACC S3 → D → INT3* → D, 9 semaines |
+| ACC S3 perdue | Le deload est avancé sur la semaine perdue : ACC2 → **semaine perdue** → INT4* → D, 8 semaines |
+| INT S3 perdue (single de contrôle) | INT S2 → **sans salle** → INT S3* (reprise) → D : le single est gardé |
+| 2 semaines d'absence à partir de l'INT S2 | INT S1 → **2 semaines sans salle** → INT relancée à sa S1 (reprise), puis S2, S3* → D. Bilan traité comme un premier ; 11 semaines |
+| Prépa, 3 semaines d'absence à partir de la TRANS S2 | La date ne bouge pas : INT4 (S1 en reprise) → RÉAL2 → Affût. → Compét sur les 8 semaines qui restent |
+| Prépa, 2 semaines d'absence à partir de la RÉAL S2 | Peak express : Affût. → Compét |
+| Cycle, compétition annoncée en ACC S3, dans 3 semaines | Peak express : RÉAL1 → Affût. → Compét |
+| Idem, dans 6 semaines | INT2 → RÉAL2 → Affût. → Compét |
+| Idem, dans 12 semaines | **Deload** → TRANS3 → Deload → INT3 → RÉAL2 → Affût. → Compét. Sans le deload d'abord, les 2 semaines faites et la TRANS feraient 5 semaines de charge, une de trop en sèche (INV-08) |
+
+Dans l'audit (`SEANCE-MANQUEE`, `MANQUE-TEMPS`, `ABSENCES`, 22 851 cas) :
+
+- chaque séance manquée, chaque semaine perdue, chaque absence de 2 à 4 semaines et chaque compétition annoncée de 2 à 24 semaines à l'avance, à chaque semaine de chaque plan, donnent un plan valide, sans déplacer la compétition ;
+- chaque séance coupée, de 15 à 90 min, suit l'ordre ci-dessus et ne touche jamais le top set d'un Lourd ; plus de temps ne donne jamais moins de travail.
 
 ---
 
@@ -1482,7 +1601,7 @@ rotation:
 
 ## 16. Cas de test de référence
 
-Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14 à T18, T20 à T35 et T37 à T58 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur des modules qu'il n'implémente pas encore : tentatives en direct (T12, T13) et renforcement (T19).
+Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14 à T18, T20 à T35 et T37 à T67 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur des modules qu'il n'implémente pas encore : tentatives en direct (T12, T13) et renforcement (T19).
 
 | # | Entrée | Attendu |
 |---|---|---|
@@ -1544,6 +1663,15 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T56 | Épaule à 5/10 au bench du samedi, en sèche | S2 : bench → **bench prise serrée** (lundi 80 puis 75 kg, samedi 85 puis 80 kg), 2ct du mardi à 82,5 puis 77,5 kg, −1 série. Sous 3/10 aux jours 8 et 10 → fin ; plafond **7,5 / 8 / 8,5** puis rien. F6 après 2 séances à 4/10 ; consultation à 7/10 ou après 14 jours. Genou → squat tempo ; bas du dos → deadlift gardé sans blocs, sur blocs s'ils sont déclarés |
 | T57 | Technique dégradée, squat 5 @ 7,5 à 135 kg | « Plus facile » : E reste **170** ; « plus dur » : **167,5**. 2 fois en 14 jours → plafond −0,5 : **5 @ 7 à 132,5 kg**, pas de Vert + sur le squat, gardé jusqu'au début du bloc suivant |
 | T58 | 2 top sets ratés en 14 jours sur le squat Lourd (3 reps sur 5) | Indicateur technique ; E = **154,4** par le lissage (tendance) ; 150,6 avec l'option −2,5 %, **désactivée** par défaut (§11.8) |
+| T59 | Cycle en sèche (ACC3 → D → INT3* → D), fin de l'ACC S1 : top sets de squat et de bench à 8,5 pour 7,5 (F2, score 1) | RPE −0,5 en S2 et S3 : squat du samedi **5 @ 7,5 à 135 kg** (back-offs 2 × 5 @ 6,5 à 127,5 kg), puis **5 @ 8 à 137,5 kg**. Technique et INT inchangés, plan valide |
+| T60 | Même cycle, au maintien : F1 (squat −3,1 %, bench −3 % sur 14 j) et F2, score 2 | S2 : **−1 série** Volume/Modéré (lundi 2 + 2 au lieu de 3 + 3 ; les créneaux déjà à 2 restent à 2), squat high-bar à RPE **7** (7,5 − 0,5) ; S3 retrouve ses séries. Score 2 une 2e semaine : le deload planifié est **avancé**, ACC2 → D → INT4* → D, plan valide |
+| T61 | Même cycle en sèche : top sets de squat et de bench ratés, deadlift à 9 pour 7,5, squat −5 % sur 14 j (score 4) | ACC S1 : pas de deload réactif après une seule semaine de charge, RPE −0,5 et −1 série. INT S2 : deload **inséré** avant le single de contrôle, 9 semaines, squat 2 × 2 à **132,5 kg** (90 % des 147,5 kg prévus en S2). Prépa de 16 semaines : TRANS S2 → deload avancé, INT4 ; INT S2 → le deload **remplace** l'INT S3 ; INT S3 → pic inchangé. Toujours 16 semaines, plans valides |
+| T62 | En sèche, ACC S2 : 2 top sets de squat ratés, squat −4,5 % sur 14 j (F1, F2 et F5 au squat, score 4) | **Deload partiel du squat** en S3 : tous ses créneaux en deload, samedi 2 × 3 à **122,5 kg** ; bench et deadlift inchangés ; plan valide. F2 au bench seul (score 1) : RPE −0,5 sur le bench seulement ; avec F3 en plus, sur les 3 lifts |
+| T63 | Deux semaines de suite à score 1 ; douleur à l'épaule (F6) | RPE **−0,5** en S2, **−1** en S3 ; F6 : substitution signalée et RPE −0,5 sur le bench. Aucune sortie ne parle de phase ni de diet break |
+| T64 | Séance manquée, ACC S1 en sèche | 5 jours, mercredi : deadlift Lourd **le jeudi** (pas le samedi : squat Lourd, INV-07) ; 3 jours, lundi : squat Lourd le vendredi, à la place du squat high-bar ; 4 jours, jeudi, et 5 jours, samedi : **perdu**. Plan valide |
+| T65 | Manque de temps, ACC S1 en sèche, deadlift prioritaire : séances de 43,5 / 27 / 37 / 25 / 49 min | Samedi en 45 min : 1 série de DL pausé et 1 back-off de bench en moins (**43,5 min**) ; en 30 min : top sets du squat et du bench seuls (**24 min**) ; en 20 min : ne tient pas. Lundi en 35 min : leg curl, rowing, puis une back-off de bench. Mardi en 20 min : oiseau, élévations latérales, curl marteau (**18 min**) |
+| T66 | Semaine perdue, absence | ACC S2 perdue → semaine insérée, puis reprise ; ACC S3 → deload avancé ; INT S3 → single de contrôle gardé, après la reprise ; squat 170 × 0,97 = **164,9**. 2 semaines d'absence en INT S2 → INT relancée à sa S1, bilan traité comme un premier, e1RM × 0,95. Prépa de 16 semaines : 3 semaines d'absence en TRANS S2 → re-planifiée, toujours 16 semaines ; 2 semaines en RÉAL S2 → **peak express** |
+| T67 | Compétition annoncée en ACC S3 d'un cycle en sèche, dans 3, 6 ou 12 semaines | **RÉAL1 → Affût. → Compét** (peak express) ; **INT2 → RÉAL2 → Affût. → Compét** ; **Deload → TRANS3 → Deload → INT3 → RÉAL2 → Affût. → Compét** (deload d'abord : INV-08). Plans valides |
 
 ---
 

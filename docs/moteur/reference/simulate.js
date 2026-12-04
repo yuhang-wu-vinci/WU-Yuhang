@@ -56,7 +56,10 @@ function yearPlan(phases) {
 // o : { plan, E0, truth: { factor (S0 = E0 × factor), rate: taux annuel par phase { deficit, maintenance, surplus },
 //       ratios: vrais ratios des variantes { exId: ratio } (sinon ceux du moteur) },
 //       honest, engine: 'v05' | 'v04', newAthlete, seed, tpl, fatigue, dayNoise, rpeNoise, step: { week, size },
-//       rule: règles candidates de la v0.6 { failCut } (§11.8) }
+//       rule: règles candidates de la v0.6 { failCut } (§11.8),
+//       decisions: décision hebdomadaire de la v0.6 (§12.2, §12.6) appliquée au plan chaque fin de semaine,
+//       spikes: pics de fatigue { p (probabilité par semaine de charge), size (capacité masquée), decay (reste après une
+//               semaine), recover (reste après un deload), lift (un seul lift, sinon tous) } }
 function simulate(o) {
   const r = rng(o.seed);
   const eng = ENGINES[o.engine || 'v05'];
@@ -64,19 +67,27 @@ function simulate(o) {
   const fat = o.fatigue == null ? 0.004 : o.fatigue;
   const dayNoise = o.dayNoise == null ? 0.015 : o.dayNoise;
   const rpeNoise = o.rpeNoise == null ? 0.5 : o.rpeNoise;
-  const plan = o.plan.map((w) => Object.assign({}, w));
+  let plan = o.plan.map((w) => Object.assign({}, w));
   if (o.newAthlete) { let c = 0; plan.forEach((w) => { if (c < 2 && P.isLoadingWeek(w)) { w.calib = true; c++; } }); }
+  // v0.6 : fatigue par lift (le deload partiel n'efface que celle du lift), pics de fatigue tirés à part (un tirage par
+  // semaine du calendrier : mêmes pics avec et sans décision hebdomadaire)
+  const rS = rng((o.seed ^ 0x5bd1e995) >>> 0);
+  const fL = { squat: 0, bench: 0, deadlift: 0 }, streakL = { squat: 0, bench: 0, deadlift: 0 }, spike = { squat: 0, bench: 0, deadlift: 0 };
+  const capOf = (l) => S[l] * (1 - fL[l] - spike[l]);
+  const eHist = [];
+  let prevScore = 0;
+  const dec = { rpe: 0, rpe_sets: 0, deload: 0, partial: 0, blocked: 0 };
   const trueRatio = (exId) => (o.truth.ratios && o.truth.ratios[exId] != null ? o.truth.ratios[exId] : P.EXERCISES[exId].ratio);
   let st = { E: Object.assign({}, o.E0), ratios: {}, prev: {}, lastComp: {} };
   const S = {}; P.LIFTS.forEach((l) => { S[l] = o.E0[l] * (o.truth.factor || 1); });
   const S0 = Object.assign({}, S);
   const state = { multiplier: { squat: 1, bench: 1, deadlift: 1 }, volumeOffset: {}, rpeBonus: {} };
   const nDays = P.TEMPLATES[tpl].days.length;
-  let streak = 0, f = 0, loadingSeen = 0, reviewsDone = 0;
+  let loadingSeen = 0, reviewsDone = 0;
   let eRef = Object.assign({}, st.E), signals = 0, loadingInCycle = 0, predictions = 0;
   let feedback = { squat: 0, bench: 0, deadlift: 0 };
   const m = {
-    n: 0, err: 0, absErr: 0, gap: 0, nGap: 0, earlyGap: 0, nEarly: 0, nVar: 0, varErr: 0,
+    n: 0, err: 0, absErr: 0, gap: 0, nGap: 0, earlyGap: 0, nEarly: 0, nVar: 0, varErr: 0, grind: 0, over: 0,
     easier: 0, harder: 0, failed: 0, asPlanned: 0, tooEasy: 0, reviews: [], converged: null, mFirst: null,
   };
   for (let w = 0; w < plan.length; w++) {
@@ -84,7 +95,14 @@ function simulate(o) {
     const rate = o.truth.rate[phase];
     P.LIFTS.forEach((l) => { S[l] *= Math.pow(1 + rate, 1 / 52); });
     // Fatigue : +0,4 % de capacité masquée par semaine de charge consécutive, effacée par le deload
-    if (P.isLoadingWeek(wk) || wk.block === 'CALIB') { streak++; f = fat * (streak - 1); } else { streak = 0; f = 0; }
+    const loading = (P.isLoadingWeek(wk) || wk.block === 'CALIB') && !wk.off;
+    P.LIFTS.forEach((l) => {
+      const part = !!(wk.deloadLifts && wk.deloadLifts.indexOf(l) >= 0);
+      if (loading && !part) streakL[l]++; else streakL[l] = 0;
+      fL[l] = fat * Math.max(0, streakL[l] - 1);
+      if (o.spikes) spike[l] *= loading && !part ? o.spikes.decay : o.spikes.recover;
+    });
+    if (o.spikes) { const x = rS(); if (loading && x < o.spikes.p) (o.spikes.lift ? [o.spikes.lift] : P.LIFTS).forEach((l) => { spike[l] += o.spikes.size; }); }
     if (P.isLoadingWeek(wk)) loadingSeen++;
     const early = P.isLoadingWeek(wk) && loadingSeen <= EARLY_WEEKS;
     // Prédiction du moteur au passage à la semaine
@@ -94,6 +112,7 @@ function simulate(o) {
     }
     const mods = { volumeOffset: state.volumeOffset, rpeBonus: state.rpeBonus };
     let weekGap = 0, weekTops = 0, weekFails = 0, weekTrue = 0, weekTrueN = 0;
+    const weekList = [];
     for (let d = 0; d < nDays; d++) {
       // Les charges du jour sont calculées avec l'état du moteur du jour (les validations de la veille comptent)
       const ses = P.weekSessions({ plan, w, tpl, phase, E: st.E, mods, ratios: eng.ratios ? st.ratios : undefined })[d];
@@ -103,7 +122,7 @@ function simulate(o) {
         const t = it.lines[0];
         if (t.kind !== 'top' && t.kind !== 'single') return;
         const l = it.lift, tr = trueRatio(it.exId);
-        const capNoNoise = S[l] * (1 - f);
+        const capNoNoise = capOf(l);
         const nMax = repsMax(t.load / (capNoNoise * tr * form));
         let status, repsDone = null, trueRpe = null, gap = null;
         if (nMax < t.reps) { status = 'failed'; repsDone = Math.max(0, Math.floor(nMax)); }
@@ -121,12 +140,15 @@ function simulate(o) {
         if (it.exId !== l) { m.nVar++; m.varErr += Math.abs((st.E[l] * P.ratioOf(it.exId, st.ratios)) / (capNoNoise * tr) - 1); }
         if (trueRpe != null) {
           m.gap += trueRpe - t.rpe; m.nGap++;
+          if (trueRpe - t.rpe > 0) m.over += trueRpe - t.rpe;
+          if (trueRpe >= 9.5) m.grind++;
           if (early) { m.earlyGap += trueRpe - t.rpe; m.nEarly++; }
           weekTrue += trueRpe - t.rpe; weekTrueN++;
         }
         m[status === 'as_planned' ? 'asPlanned' : status]++;
         // Le moteur ne voit que le geste : RPE implicite
-        weekGap += P.implicitRpe(status, t.rpe, gap) - t.rpe; weekTops++; if (status === 'failed') weekFails++;
+        weekGap += P.implicitRpe(status, t.rpe, gap) - t.rpe; weekTops++; if (status === 'failed') { weekFails++; m.grind++; }
+        weekList.push({ target: t.rpe, rpe: P.implicitRpe(status, t.rpe, gap), lift: l, failed: status === 'failed' });
         const kind = wk.calib ? 'calib' : t.kind === 'single' ? 'control' : 'standard';
         // v0.4 : pas de données récentes sur le lift → la variante est toujours transférée à 50 % sur le lift
         const stIn = eng.ratios ? st : Object.assign({}, st, { lastComp: {} });
@@ -141,7 +163,7 @@ function simulate(o) {
       if (weekTrueN && weekTrue / weekTrueN <= TOO_EASY) m.tooEasy++;
     }
     // Convergence : première semaine où l'e1RM du moteur est à ±2 % de la capacité, sur les 3 lifts
-    if (m.converged == null && P.LIFTS.every((l) => Math.abs(st.E[l] / (S[l] * (1 - f)) - 1) < 0.02)) m.converged = w + 1;
+    if (m.converged == null && P.LIFTS.every((l) => Math.abs(st.E[l] / capOf(l) - 1) < 0.02)) m.converged = w + 1;
     // Bilan de cycle : du single de contrôle précédent (ou du départ) à celui de ce cycle
     if (wk.control) m.eControl = Object.assign({}, st.E);
     if (wk.cycleReview) {
@@ -154,7 +176,21 @@ function simulate(o) {
       eRef = Object.assign({}, m.eControl); signals = 0; loadingInCycle = 0; predictions = 0; feedback = { squat: 0, bench: 0, deadlift: 0 };
     }
     if (o.step && w + 1 === o.step.week) P.LIFTS.forEach((l) => { S[l] *= 1 + o.step.size; });
-    if (o.step && w + 1 >= o.step.week && m.reconverged == null && P.LIFTS.every((l) => Math.abs(st.E[l] / (S[l] * (1 - f)) - 1) < 0.02)) m.reconverged = w + 1 - o.step.week;
+    if (o.step && w + 1 >= o.step.week && m.reconverged == null && P.LIFTS.every((l) => Math.abs(st.E[l] / capOf(l) - 1) < 0.02)) m.reconverged = w + 1 - o.step.week;
+    // v0.6 · Décision hebdomadaire (§12.2, §12.6) : signaux vus par le moteur (F1 sur 14 jours, F2, F5), puis le plan change
+    eHist[w] = Object.assign({}, st.E);
+    if (o.decisions) {
+      const past = eHist[w - 2], e14 = {};
+      if (past) P.LIFTS.forEach((l) => { e14[l] = st.E[l] / past[l] - 1; });
+      const sig = P.fatigueSignals({ tops: weekList, e1rmChange14: past ? e14 : null }, level);
+      const d = P.weeklyDecision({ plan, w, phase, sig, prevScore });
+      prevScore = d.score;
+      if (d.action === 'rpe' || d.action === 'rpe_sets') dec[d.action]++;
+      else if (d.action === 'partial_deload') dec.partial++;
+      else if (['reactive_deload', 'deload_advanced', 'deload_replaces'].indexOf(d.action) >= 0) dec.deload++;
+      if (d.blocked) dec.blocked++;
+      if (d.plan !== plan) { plan = d.plan; plan.forEach((x, i) => { if (!x.phase) x.phase = (plan[i - 1] || plan[i + 1]).phase; }); }
+    }
   }
   const E = st.E;
   return {
@@ -170,14 +206,16 @@ function simulate(o) {
     endErr: P.LIFTS.reduce((a, l) => a + E[l] / S[l] - 1, 0) / 3,
     endE: E, endS: S, ratios: st.ratios, converged: m.converged, reconverged: m.reconverged,
     multiplier: state.multiplier, mFirst: m.mFirst, offsets: state.volumeOffset, reviews: m.reviews,
+    grind: m.grind / m.n, over: m.nGap ? m.over / m.nGap : 0, decisions: dec, planWeeks: plan.length,
   };
 }
 
 // Moyenne de N simulations (graines 1000 à 1000 + N − 1 : les mêmes athlètes pour chaque version du moteur)
 function runScenario(o, N) {
   N = N || 300;
-  const keys = ['trackErr', 'absTrackErr', 'effortGap', 'earlyGap', 'varErr', 'endVarErr', 'tooEasy', 'gainTrue', 'gainEngine', 'endErr'];
-  const acc = { easier: 0, asPlanned: 0, harder: 0, failed: 0, m: 0, mFirst: 0, converged: [], reconverged: [], endE: { squat: 0, bench: 0, deadlift: 0 } };
+  const keys = ['trackErr', 'absTrackErr', 'effortGap', 'earlyGap', 'varErr', 'endVarErr', 'tooEasy', 'gainTrue', 'gainEngine', 'endErr', 'grind', 'over'];
+  const acc = { easier: 0, asPlanned: 0, harder: 0, failed: 0, m: 0, mFirst: 0, converged: [], reconverged: [], endE: { squat: 0, bench: 0, deadlift: 0 },
+    perYear: { rpe: 0, rpe_sets: 0, deload: 0, partial: 0, blocked: 0 }, planWeeks: 0 };
   keys.forEach((k) => { acc[k] = 0; });
   for (let i = 0; i < N; i++) {
     const s = simulate(Object.assign({}, o, { seed: 1000 + i }));
@@ -186,6 +224,8 @@ function runScenario(o, N) {
     acc.m += (s.multiplier.squat + s.multiplier.bench + s.multiplier.deadlift) / 3 / N;
     acc.mFirst += (s.mFirst == null ? 1 : s.mFirst) / N;
     P.LIFTS.forEach((l) => { acc.endE[l] += s.endE[l] / N; });
+    Object.keys(acc.perYear).forEach((k) => { acc.perYear[k] += (s.decisions[k] * 52) / s.planWeeks / N; });
+    acc.planWeeks += s.planWeeks / N;
     acc.converged.push(s.converged == null ? Infinity : s.converged);
     acc.reconverged.push(s.reconverged == null ? Infinity : s.reconverged);
   }
@@ -272,6 +312,26 @@ function compareRule(rule, N) {
   return { rows, gain, worst, adopt: gain >= ADOPT.gain && worst.change <= ADOPT.worst };
 }
 
+// ---------- v0.6 · Pics de fatigue et décision hebdomadaire (§12.2, §12.6). Un pic masque 6 % de la capacité (sur les
+// 3 lifts, ou sur un seul) ; il en reste 60 % la semaine suivante, 20 % après un deload (complet, ou du lift). Il arrive
+// dans 8 % des semaines de charge, environ 3 fois par an. Mêmes athlètes et mêmes pics avec et sans décision. Le modèle
+// ne donne aucun effet d'entraînement au repos en plus : il mesure ce que la décision évite (échecs, séries à la limite)
+// et ce qu'elle coûte (deloads en plus), pas un gain de force.
+const SPIKE = { p: 0.08, size: 0.06, decay: 0.6, recover: 0.2 };
+const FATIGUE_SCENARIOS = [
+  { id: 'P0', label: 'Normal (+8 %/an), sans pic de fatigue', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: true } },
+  { id: 'P1', label: 'Normal, pics de fatigue sur les 3 lifts', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: true, spikes: SPIKE } },
+  { id: 'P2', label: 'Normal, pics de fatigue sur le squat seul', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: true, spikes: Object.assign({}, SPIKE, { lift: 'squat' }) } },
+  { id: 'P3', label: 'Ton cas (sèche puis maintien), pics sur les 3 lifts', o: { plan: USER_YEAR, truth: { rate: USER_RATE }, honest: true, spikes: SPIKE } },
+  { id: 'P4', label: 'Normal, pics sur les 3 lifts, tout « comme prévu »', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: false, spikes: SPIKE } },
+];
+function fatigueStudy(N) {
+  return FATIGUE_SCENARIOS.map((sc) => {
+    const base = Object.assign({ E0 }, sc.o);
+    return { id: sc.id, label: sc.label, off: runScenario(base, N), on: runScenario(Object.assign({}, base, { decisions: true }), N) };
+  });
+}
+
 function runAll(N) {
   return SCENARIOS.map((sc) => {
     const base = Object.assign({ E0 }, sc.o);
@@ -296,8 +356,16 @@ if (require.main === module) {
     console.log(`   ${t.label} : erreur moyenne ${c.gain >= 0 ? '−' : '+'}${pc(Math.abs(c.gain))}, pire scénario ${c.worst.id} ${c.worst.change >= 0 ? '+' : '−'}${pc(Math.abs(c.worst.change))} → ${c.adopt ? 'ADOPTÉE' : 'option'}`);
     c.rows.forEach((r) => console.log(`      ${r.id} : |suivi| ${pc(r.base)} → ${pc(r.rule)} (${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)} %), raté ${pc(r.a.failed)} → ${pc(r.b.failed)}`));
   });
+  console.log('\nv0.6 · Pics de fatigue : sans décision hebdomadaire → avec (§12.2, §12.6)');
+  fatigueStudy(N).forEach((x) => {
+    const y = x.on.perYear;
+    console.log(`   ${x.id} ${x.label} : ratés ${pc(x.off.failed)} → ${pc(x.on.failed)}, séries à la limite (RPE ≥ 9,5 ou ratées) ${pc(x.off.grind)} → ${pc(x.on.grind)}, ` +
+      `dépassement moyen ${x.off.over.toFixed(2)} → ${x.on.over.toFixed(2)} RPE, |suivi| ${pc(x.off.absTrackErr)} → ${pc(x.on.absTrackErr)} ; ` +
+      `par an : RPE −0,5 ${y.rpe.toFixed(1)}, RPE −0,5 et −1 série ${y.rpe_sets.toFixed(1)}, deloads réactifs ${y.deload.toFixed(2)}, deloads partiels ${y.partial.toFixed(2)} ; plan ${x.off.planWeeks.toFixed(0)} → ${x.on.planWeeks.toFixed(1)} sem.`);
+  });
   console.log('\nv0.6 · Bruit des pesées : part des semaines classées « sèche agressive » (> 0,75 %/sem.) et F4');
   weightNoise(4000).forEach((x) => console.log(`   vitesse réelle ${(x.rate * 100).toFixed(2)} %/sem. : agressive sur 1 semaine ${pc(x.oneWeek)}, sur 2 semaines ${pc(x.twoWeeks)}, F4 ${pc(x.F4)}`));
   console.log(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
 }
-module.exports = { simulate, runScenario, runAll, yearPlan, SCENARIOS, ENGINES, E0, OFF_RATIOS, USER_RATE, EARLY_WEEKS, TOO_EASY, repsMax, rng, gauss, weightNoise, WEIGHT_RATES, ADOPT, RULES_TESTED, compareRule };
+module.exports = { simulate, runScenario, runAll, yearPlan, SCENARIOS, ENGINES, E0, OFF_RATIOS, USER_RATE, EARLY_WEEKS, TOO_EASY, repsMax, rng, gauss, weightNoise, WEIGHT_RATES, ADOPT, RULES_TESTED, compareRule,
+  SPIKE, FATIGUE_SCENARIOS, fatigueStudy };
