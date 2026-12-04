@@ -737,6 +737,94 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
     [false, true, -0.05, true, 0.0909, false, false, [true, '{"F2":["bench"]}'], false, 'velocity', 'continue']);
 }
 
+// ---- v0.6, lot 5 : variantes, lift prioritaire, percentiles, point de blocage (§5.3, §5.5, §5.6, §6.4, §10.5)
+{
+  const plan = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  const mar = (pl, w, variants) => P.weekSessions({ plan: pl, w, tpl: 5, phase: 'deficit', E: E175, opt, variants }).find((s) => s.day === 'Mar').items[0];
+  const sat = (pl, w, variants) => P.weekSessions({ plan: pl, w, tpl: 5, phase: 'deficit', E: E175, opt, variants }).find((s) => s.day === 'Sam').items;
+  const lines = (it) => it.lines.map((l) => [l.n, l.reps, l.rpe, l.load]);
+  const moves = (r) => r.changes.map((c) => c.slot + ' : ' + c.from + ' → ' + c.to + ' (' + c.score + ')');
+  const scores = (r) => r.scores.map((x) => x.score);
+
+  // T18 : fin du cycle 1, intermédiaire, deadlift prioritaire, progression conforme → DL pausé remplacé par le DL en déficit
+  const r1 = P.rotateVariants({ cycle: 1, tpl: 5, level: 'intermediate', priorityLift: 'deadlift', E0: E175, E1: { squat: 171.7, bench: 116.15, deadlift: 176.75 }, expected: 0.01 });
+  const next = P.markNewVariants(plan, 0, r1.changes.map((c) => c.to));
+  const t18s = sat(next, 0, r1.state.variants);
+  eq('T18 complet : scores 1, 1, 1, 1 et 2 (DL pausé : 1 cycle en place + lift prioritaire) ; une seule rotation (quota intermédiaire) : DL pausé → DL en déficit, à partir du cycle 2 ; samedi S1 : 2 × 4 @ 6 (6 − 0,5, plancher 6) à 127,5 kg ; squat et bench du samedi inchangés ; sans variantes, le samedi reste au DL pausé (115 kg)',
+    [scores(r1), moves(r1), r1.state.variants['dl_paused/technique'], r1.state.retired, t18s.map((it) => it.exId), lines(t18s[2]), t18s[2].slot, lines(t18s[0]), sat(plan, 0).map((it) => it.exId + (it.slot ? '*' : '')), lines(sat(plan, 0)[2])],
+    [[1, 1, 1, 1, 2], ['dl_paused/technique : dl_paused → dl_deficit (2)'], { exId: 'dl_deficit', since: 2 }, { dl_paused: 1 }, ['squat', 'bench', 'dl_deficit'], [[2, 4, 6, 127.5]], 'dl_paused/technique', [[1, 5, 7.5, 135], [2, 5, 6.5, 127.5]], ['squat', 'bench', 'dl_paused'], [[2, 4, 6, 115]]]);
+
+  // T76 : règles de la rotation (§5.6)
+  const gains = { 'squat_hb/volume': 0.02, 'bench_2ct/medium': 0.006, 'squat_paused/technique': 0.03, 'bench_2ct/technique': 0.008, 'dl_paused/technique': 0.015 };
+  const adv = P.rotateVariants({ cycle: 2, tpl: 5, level: 'advanced', gains, expected: 0.01 });
+  const int = P.rotateVariants({ cycle: 2, tpl: 5, level: 'intermediate', gains, expected: 0.01 });
+  const stag = P.rotateVariants({ cycle: 1, tpl: 5, level: 'intermediate', gains: { 'squat_paused/technique': 0 }, expected: 0.01 });
+  const g2 = { 'squat_hb/volume': 0.02, 'bench_2ct/medium': 0.02, 'squat_paused/technique': 0.02, 'bench_2ct/technique': 0.02, 'dl_paused/technique': 0.012 };
+  const c2 = P.rotateVariants({ state: r1.state, cycle: 2, tpl: 5, level: 'intermediate', priorityLift: 'deadlift', gains: g2, expected: 0.01 });
+  const c3 = P.rotateVariants({ state: c2.state, cycle: 3, tpl: 5, level: 'intermediate', priorityLift: 'deadlift', gains: g2, expected: 0.01 });
+  const prep = P.rotateVariants({ cycle: 1, tpl: 5, level: 'intermediate', priorityLift: 'deadlift', prep: true });
+  const noSsb = P.rotateVariants({ cycle: 1, tpl: 5, level: 'intermediate', gains: { 'squat_hb/volume': 0 }, expected: 0.01 });
+  const ssb = P.rotateVariants({ cycle: 1, tpl: 5, level: 'intermediate', gains: { 'squat_hb/volume': 0 }, expected: 0.01, equipment: ['ssb'] });
+  const path = P.rotateVariants({ cycle: 1, tpl: 5, level: 'intermediate', weak: { bench: 'path' } });
+  const tpl4 = P.rotateVariants({ state: { variants: { 'bench_2ct/technique': { exId: 'bench_3ct', since: 2 } } }, cycle: 2, tpl: 4, level: 'intermediate', gains: { 'squat_hb/volume': 0 }, expected: 0.01 });
+  eq('T76 rotation : avancé, 5 créneaux à 2 points (2 cycles en place) → 2 rotations, les deux qui ont le moins progressé (bench Modéré 0,6 %, bench Technique 0,8 %) ; intermédiaire : 1 ; stagnation (0 % pour 1 % attendu) : +2 → squat pausé 2 s → 3 s ; DL en déficit retenu au cycle 2 (aucune variante libre : le DL pausé est retiré depuis 1 cycle, les blocs demandent du matériel), le quota passe au squat Volume ; retour du DL pausé au cycle 3 ; prépa : rien ; squat Volume sans SSB → tempo, avec SSB → SSB ; point faible « trajectoire » au bench : +1 et Larsen ; template 4 jours : 4 créneaux notés, le créneau absent garde son état',
+    [moves(adv), moves(int), [scores(stag), moves(stag), stag.changes[0].reasons], [scores(c2), c2.scores[4].blocked, moves(c2)], [scores(c3), moves(c3), c3.state.retired], [prep.changes, prep.reason],
+      [noSsb.changes[0].to, ssb.changes[0].to], [scores(path), moves(path), path.changes[0].targeted], [tpl4.scores.length, tpl4.state.variants['bench_2ct/technique'], moves(tpl4)]],
+    [['bench_2ct/medium : bench_2ct → bench_close (2)', 'bench_2ct/technique : bench_2ct → bench_3ct (2)'], ['bench_2ct/medium : bench_2ct → bench_close (2)'],
+      [[1, 1, 3, 1, 1], ['squat_paused/technique : squat_paused → squat_paused3 (3)'], ['en place depuis 1 cycle', 'stagnation']],
+      [[2, 2, 2, 2, 2], true, ['squat_hb/volume : squat_hb → squat_tempo (2)']], [[1, 2, 2, 2, 3], ['dl_paused/technique : dl_deficit → dl_paused (3)'], { dl_paused: 1, squat_hb: 2, dl_deficit: 3 }], [[], 'prep'],
+      ['squat_tempo', 'squat_ssb'], [[1, 2, 1, 1, 1], ['bench_2ct/medium : bench_2ct → bench_larsen (2)'], true], [4, { exId: 'bench_3ct', since: 2 }, ['squat_hb/volume : squat_hb → squat_tempo (4)']]]);
+
+  // T77 : « Où ça a coincé ? » → point faible (§5.5, §10.5)
+  const st = [{ day: 10, lift: 'deadlift', point: 'floor' }, { day: 20, lift: 'deadlift', point: 'floor' }, { day: 30, lift: 'deadlift', point: 'knees' }];
+  const wp = (o) => { const x = P.weakPointOf('deadlift', o); return [x.point, x.source]; };
+  eq('T77 point de blocage : décollage, décollage, genoux en 3 semaines → décollage du sol (2 sur 3) ; 2 réponses seulement : rien ; décollage, genoux, dos : rien (pas de majorité à 60 %) ; un point déclaré l\'emporte ; réponses de plus de 12 semaines : ignorées ; au bilan, le point faible oriente la rotation (DL pausé → déficit)',
+    [wp({ sticking: st, day: 40 }), wp({ sticking: st.slice(0, 2), day: 40 }), wp({ sticking: st.slice(0, 2).concat([{ day: 30, lift: 'deadlift', point: 'back' }]).map((x, i) => i === 1 ? Object.assign({}, x, { point: 'knees' }) : x), day: 40 }),
+      wp({ sticking: st, day: 40, declared: { deadlift: 'back' } }), wp({ sticking: st, day: 100 }), P.weakPoints({ sticking: st, day: 40 }),
+      moves(P.rotateVariants({ cycle: 1, tpl: 5, level: 'intermediate', weak: P.weakPoints({ sticking: st, day: 40 }) }))],
+    [['floor', 'sticking'], [null, null], [null, null], ['back', 'declared'], [null, null], { deadlift: 'floor' }, ['dl_paused/technique : dl_paused → dl_deficit (2)']]);
+
+  // T78 : lift prioritaire détecté (§6.4)
+  const crit = (r) => P.LIFTS.map((l) => r.candidates[l].map((c) => c.id).join('+'));
+  const rv = { lifts: { squat: { dE: 0, expected: 0.01, below: true }, bench: { dE: 0.012, expected: 0.01, below: false }, deadlift: { dE: 0.01, expected: 0.01, below: false } } };
+  const you = P.detectPriority({ E: E175, sex: 'M', bodyweight: 82.3 });
+  const d180 = P.detectPriority({ E: { squat: 170, bench: 115, deadlift: 180 }, sex: 'M', bodyweight: 82.3 });
+  const prog = P.detectPriority({ E: { squat: 180, bench: 99, deadlift: 198 }, sex: 'M', percentiles: { squat: 40, bench: 30, deadlift: 45 }, reviews: [rv, rv] });
+  const one = P.detectPriority({ E: { squat: 180, bench: 99, deadlift: 198 }, sex: 'M', percentiles: { squat: 40, bench: 30, deadlift: 45 }, reviews: [rv] });
+  const fem = P.detectPriority({ E: { squat: 100, bench: 55, deadlift: 115 }, sex: 'F' });
+  eq('T78 lift prioritaire : S 170 / B 115 / D 175 à 82,3 kg → deadlift (D/S 1,03 sous 1,05 ; 6e percentile, 24 points sous les deux autres) ; D 180 → deadlift par le percentile seul (8e, 22 points) ; squat sous l\'attendu 2 bilans de suite contre B/S 0,55 → squat (la progression passe avant le ratio) ; 1 seul bilan → bench ; B/S 0,55 chez une femme : dans la plage, rien ; choix de l\'athlète : bench ; « aucun » : rien',
+    [[you.lift, crit(you), Math.round(you.percentiles.deadlift)], [d180.lift, crit(d180)], [prog.lift, crit(prog), prog.ranked], [one.lift, crit(one)], [fem.lift, crit(fem)],
+      P.detectPriority({ E: E175, sex: 'M', bodyweight: 82.3, chosen: 'bench' }).lift, P.detectPriority({ E: E175, sex: 'M', bodyweight: 82.3, chosen: 'none' }).lift],
+    [['deadlift', ['', '', 'ratio+percentile'], 6], ['deadlift', ['', '', 'percentile']], ['squat', ['progress', 'ratio', ''], ['squat', 'bench']], ['bench', ['', 'ratio', '']], [null, ['', '', '']], 'bench', null]);
+
+  // T79 : percentiles (§6.4). Valeurs relatives à la table, pour rester vraies quand elle est régénérée
+  const row = P.PERCENTILES.M['83'];
+  eq('T79 percentiles : la médiane de la catégorie → 50 ; à mi-chemin entre P25 et P50 → 37,5 ; sous P5 → 5 ; au-dessus de P99 → 99 ; 82,3 kg → −83 ; 83,5 kg → −93 ; 125 kg → 120+ ; femme 60 kg → −63 ; catégorie absente → rien ; total de l\'exemple sous la médiane',
+    [P.percentileOf('squat', row.squat[3], 'M', '83'), P.percentileOf('squat', (row.squat[2] + row.squat[3]) / 2, 'M', '83'), P.percentileOf('bench', row.bench[0] - 10, 'M', '83'), P.percentileOf('deadlift', row.deadlift[7] + 10, 'M', '83'),
+      P.weightClassOf(82.3, 'M'), P.weightClassOf(83.5, 'M'), P.weightClassOf(125, 'M'), P.weightClassOf(60, 'F'), P.percentileOf('squat', 150, 'M', '53'), P.liftPercentiles(E175, 'M', 82.3).total < 50],
+    [50, 37.5, 5, 99, '83', '93', '120+', '63', null, true]);
+
+  // T80 : pools filtrés par le matériel (§4.1, §5.6)
+  const pool = (k, eqp) => P.poolFor(k, eqp).join(' ');
+  eq('T80 pools : barre et disques → squat Volume high-bar et tempo, DL Technique pausé et déficit, squat Technique sans pin squat ; avec SSB, blocs et pins → tout ; mêmes créneaux dans les 3 templates (le bench Technique n\'existe qu\'à 5 jours) ; douleur au dos sur le DL en déficit sans blocs : pas de substitut',
+    [pool('squat_hb/volume', []), pool('dl_paused/technique', []), pool('squat_paused/technique', []), pool('bench_2ct/medium', []),
+      pool('squat_hb/volume', ['ssb', 'blocks', 'pins']), pool('dl_paused/technique', ['ssb', 'blocks', 'pins']), pool('bench_2ct/medium', ['pins']),
+      [5, 4, 3].map((t) => P.variantSlotsOf(t).slice().sort().join(' ')), P.substituteFor('dl_deficit', 'low_back', [])],
+    ['squat_hb squat_tempo', 'dl_paused dl_deficit', 'squat_paused squat_paused3 squat_tempo', 'bench_2ct bench_close bench_larsen bench_spoto',
+      'squat_hb squat_ssb squat_tempo', 'dl_paused dl_deficit dl_blocks', 'bench_2ct bench_close bench_larsen bench_spoto bench_pin',
+      ['bench_2ct/medium bench_2ct/technique dl_paused/technique squat_hb/volume squat_paused/technique', 'bench_2ct/medium dl_paused/technique squat_hb/volume squat_paused/technique', 'bench_2ct/medium dl_paused/technique squat_hb/volume squat_paused/technique'], null]);
+
+  // T81 : variante nouvelle, RPE −0,5 pendant son premier bloc (§5.6)
+  const v = { 'bench_2ct/medium': { exId: 'bench_close', since: 2 } };
+  const p2 = P.markNewVariants(plan, 0, ['bench_close']);
+  const val = (pl, t, vv) => P.validatePlan({ plan: pl, tpl: t, phase: 'deficit', E: E175, opt, variants: vv }).errors.length;
+  eq('T81 bench prise serrée nouveau le mardi : top set 6 @ 6,5 / 7 / 7,5 en ACC (au lieu de 7 / 7,5 / 8), 80 / 82,5 / 82,5 kg (au lieu de 82,5 / 82,5 / 85) ; INT inchangé (7, 87,5 kg) ; semaines marquées : le premier bloc seulement ; plans valides avec variantes tournées et nouvelles, 3 templates',
+    [[0, 1, 2].map((w) => mar(p2, w, v).lines[0].rpe), [0, 1, 2].map((w) => mar(p2, w, v).lines[0].load), [0, 1, 2].map((w) => mar(plan, w, v).lines[0].rpe), [0, 1, 2].map((w) => mar(plan, w, v).lines[0].load),
+      [mar(p2, 4, v).lines[0].rpe, mar(p2, 4, v).lines[0].load], p2.map((w) => (w.newVariants ? 1 : 0)).join(''),
+      [5, 4, 3].map((t) => val(P.markNewVariants(plan, 4, ['bench_close', 'dl_deficit', 'squat_tempo']), t, Object.assign({ 'dl_paused/technique': 'dl_deficit', 'squat_hb/volume': 'squat_tempo' }, v)))],
+    [[6.5, 7, 7.5], [80, 82.5, 82.5], [7, 7.5, 8], [82.5, 82.5, 85], [7, 87.5], '11100000', [0, 0, 0]]);
+}
+
 // ---- Plans
 ['deficit', 'maintenance', 'surplus'].forEach(ph => {
   ['offseason', 'comp16'].forEach(goal => {

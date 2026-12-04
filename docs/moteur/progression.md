@@ -222,14 +222,14 @@ L'audit génère **41 472 plans** et vérifie chacune de leurs séances : 2 obje
 |---|---|---|---|
 | PLAN | Structure des plans : durée, calibration, introduction, single de contrôle, bilan, fin de bloc au plafond | 72 | OK |
 | TEMPLATES | Un même créneau (exercice × rôle) donne les mêmes séries et charges dans les templates 3, 4 et 5 jours | 1 350 | OK |
-| VALIDATION | « Plus facile » fait toujours monter l'e1RM ; « plus dur » et « raté » le font baisser ; « comme prévu » ne le change pas | 85 374 | OK |
+| VALIDATION | « Plus facile » fait toujours monter l'e1RM ; « plus dur » et « raté » le font baisser ; « comme prévu » ne le change pas | 95 418 | OK |
 | PROGRESSION | Modèle de progression : prédiction = attendu, apprentissage stable, borné et seulement avec ressenti, ordre des vitesses, décisions du bilan, rappel | 28 | OK |
 | TENTATIVES | Tentatives : ouverture < 2e < 3e, ouverture entre 90 et 93 % du PM, mock ≤ 2e, 3e ≈ PM | 4 086 | OK |
 | BLOCS | Prépa de 16 semaines : l'intensité du squat Lourd monte et le volume baisse à chaque bloc (ACC → TRANS → INT → RÉAL) | 9 | OK |
 | PRIORITE | Lift prioritaire : exactement +1 série par semaine sur le lift (sauf si tous ses créneaux sont déjà à 4) | 648 | OK |
 | DELOAD-REPOUSSE | Deload repoussé : plan valide (INV-08, INV-09), une seule fois par cycle, refusé en prépa et en déficit agressif, refusé seulement si INV-08 l'interdit | 219 | OK |
 | PLANIFICATEUR | Planificateur, de 2 à 60 semaines : durée exacte, sans semaine ajoutée, sans erreur du validateur (3 phases × 3 niveaux × 3 templates) | 1 593 | OK |
-| DE-COMBIEN | « De combien ? » : plus l'écart déclaré est grand, plus l'e1RM bouge, dans le bon sens, y compris en tendance et en calibration ; variantes : 50 % vers le lift, ratio corrigé dans sa plage et dans le bon sens | 24 624 | OK |
+| DE-COMBIEN | « De combien ? » : plus l'écart déclaré est grand, plus l'e1RM bouge, dans le bon sens, y compris en tendance et en calibration ; variantes : 50 % vers le lift, ratio corrigé dans sa plage et dans le bon sens | 27 864 | OK |
 | PREMIER-BILAN | Premier bilan : facteur appris inchangé, aucune série ajoutée, une série retirée seulement si la fatigue est haute | 90 | OK |
 | CALENDRIER | Calendrier : deload déplacé ou semaine allégée, semaine sans salle insérée ou perdue ; plans valides, compétition et pic inchangés | 1 878 | OK |
 | SECHE-AGRESSIVE | Déficit agressif mesuré : activé à n'importe quelle semaine, levé au début d'un bloc, jamais plus de +0,5 RPE d'une semaine à l'autre (INV-09) | 6 600 | OK |
@@ -242,9 +242,12 @@ L'audit génère **41 472 plans** et vérifie chacune de leurs séances : 2 obje
 | ABSENCES | Semaine perdue, absence de 2 à 4 semaines, compétition annoncée (2 à 24 semaines) à chaque semaine : plans valides, compétition fixe, bloc relancé, singles de contrôle gardés | 6 939 | OK |
 | ECHAUFFEMENTS | Échauffements de toutes les séances (profils, incréments, incrément par lift) : sous la 1re charge (INV-03), croissants d'au moins 5 kg, à l'incrément du lift, 1er palier à la barre (deadlift : 60 kg au moins), dès 55 % pour un lift déjà échauffé, série témoin = 90 % du top set | 91 040 | OK |
 | INCREMENT-LIFT | Incrément par lift (bench 1 kg ou 1,25 kg, deadlift 5 kg…) : plans valides dans toutes les combinaisons ; 20 187 charges de bench hors des multiples de 2,5 kg | 432 | OK |
-| BUFFER | Buffer de fatigue de 0 à 6 % sur tous les créneaux de charge : back-offs sous le top set (INV-05), plus légères quand le buffer monte, et après les 4 validations | 41 769 | OK |
-| COURBE | Courbe reps-% (s de 0,7 à 1,3) : charges à l'incrément, back-offs sous le top set, « plus facile » et « plus dur » dans le bon sens, pourcentages monotones, single à RPE 10 = 100 % | 41 830 | OK |
+| BUFFER | Buffer de fatigue de 0 à 6 % sur tous les créneaux de charge : back-offs sous le top set (INV-05), plus légères quand le buffer monte, et après les 4 validations | 46 683 | OK |
+| COURBE | Courbe reps-% (s de 0,7 à 1,3) : charges à l'incrément, back-offs sous le top set, « plus facile » et « plus dur » dans le bon sens, pourcentages monotones, single à RPE 10 = 100 % | 46 744 | OK |
 | RENFORCEMENT | Double progression : 300 séances au hasard par exercice, phase et option de tractions : 1 à 3 séries (INV-02), charges au pas de l'équipement, rien en deload ni en affûtage, tractions sans lest jamais lestées, niveaux et plage bornés | 14 400 | OK |
+| ROTATION | Rotation des variantes sur 4 cycles (niveaux × lift prioritaire × matériel × point faible × progression × templates) : quota du niveau, 2 points au moins, du score le plus haut au plus bas, 1 cycle en place au moins, pas de retour avant 2 cycles, variante du pool, disponible et unique, jamais un mouvement de compétition, rien en prépa (28 103 rotations) | 19 008 | OK |
+| VARIANTES-PLANS | Plans (2 objectifs × 3 phases) avec chacun des 397 jeux de variantes obtenus par rotation, RPE −0,5 sur le premier bloc des variantes nouvelles : invariants respectés, chaque créneau affiche sa variante à chaque semaine (deloads et prépa compris) | 2 382 | OK |
+| PRIORITAIRE | Lift prioritaire sur une grille (sexe × poids de corps × squat × ratios B/S et D/S × progression) : le lift proposé remplit le plus de critères, le choix de l'athlète l'emporte ; table des percentiles croissante, rang borné de 5 à 99 ; point de blocage : 3 réponses et 60 % au moins | 4 624 | OK |
 
 **Règles souples** : aucun avertissement sur les plans sans modulateur, aucun sur toutes les combinaisons. Les plages de séries hebdomadaires (§8.1) ne sont vérifiées que sur le volume de base : le volume adaptatif et le déficit agressif les déplacent volontairement.
 

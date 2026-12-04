@@ -175,12 +175,12 @@ flowchart LR
 | Inscription | e1RM tirés de séries récentes (§4.2) ; template choisi selon les jours disponibles (§6.5) ; plan construit (§7.5, §7.6) ; 2 semaines en mode calibration (§10.5) | `buildMacroPlan` |
 | Début de semaine | Revue de la semaine écoulée : signaux, score, puis RPE −0,5, −1 série ou deload réactif, sur un lift ou sur tous (§12.2, §12.6) ; e1RM prédit (§11.3) ; génération des séances ; en option, pente reps-% réestimée toutes les 4 semaines (§11.5) | `weeklyReview` (référence : `fatigueSignals`, `weeklyDecision`, `fitRpeCurve`), `predictE1rm`, `generateWeek` |
 | Avant la séance | Échauffements générés, le palier à 90 % servant de série témoin (§9.6) ; check-in facultatif en un geste, série témoin, douleur en cours (§10.1, §10.2, §12.4) | `adjustForReadiness` (référence : `sessionToday`, `sessionWarmups`) |
-| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5). Back-off : règles d'arrêt (§10.4), ressenti facultatif pour le buffer (§9.3). Série droite : ressenti facultatif pour le ratio de la variante (§11.4). Autres séries : simple enregistrement | `onSetValidated` (référence : `applyTopSet`, `backoffCheck`, `applyStraightSet`) |
+| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5) ; après un « plus dur » ou un raté, « où ça a coincé ? » facultatif (§10.7). Back-off : règles d'arrêt (§10.4), ressenti facultatif pour le buffer (§9.3). Série droite : ressenti facultatif pour le ratio de la variante (§11.4). Autres séries : simple enregistrement | `onSetValidated` (référence : `applyTopSet`, `backoffCheck`, `applyStraightSet`) |
 | Douleur signalée | Arrêt de l'exercice, substitution, −1 série et RPE ≤ 7 sur le pattern, retour par paliers (§12.4) | `painUpdate`, `painCaps` |
 | Fin de séance | e1RM mis à jour (§11.3) ; buffer de fatigue appris (§9.3) ; double progression du renforcement (§9.7) | `updateState` (référence : `applyBackoffs`, `accessoryNext`) |
 | Fin de bloc | Volume adaptatif (§12.3) ; deload repoussé ou avancé (§7.7) | `weeklyReview` |
 | Pesée | Moyenne sur 7 jours, vitesse sur 2 semaines, déficit agressif mesuré, F4, notes (§8.2, §8.3) | `weightTrend`, `nutritionStatus` |
-| Fin de cycle | Bilan : apprentissage de la vitesse, volume adaptatif, rotation des variantes, point sur le poids (§7.6, §11.3, §12.3, §5.6, §8.5) | `cycleReview` |
+| Fin de cycle | Bilan : apprentissage de la vitesse, volume adaptatif, point sur le poids (§7.6, §11.3, §12.3, §8.5) ; lift prioritaire proposé (§6.4) ; points faibles tirés des points de blocage (§10.7) ; rotation des variantes, RPE −0,5 sur le premier bloc des nouvelles (§5.6) | `cycleReview` (référence : `cycleReview`, `detectPriority`, `weakPoints`, `rotateVariants`, `markNewVariants`) |
 | Changement de phase (par l'athlète) | Effet le lundi suivant, vague du bloc figée, lissage réactif 2 semaines après une sèche (§8.5) | `setPhase`, `freezeWave` |
 | Calendrier (examens, voyage, vacances) | Deload déplacé, semaine allégée ou semaine sans salle insérée (§7.10) | `placeDeloads` |
 | Séance manquée | Le Lourd de la séance est reporté plus tard dans la semaine, ou perdu ; le reste est abandonné (§14) | `missedSession` |
@@ -208,11 +208,11 @@ L'athlète n'intervient que pour valider ses séries. Il *peut* en faire plus (s
 | `incrément minimal` | 2 × le plus petit disque : 2,5 kg avec des disques de 1,25 kg. Un incrément par lift est possible (v0.6), par exemple 1 kg au bench avec des micro-disques | Arrondis (§9.5) |
 | `tractions` | lestées (défaut) · sans lest (ton profil) | Double progression : lest de +1,25 kg, ou plage puis variante qui montent (§9.7, v0.6) |
 | `VBT` | non (défaut) · oui | Vitesse du top set et des back-offs, interprétée après calibration (§11.6) |
-| `catégorie visée` | ex. −83 kg | Projection de poids et alertes (§8.4), même sans compétition |
-| `matériel` | barre seule par défaut ; SSB, blocs, élastiques… | Pools de variantes (§5.6) |
+| `catégorie visée` | ex. −83 kg | Projection de poids et alertes (§8.4), même sans compétition ; catégorie des percentiles quand le poids n'est pas connu (§6.4) |
+| `matériel` | barre et disques (avec rack et banc) par défaut ; SSB, blocs, sécurités réglables (pins) | Variantes des pools (§5.3, §5.6) et substituts en cas de douleur (§12.4). La bibliothèque n'a pas de variante à élastiques ni à chaînes |
 | `utilise le RPE` | oui · non | Si non : échelle guidée. La validation en un geste ne demande pas de connaître le RPE (§10.5) |
-| `lift prioritaire` | aucun · S · B · D | Proposé par le moteur (§6.4), validé par l'athlète |
-| `points faibles` | liste (§5.5) | Choix des variantes |
+| `lift prioritaire` | aucun · S · B · D | Proposé par le moteur (ratio, progression, percentile, §6.4), validé par l'athlète ; « aucun » est un choix |
+| `points faibles` | un par lift au plus (§5.5) ; sans réponse, déduit des points de blocage (§10.7) | Variante choisie à la rotation (§5.6) |
 | `calendrier` | semaines chargées (examens, déplacement) ou sans salle (vacances) | Deload déplacé dessus si possible, sinon semaine allégée ou insérée (§7.10) |
 
 ### 4.2 Performances de départ
@@ -275,10 +275,14 @@ Ces ratios servent à la première séance de chaque variante. Ensuite, chaque t
 | Deadlift pausé (2 s sous les genoux) | 0,83 | 0,78–0,87 | 0,85 |
 | Deadlift en déficit (3–5 cm) | 0,92 | 0,88–0,95 | 0,85 |
 | Deadlift sur blocs (sous les genoux) | 1,05 | 1,00–1,12 | 0,70 |
+| Pin squat bas (départ arrêté sur les sécurités) | 0,80\* | 0,74–0,86 | 0,70 |
+| Pin press haut (départ sur les sécurités) | 1,00\* | 0,92–1,10 | 0,60 |
+
+\* Estimés (v0.6), faute de données publiées. Comme pour toutes les variantes, la première séance corrige le ratio, dans sa plage (§11.4).
 
 Valeurs calculées pour l'exemple : high-bar 156,4 · squat pausé 147,9 · bench 2ct 109,2 · deadlift pausé 145,2 · deadlift en déficit 161 kg.
 
-Le SSB et le deadlift sur blocs demandent du matériel en plus de la barre, des disques, du rack et du banc : ils ne sont proposés que si l'athlète l'a déclaré (§4.1). Pour l'athlète de l'exemple, barre et disques seulement (v0.6). Toutes ces variantes sont dans le moteur de référence depuis la v0.6.
+Le SSB, le deadlift sur blocs, le pin squat et le pin press demandent du matériel en plus de la barre, des disques, du rack et du banc (une safety bar, des blocs, des sécurités réglables) : ils ne sont proposés que si l'athlète l'a déclaré (§4.1). Pour l'athlète de l'exemple, barre et disques seulement. Toutes ces variantes sont dans le moteur de référence depuis la v0.6 ; aucune ne demande d'élastiques ni de chaînes.
 
 ### 5.4 Chemin de spécificité (rotation par bloc)
 
@@ -300,56 +304,72 @@ Ce chemin s'applique pendant une préparation de compétition. Hors prépa, les 
 
 ### 5.5 Points faibles → variantes
 
-| Lift | Point faible | Variantes prioritaires | Renforcement associé |
+| Lift | Point faible (`id`) | Variantes, de la plus à la moins directe | Renforcement associé |
 |---|---|---|---|
-| Squat | Sortie du trou | Squat pausé 2–3 s, pin squat bas | — |
-| Squat | Bascule du buste à mi-parcours | High-bar, SSB, tempo | Extension lombaire, gainage |
-| Squat | Profondeur / position | Pausé, tempo | — |
-| Bench | Décollage de la poitrine | 2ct / 3ct, Spoto | — |
-| Bench | Verrouillage | Prise serrée, pin press haut | Triceps lourds |
-| Bench | Trajectoire / stabilité | Larsen | Tractions, oiseau |
-| Deadlift | Décollage du sol | Déficit, pausé sous les genoux | Quadriceps |
-| Deadlift | Passage des genoux / verrouillage | Blocs, pausé au genou | RDL, extension lombaire |
-| Deadlift | Position du dos | Pausé, tempo | Rowing, gainage |
+| Squat | Sortie du trou (`hole`) | Squat pausé 2 s, pausé 3 s, pin squat bas\* | — |
+| Squat | Bascule du buste à mi-parcours (`torso`) | High-bar, SSB\*, tempo | Extension lombaire, gainage |
+| Squat | Profondeur / position (`depth`) | Pausé 2 s, tempo | — |
+| Bench | Décollage de la poitrine (`chest`) | 2ct, 3ct, Spoto | — |
+| Bench | Verrouillage (`lockout`) | Prise serrée, pin press haut\* | Triceps lourds |
+| Bench | Trajectoire / stabilité (`path`) | Larsen | Tractions, oiseau |
+| Deadlift | Décollage du sol (`floor`) | Déficit, pausé sous les genoux | Quadriceps |
+| Deadlift | Passage des genoux / verrouillage (`knees`) | Blocs\*, pausé sous les genoux | RDL, extension lombaire |
+| Deadlift | Position du dos (`back`) | Pausé sous les genoux | Rowing, gainage |
 
-Un renforcement désactivé par l'athlète (§6.3), comme le gainage ou l'extension lombaire aujourd'hui, n'est jamais ajouté. Le moteur s'en tient alors aux variantes, ou propose un autre renforcement de la liste.
+\* Avec le matériel déclaré (§4.1). Le deadlift tempo, cité jusqu'en v0.5 pour la position du dos, n'est pas dans la bibliothèque.
+
+**Le point faible d'un lift** est celui que l'athlète déclare au profil (§4.1). Sans réponse, le moteur le déduit des points de blocage (§10.7). Il agit à la rotation des variantes (§5.6), jamais en cours de cycle :
+
+- +1 point au score d'un créneau quand une variante disponible de son pool cible mieux le point faible que la variante en place (plus haut dans la liste ci-dessus) ;
+- la variante suivante est celle du pool qui le cible le mieux.
+
+Le deadlift pausé cible aussi le décollage du sol, mais moins directement que le déficit : un deadlift qui coince au sol fait donc passer le créneau au déficit (T77). Le renforcement associé est affiché au bilan comme une suggestion.
+
+Un renforcement désactivé par l'athlète (§6.3), comme le gainage ou l'extension lombaire aujourd'hui, n'est jamais ajouté. Le moteur s'en tient alors aux variantes, ou suggère un autre renforcement de la liste.
 
 ### 5.6 Rotation des variantes entre cycles (activée par défaut)
 
-Les meilleurs coachs ne changent pas d'exercice au hasard. Ils gardent une variante assez longtemps pour progresser dessus et mesurer cette progression. Ils la changent quand elle n'apporte plus rien, ou quand un point faible le demande : c'est la *variation dirigée*. Le moteur applique la même logique, uniquement aux frontières de cycle.
+Les meilleurs coachs ne changent pas d'exercice au hasard. Ils gardent une variante assez longtemps pour progresser dessus et mesurer cette progression. Ils la changent quand elle n'apporte plus rien, ou quand un point faible le demande : c'est la *variation dirigée*. Le moteur applique la même logique, uniquement aux frontières de cycle (`rotateVariants`, v0.6).
 
-**Chaque créneau de variante a un objectif et un pool** de variantes équivalentes pour cet objectif, filtré par le matériel disponible :
+**Chaque créneau de variante a un objectif et un pool** de variantes équivalentes pour cet objectif, filtré par le matériel disponible. Un créneau est désigné par son exercice par défaut et son rôle (`dl_paused/technique`), la même clé dans les trois templates (§6.5). Le bench Technique n'existe qu'à 5 jours.
 
 | Créneau | Objectif | Pool (ordre de préférence) |
 |---|---|---|
 | Lun · Squat (Volume) | Quadriceps, buste droit, volume spécifique | High-bar → SSB\* → squat tempo 3-0-0 |
-| Mer · Squat (Technique) | Position et sortie du trou | Pausé 2 s → pausé 3 s → tempo 3-0-0 |
-| Mar · Bench (Modéré) | Force au bench avec un autre stimulus | 2ct → prise serrée → Larsen → Spoto |
+| Mer · Squat (Technique) | Position et sortie du trou | Pausé 2 s → pausé 3 s → tempo 3-0-0 → pin squat bas\* |
+| Mar · Bench (Modéré) | Force au bench avec un autre stimulus | 2ct → prise serrée → Larsen → Spoto → pin press haut\* |
 | Jeu · Bench (Technique) | Pause et contrôle sur la poitrine | 2ct → 3ct |
-| Sam · Deadlift (Technique) | Position et force hors du sol | Pausé sous les genoux → déficit 3–5 cm |
+| Sam · Deadlift (Technique) | Position et force, du sol au verrouillage | Pausé sous les genoux → déficit 3–5 cm → blocs\* |
 | Mouvements de compétition | — | **Jamais de rotation** |
 
-\* Seulement si le matériel est déclaré.
+\* Seulement si le matériel est déclaré (§4.1). Avec barre et disques seulement, comme l'athlète de l'exemple : squat Volume high-bar → tempo ; deadlift Technique pausé → déficit.
 
 **Score de rotation**, calculé pour chaque créneau à la fin de chaque cycle :
 
 | Critère | Points |
 |---|---|
 | Variante en place depuis 1 cycle / depuis 2 cycles ou plus | +1 / +2 |
-| Stagnation : progression d'e1RM de la variante sous le seuil du bilan (§12.3) sur le cycle | +2 |
-| Créneau du lift prioritaire | +1 |
-| Point faible déclaré mieux ciblé par une autre variante du pool (§5.5) | +1 |
+| Stagnation : progression d'e1RM de la variante sur le cycle sous le seuil du bilan (§12.3) | +2 |
+| Créneau du lift prioritaire (§6.4) | +1 |
+| Point faible du lift (déclaré, ou déduit des points de blocage, §10.7) mieux ciblé par une autre variante disponible du pool (§5.5) | +1 |
 
 **Règles**
 
-- Un créneau tourne si son score atteint 2, en commençant par le score le plus haut. En cas d'égalité, on change d'abord la variante qui a le moins progressé.
+- Un créneau tourne si son score atteint 2, en commençant par le score le plus haut. En cas d'égalité, on change d'abord la variante qui a le moins progressé, puis on suit l'ordre de la semaine.
 - Quota par cycle selon le niveau (§7.8) : 1 créneau pour un intermédiaire, 2 pour un avancé ou un élite. Changer peu de choses à la fois garde la technique stable et la progression mesurable.
-- Une variante reste en place au moins un cycle (2 blocs). Une variante retirée ne revient pas avant 2 cycles.
-- Une nouvelle variante démarre avec son ratio a priori (§5.3) et un RPE −0,5 la première semaine (plancher : RPE 6). Les données remplacent le ratio dès 1 ou 2 séances (§11.4).
+- **Variante suivante** : celle du pool qui cible le mieux le point faible du lift (§5.5), sinon la première du pool. Elle doit être disponible avec le matériel, et ne pas être déjà en place dans un autre créneau (à 5 jours, le bench 2ct occupe deux créneaux).
+- Une variante reste en place au moins un cycle (2 blocs). Une variante retirée ne revient dans aucun créneau avant 2 cycles.
+- **Un créneau sans variante libre garde la sienne** et ne consomme pas le quota : le créneau suivant dans l'ordre peut tourner.
+- **Une nouvelle variante** démarre avec son ratio en vigueur (appris s'il existe, sinon *a priori*, §5.3) et un **RPE −0,5 pendant son premier bloc**, plancher RPE 6 (`markNewVariants`). Jusqu'en v0.5, la baisse ne valait que la première semaine. Mais la 2e semaine aurait alors repris la vague d'un coup, soit +1 RPE, ce qu'interdit INV-09 (+0,5 au plus d'une semaine à l'autre dans un bloc). Les données remplacent le ratio dès 1 ou 2 séances (§11.4). Un créneau Technique déjà au plancher (RPE 6) ne change pas.
 - Une douleur (F6) déclenche une substitution immédiate (§12.4), hors quota et hors calendrier.
-- Pendant une préparation de compétition, pas de rotation : seul le chemin de spécificité s'applique (§5.4).
+- **Pendant une préparation de compétition, pas de rotation** : seul le chemin de spécificité s'applique (§5.4). Le bilan du cycle qui précède une prépa ne change rien non plus. Les variantes en place au début de la prépa y restent, jusqu'à ce que le chemin de spécificité les retire.
+- **Changement de template** : un créneau absent du nouveau template garde son état, sans être noté.
+- La rotation ne touche pas l'e1RM des lifts de compétition, et le simulateur (§11.8) ne modélise pas l'effet d'une variante sur la progression : la règle n'est pas passée par la règle d'adoption des simulations. L'audit la vérifie sur 4 cycles, pour chaque niveau, lift prioritaire, matériel, point faible et profil de progression (`ROTATION`, `VARIANTES-PLANS`) : quotas, scores, durées, retours, variantes éligibles, et plans valides avec les variantes obtenues.
 
-**Exemple (fin du cycle 1 du programme en cours)** : le deadlift pausé a 2 points (+1 pour un cycle en place, +1 pour le lift prioritaire). Il est remplacé par le **deadlift en déficit**. Les autres variantes n'ont qu'un point et restent en place. Pour un intermédiaire, c'est la seule rotation du cycle.
+**Exemple (fin du cycle 1 du programme en cours, T18)** : le deadlift pausé a 2 points (+1 pour un cycle en place, +1 pour le lift prioritaire). Il est remplacé par le **deadlift en déficit**. Les autres variantes n'ont qu'un point et restent en place. Pour un intermédiaire, c'est la seule rotation du cycle. Au samedi de la semaine 1 du cycle 2 : 2 × 4 @ 6 (6 − 0,5, plancher 6) à **127,5 kg**.
+
+- **Fin du cycle 2** : le déficit a 2 points, mais aucune variante n'est libre. Le pausé est retiré depuis un cycle seulement, et l'athlète n'a pas de blocs. Le déficit reste. Les autres variantes, en place depuis 2 cycles, ont 2 points : celle qui a le moins progressé tourne, par exemple le squat Volume, qui passe au tempo 3-0-0 faute de SSB.
+- **Fin du cycle 3** : le pausé revient (T76).
 
 ---
 
@@ -400,24 +420,42 @@ Le seul point dense est lundi + mardi bench, consécutifs. C'est pour cela que m
 | A2 | **Extension lombaire 45°**, 2–3 séries | Mercredi | Volume de chaîne postérieure à faible coût, juste après le DL lourd | Désactivé pour l'instant (choix de l'athlète). Le moteur le reproposera si le deadlift stagne |
 | A3 | **Gainage** (roue abdominale ou gainage lesté), 2 séries | Samedi ou lundi | Gainage et bracing | Désactivé pour l'instant (choix de l'athlète) |
 | A4 | **Chemins de spécificité** (§5.4) | — | La spécificité augmente vers la compétition | Par défaut |
-| A5 | **Variantes par point faible** (§5.5) | Créneaux Modéré / Technique | Cibler le point faible | Si points faibles renseignés |
+| A5 | **Variantes par point faible** (§5.5) | Créneaux Modéré / Technique | Cibler le point faible | Si un point faible est déclaré, ou déduit des points de blocage (§10.7) |
 | A6 | **Rotation des variantes entre cycles** (§5.6) | Créneaux de variantes | Relancer la progression sans perdre la technique | **Activé** |
 
 Ordre du mercredi : le deadlift passe d'abord, car c'est la priorité du jour. Si le squat devient le lift prioritaire, le moteur peut inverser l'ordre, et le squat pausé passe alors en Modéré.
 
 ### 6.4 Lift prioritaire
 
-**Détection** (heuristique, toujours soumise à l'athlète) :
+**Détection** (`detectPriority`, v0.6 : dans le moteur, toujours soumise à l'athlète). Trois critères :
 
-- **Ratio hors de la plage de référence.** Les plages raw, configurables par sexe, sont : D/S 1,05–1,25 ; B/S 0,60–0,75 (H) et 0,50–0,65 (F).
-- **Ou progression d'e1RM la plus faible** des 3 lifts, rapportée à l'attendu, sur les 2 derniers bilans de cycle (§12.3).
-- **Ou choix explicite** de l'athlète.
+- **Ratio hors de la plage de référence.** Les plages raw, configurables par sexe, sont : D/S 1,05–1,25 ; B/S 0,60–0,75 (H) et 0,50–0,65 (F). Un D/S trop bas désigne le deadlift, un B/S trop bas le bench, un ratio trop haut le squat.
+- **Progression d'e1RM la plus faible** des 3 lifts, rapportée à l'attendu, sur les 2 derniers bilans de cycle (§12.3). Le lift doit être sous le seuil aux deux bilans, et un autre lift au-dessus au dernier : quand tout stagne, c'est une question de fatigue ou de phase, pas de priorité.
+- **Percentile le plus bas (v0.6).** C'est le rang de l'e1RM de chaque lift parmi les résultats de compétition de sa catégorie (table ci-dessous). Le lift le plus bas est candidat s'il est au moins **15 points** sous la moyenne des deux autres.
+
+Le lift qui remplit le plus de critères est proposé. En cas d'égalité, la progression passe avant le ratio, car c'est une mesure sur l'athlète et non une norme. Le ratio passe ensuite avant le percentile. Entre deux ratios, c'est le plus éloigné de sa plage qui compte. **Le choix de l'athlète l'emporte toujours**, « aucun » compris. Le moteur repropose à chaque bilan de cycle. Jusqu'en v0.5, la détection était faite par le simulateur, sur le ratio seul.
+
+**Percentiles (v0.6)**
+
+- **Source** : [OpenPowerlifting](https://www.openpowerlifting.org), dont les données sont dans le domaine public. Fédération **FFForce**, épreuve SBD, **raw**, résultats valides des 5 années qui précèdent la compétition la plus récente des données : d'octobre 2021 à octobre 2026, 586 compétitions et 20 838 résultats. Un athlète compte une fois par catégorie, avec son meilleur total. Les catégories sont celles de l'IPF ; seules celles d'au moins 30 athlètes sont gardées.
+- **Pourquoi la FFForce seule** : c'est la fédération de l'athlète (§4.1). Les championnats internationaux de l'IPF ne réunissent que des athlètes sélectionnés, et on y serait toujours en bas du classement.
+- **Contenu de la table** : les percentiles 5, 10, 25, 50, 75, 90, 95 et 99 de chaque lift et du total, en kg, par sexe et par catégorie. Aucun nom ni aucune ligne des données n'en sort. Entre deux percentiles, le rang est interpolé ; il est borné à 5 et 99.
+- **Catégorie** : celle du poids moyen sur 7 jours (§8.2), à défaut la catégorie visée.
+- **Limite** : l'e1RM d'entraînement est comparé à des résultats de compétition, obtenus avec un affûtage et sur 3 essais. Le rang absolu est donc indicatif. La détection se sert de l'écart entre les lifts, et ce biais touche les trois à peu près autant.
+- **Mise à jour** : [`reference/gen-percentiles.js`](./reference/gen-percentiles.js) relit un export des données (dossier `meet-data/ffforce` du dépôt opl-data) et réécrit la table dans le moteur. Le moteur ne touche jamais au réseau.
+
+| −83 kg, hommes (1 953 athlètes) | P5 | P10 | P25 | P50 | P75 | P90 | P95 | P99 |
+|---|---|---|---|---|---|---|---|---|
+| Squat | 140 | 150 | 170 | 190 | 212,5 | 235 | 250 | 275 |
+| Bench | 90 | 97,5 | 110 | 122,5 | 137,5 | 152,5 | 162,5 | 180 |
+| Deadlift | 172,5 | 185 | 202,5 | 225 | 250 | 270 | 282,5 | 310 |
+| Total | 410 | 440 | 487,5 | 540 | 595 | 647,5 | 683 | 751 |
 
 **Effets** :
 
 - **+1 série par semaine sur le lift**, en ACC, TRANS et INT : sur son créneau Lourd (une back-off de plus) ; si le Lourd est déjà à 4 séries, sur le premier de ses créneaux Volume, Modéré puis Technique qui n'est pas à 4. La série s'ajoute après les autres modulateurs (§7.4) : un volume adaptatif à −1 ne l'annule pas. Si tous les créneaux du lift sont à 4, la priorité ne change rien aux principaux ;
 - +1 série sur son renforcement associé (dans la limite de 3) : pour le deadlift, l'extension lombaire si elle est activée, sinon le leg curl ; pour le bench, les triceps ; pour le squat, rien dans la structure de base ;
-- variante orientée point faible sur son créneau Technique ou Modéré, et +1 point dans le score de rotation (§5.6).
+- +1 point au score de rotation de ses créneaux de variante (§5.6) : ses variantes tournent plus souvent, vers celle qui cible le mieux son point faible (§5.5).
 
 En v0.4, la série n'allait que sur le Lourd. Au maintien et en surplus, où le Lourd est souvent déjà à 4, la priorité n'avait alors aucun effet sur les principaux (270 cas sur 648 dans l'audit).
 
@@ -427,7 +465,7 @@ En v0.4, la série n'allait que sur le Lourd. Au maintien et en surplus, où le 
 | Maintien | 4 / 3 → 4 / **4** | 3 / 2 → **4** / 2 |
 | Surplus | 4 / 3 → 4 / **4** | 4 / 2 → 4 / **3** |
 
-**Exemple** : D/S = 175 / 170 = **1,03** → le deadlift est proposé comme lift prioritaire. L'athlète a gardé 175 (v0.5) : le deadlift est prioritaire dans tous les documents. À 180, D/S vaudrait 1,06 et le moteur ne le proposerait plus, mais l'athlète pourrait toujours le choisir.
+**Exemple (T78)** : S 170 / B 115 / D 175 à 82,3 kg, en −83 kg. Le squat est au **25e** percentile, le bench au **35e**, le deadlift au **6e** et le total au 16e. Le deadlift remplit deux critères : D/S = 175 / 170 = **1,03**, sous 1,05, et un percentile 24 points sous la moyenne des deux autres. Il est proposé comme lift prioritaire. L'athlète l'a gardé : le deadlift est prioritaire dans tous les documents. À 180, D/S vaudrait 1,06, dans la plage, mais le deadlift resterait au 8e percentile, 22 points sous les autres : le moteur le proposerait encore, par le percentile seul.
 
 ### 6.5 Templates 3, 4 et 5 jours
 
@@ -657,7 +695,7 @@ Les meilleurs programmes procèdent de la même façon : RTS et Barbell Medicine
 | Longueur préférée ACC | +1 semaine (hors déficit) | standard | standard |
 | Vitesse de progression par défaut `g` au maintien (§11.3) | 0,2 % par semaine de charge, ≈ 8,9 %/an | 0,1 %, ≈ 4,3 %/an | 0,03 %, ≈ 1,3 %/an |
 | Seuil F1 (baisse d'e1RM sur 14 j) | −3 % | −2,5 % | −2 % |
-| Rotation des variantes (§5.6) : créneaux par cycle | 1 au maximum | 2 au maximum | 2 au maximum, ciblés sur les points faibles |
+| Rotation des variantes (§5.6) : créneaux par cycle | 1 au maximum | 2 au maximum | 2 au maximum |
 | Calibration individuelle de la table RPE | après 8 semaines | après 4 semaines | dès que les données suffisent |
 
 ### 7.9 Progression : les leviers
@@ -979,6 +1017,7 @@ L'app est conçue pour que l'athlète **n'ait rien d'autre à faire que valider 
 | | **Plus facile**, puis « de combien ? » (facultatif) : **1 rep** de plus en réserve, **2**, ou **3 ou plus** | RPE réalisé = prévu − écart (au moins 4). Sans réponse : écart de 1 |
 | | **Plus dur**, puis « de combien ? » (facultatif) : **1 rep** de moins, ou **à la limite** | RPE réalisé = prévu + 1, ou + 2 à la limite (au plus 10). Sans réponse : + 1 |
 | | **Raté**, avec le nombre de reps réussies | `reps réussies @ RPE 10` |
+| | Après « plus dur » ou « raté », facultatif (v0.6) : **« où ça a coincé ? »**, trois puces par lift | Point faible du lift après 3 réponses concordantes (§10.7) |
 | Toute série | **Détail** (optionnel) | Charge, reps et RPE saisis : ils remplacent les valeurs implicites |
 
 - **Le ressenti n'est demandé que sur les top sets et les singles.** Estimer ses répétitions en réserve est plus précis près de l'échec et sur les séries courtes et lourdes (Halperin et al., 2022) : c'est là que l'information a de la valeur. Sur les back-offs et les séries droites, le moteur suppose le RPE prévu, sauf si l'athlète en dit plus (v0.6) : rien n'y est demandé, et ✓ reste le geste par défaut.
@@ -1009,6 +1048,21 @@ Un geste facultatif sur un top set ou un single : **« technique dégradée »**
 - **2 indicateurs en 14 jours sur un lift** → plafond RPE du lift −0,5 et une note technique (filmer la série, revoir le placement, alléger la variante). Le plafond est posé tout de suite et levé seulement au début d'un bloc, comme le déficit agressif, pour respecter INV-09 (`techniqueCap`). Pas de bonus de séance sur ce lift (§10.1).
 - **Échecs répétés** (2 top sets ratés en 14 jours sur un même créneau, §14) : un indicateur technique de plus.
 - L'audit pose le plafond à chaque semaine de chaque plan, sur chaque lift : jamais plus de +0,5 RPE d'une semaine à l'autre (`RETOURS`).
+
+### 10.7 Point de blocage (v0.6)
+
+Après un top set ou un single validé « plus dur » ou « raté », l'app pose une question facultative : **« Où ça a coincé ? »**. Trois puces par lift y répondent ; ne pas répondre ne change rien.
+
+| Lift | Puces → point faible (§5.5) |
+|---|---|
+| Squat | En bas, à la sortie du trou → `hole` · À mi-parcours, le buste bascule → `torso` · Position, profondeur → `depth` |
+| Bench | Au décollage de la poitrine → `chest` · Au verrouillage → `lockout` · La barre part, trajectoire → `path` |
+| Deadlift | Au sol → `floor` · Au passage des genoux, au verrouillage → `knees` · Le dos s'arrondit → `back` |
+
+- **Règle** (`weakPointOf`) : sur les 12 dernières semaines, au moins **3 réponses** pour un lift, dont **60 %** au même endroit, désignent son point faible. Une réponse isolée ne dit rien, car un raté peut venir de la fatigue du jour.
+- **Un point faible déclaré au profil l'emporte toujours** (§4.1).
+- Le point faible agit à la rotation suivante (§5.6), jamais en cours de cycle. Il ne change ni l'e1RM ni les charges.
+- **Exemple (T77)** : au deadlift, les réponses des 3 dernières semaines sont « au sol », « au sol », « aux genoux ». Le point faible est le décollage du sol (2 sur 3). À la fin du cycle, le deadlift pausé gagne 1 point, car le déficit cible mieux le décollage. Il passe au déficit, même sans lift prioritaire.
 
 ---
 
@@ -1502,10 +1556,10 @@ interface AthleteProfile {
   trainingDays: Weekday[];                 // défaut : MON TUE WED THU SAT
   loadIncrementKg: number;                 // 2 × plus petit disque : 2.5 (disques de 1,25) | 1 (micro-disques de 0,5)
   targetWeightClassKg?: number;            // ex. 83, même sans compétition (§8.4)
-  equipment?: string[];                    // 'ssb' | 'blocks' | 'bands' | 'dipBelt'… (pools de variantes, §5.6)
+  equipment?: string[];                    // 'ssb' | 'blocks' | 'pins' (variantes, §5.3, §5.6) ; 'bands' | 'dipBelt' (tractions, §9.7)
   usesRpe: boolean;
   priorityLift?: Lift;                     // proposé par le moteur, validé par l'athlète
-  weakPoints?: { lift: Lift; point: string }[];
+  weakPoints?: Partial<Record<Lift, WeakPoint>>;  // un par lift au plus (§5.5) ; sans réponse, déduit des points de blocage (§10.7)
   unavailability?: { from: string; to: string }[];
 }
 
@@ -1573,7 +1627,9 @@ interface SetLog {
   prescribedLoadKg?: number;               // si loadKg diffère, « comme prévu » compte comme une mesure (§10.2, §11.3)
   rpeSource?: 'implicit' | 'entered';      // implicit : déduit du geste
   velocityMs?: number;                     // option VBT (§11.6)
+  stickingPoint?: WeakPoint;               // « où ça a coincé ? » après un top set plus dur ou raté (§10.7)
 }
+type WeakPoint = 'hole' | 'torso' | 'depth' | 'chest' | 'lockout' | 'path' | 'floor' | 'knees' | 'back';  // §5.5
 interface ReadinessLog { date: string; sleep: number; energy: number; soreness: number; stress: number; motivation: number; pain?: { zone: string; score: number }[]; }
 interface BodyweightLog { date: string; kg: number; }
 
@@ -1588,10 +1644,8 @@ interface AthleteState {
   lastControlE1rm: Record<Lift, { value: number; fromControlSingle: boolean }>;  // false : e1RM de départ ou de reprise → premier bilan (§12.3)
   lastValidation: Record<Lift, SetValidation>;  // pour la tendance (§11.3)
   rpeScale?: Partial<Record<Lift, number>>;// §11.5
-  slotVariant: Record<string, {            // par créneau de variante (§5.6)
-    exerciseId: string; sinceCycle: number;
-    retired: { exerciseId: string; cycle: number }[];   // pour le délai de retour de 2 cycles
-  }>;
+  slotVariant: Record<string, { exerciseId: string; sinceCycle: number }>;  // clé : exercice par défaut/rôle, ex. 'dl_paused/technique' (§5.6)
+  retiredVariants: Record<string, number>; // exerciseId → cycle du retrait : pas de retour avant 2 cycles, tous créneaux confondus
   flags: { code: string; since: string; data?: unknown }[];
 }
 
@@ -1605,7 +1659,8 @@ declare function updateState(state: AthleteState, logs: SetLog[], cfg: Config): 
 declare function weeklyReview(plan: MacroPlan, state: AthleteState, logs: { sets: SetLog[]; readiness: ReadinessLog[]; bw: BodyweightLog[] }, cfg: Config):
   { state: AthleteState; plan: MacroPlan; actions: string[]; alerts: string[] };
 declare function cycleReview(plan: MacroPlan, cycle: number, state: AthleteState, logs: { sets: SetLog[]; readiness: ReadinessLog[]; bw: BodyweightLog[] }, cfg: Config):
-  { state: AthleteState; plan: MacroPlan; rotations: { slotId: string; from: string; to: string; score: number }[]; proposals: string[];
+  { state: AthleteState; plan: MacroPlan; rotations: { slotId: string; from: string; to: string; score: number; reasons: string[] }[]; proposals: string[];
+    priority: { lift: Lift | null; criteria: Record<Lift, ('ratio' | 'progress' | 'percentile')[]>; percentiles: Record<Lift, number> | null };  // §6.4
     review: Record<Lift, { first: boolean; dE: number; expected: number; threshold: number; mObs: number | null;
       decision: 'keep' | 'add_set' | 'remove_set' | 'rpe_bonus' }> };  // §7.6, §5.6, §11.3, §12.3
 declare function canPushDeload(plan: MacroPlan, weekIndex: number, state: AthleteState, logs: { sets: SetLog[]; readiness: ReadinessLog[]; bw: BodyweightLog[] }, cfg: Config):
@@ -1701,14 +1756,24 @@ rotation:
   quotaPerCycle: { intermediate: 1, advanced: 2, elite: 2 }
   minCyclesInPlace: 1
   cooldownCycles: 2
-  firstWeekRpeOffset: -0.5      # plancher RPE 6
+  newVariantRpeOffset: -0.5     # tout le premier bloc de la variante, plancher RPE 6 (INV-09)
+  slots: { 'squat_hb/volume': [squat_hb, squat_ssb, squat_tempo], 'squat_paused/technique': [squat_paused, squat_paused3, squat_tempo, squat_pin],
+           'bench_2ct/medium': [bench_2ct, bench_close, bench_larsen, bench_spoto, bench_pin], 'bench_2ct/technique': [bench_2ct, bench_3ct],
+           'dl_paused/technique': [dl_paused, dl_deficit, dl_blocks] }   # filtrés par le matériel (§4.1)
+priorityDetection:              # §6.4
+  ratioRanges: { DS: [1.05, 1.25], BS: { M: [0.60, 0.75], F: [0.50, 0.65] } }
+  progressReviews: 2
+  percentileGap: 15
+  tieOrder: [progress, ratio, percentile]
+percentiles: { source: OpenPowerlifting, federation: FFForce, equipment: raw, years: 5, p: [5, 10, 25, 50, 75, 90, 95, 99], minAthletes: 30 }   # gen-percentiles.js
+stickingPoint: { windowDays: 84, minAnswers: 3, share: 0.6 }   # §10.7
 ```
 
 ---
 
 ## 16. Cas de test de référence
 
-Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14 à T35 et T37 à T75 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur un module qu'il n'implémente pas encore : les tentatives en direct (T12, T13).
+Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14 à T35 et T37 à T81 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur un module qu'il n'implémente pas encore : les tentatives en direct (T12, T13).
 
 | # | Entrée | Attendu |
 |---|---|---|
@@ -1729,7 +1794,7 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T15 | Readiness Orange sur un créneau Lourd prévu à 3 séries | Top set −0,5 RPE, 1 back-off (2 séries au total). Squat en ACC S1 en sèche : 5 @ 7,5 à 135 kg puis 2 × 5 à 127,5 kg → **5 @ 7 à 132,5 kg, puis 1 × 5 @ 6 à 125 kg** |
 | T16 | Planificateur sans compétition, déficit | ACC3 → Deload → INT3 → Deload (8 semaines), sans semaine de test |
 | T17 | Single de contrôle, squat, e1RM 170, INT en déficit, k = L (RPE prévu 8,5), 3 séries | Single @ 8 : 170 × 0,922 = 156,7 → **157,5 kg** ; e1RM du jour 170,8 → 2 back-offs de 3 @ 7,5 : 170,8 × 0,85 × 0,98 = 142,3 → **142,5 kg** |
-| T18 | Fin du cycle 1, intermédiaire, deadlift prioritaire. DL pausé du samedi en place depuis 1 cycle, progression conforme | Score 1 + 1 = 2 → rotation vers le **DL en déficit** (ratio 0,92 → 161 kg). Semaine 1 : 2 × 4 @ max(6 ; 6 − 0,5) = RPE 6 → 161 × 0,786 = 126,5 → **127,5 kg**. Les créneaux à 1 point ne changent pas |
+| T18 | Fin du cycle 1, intermédiaire, deadlift prioritaire. DL pausé du samedi en place depuis 1 cycle, progression conforme | Score 1 + 1 = 2 → rotation vers le **DL en déficit** (ratio 0,92 → 161 kg). Semaine 1 : 2 × 4 @ max(6 ; 6 − 0,5) = RPE 6 → 161 × 0,786 = 126,5 → **127,5 kg**. Les créneaux à 1 point ne changent pas ; état : déficit depuis le cycle 2, pausé retiré au cycle 1 (v0.6 : toute la chaîne, du score à la séance) |
 | T19 | Tractions lestées en ACC (plage 6–10) : 2 séries de 10 au poids du corps, RIR 1–2 | Séance suivante : lest **+1,25 kg**, reps visées ramenées à 6 |
 | T20 | Bloc ACC3 en déficit standard : score de fatigue 0 sur les 3 semaines, dérive du RPE ≤ 0, readiness ≥ 0, aucun e1RM en baisse | Deload repoussé : **ACC4** (S3 répétée à RPE 8,5), cycle de 9 semaines, valide. 4 semaines de charge, le maximum d'INV-08 en déficit. **Refusé** en déficit agressif, avec un signal de fatigue, une dérive positive, une readiness négative, un e1RM en baisse, une 2e fois dans le cycle, ou en prépa de compétition. Au maintien : ACC5 ne devient pas ACC6 (INV-08), mais INT4 devient **INT5**, le single de contrôle restant la dernière semaine. La v0.4 écrivait « e1RM ≥ attendu », en contradiction avec le §7.7 |
 | T21 | Squat Lourd, ACC S1 en maintien, E = 170 : top set 5 @ 7 à 132,5 kg, back-offs 3 × 5 @ 6. Validation « comme prévu » | e1RM du jour 132,5 / 0,786 = 168,6 → back-offs **3 × 5 à 125 kg** ; E reste **170** (prédiction confirmée) |
@@ -1787,6 +1852,12 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T73 | Double progression (§9.7) | Rowing haltères 24 kg, ACC (10–12), ✓ : 10, 11, 12 reps, puis **26 kg** et 10 ; 12 et 9 reps → **22 kg** et 10 ; triceps poulie cran 8, 15 reps ✓ → **cran 9** et 12 reps ; en INT : 12 visées ; deload : rien ne change |
 | T74 | Tractions sans lest (§9.7) | 10 ✓ → plage **6–11**, puis 6–12, puis **tempo** en 6–10 ; en INT : 6–10 (5–8 avec lest) ; deload : 5 reps ; 4 et 3 reps → **4** visées ; tempo à 5 et 4 reps → retour aux tractions, 10 visées |
 | T75 | VBT (§11.6) | 8 couples : pas calibré ; 12 couples sur 22 jours, RPE 7 à 8,5 : **calibré** (−0,05 m/s par RPE). Top set à 0,50 m/s pour 0,55 : **−9 %, plus lent** ; 0,53 : non ; sans calibration : non. 2 top sets de bench plus lents, « comme prévu » : **F2 au bench**. Back-off 16 % plus lente : **arrêt** ; sans calibration : on continue |
+| T76 | Rotation (§5.6) | Avancé, 5 créneaux en place depuis 2 cycles (2 points chacun), progression de 0,6 à 3 % pour 1 % attendu : **2 rotations**, les deux créneaux qui ont le moins progressé (bench Modéré → prise serrée, bench Technique → 3ct) ; intermédiaire : 1. Stagnation (0 %) : 1 + 2 = **3** → squat pausé 3 s. Cycle 2 de T18 : le déficit (2 points) **reste**, faute de variante libre ; le quota passe au squat Volume (→ tempo, sans SSB). Cycle 3 : **retour du pausé**. Prépa : rien. Avec SSB : squat Volume → **SSB**. Point faible « trajectoire » : bench Modéré à 2 points → **Larsen**. Template 4 jours : 4 créneaux notés, le bench Technique garde son état |
+| T77 | Point de blocage (§10.7) | Deadlift « au sol », « au sol », « aux genoux » en 3 semaines → **décollage du sol** ; 2 réponses : rien ; « au sol », « aux genoux », « le dos » : rien ; point déclaré : il l'emporte ; réponses de plus de 12 semaines : ignorées. Au bilan : DL pausé 1 + 1 = 2 → **déficit** |
+| T78 | Lift prioritaire (§6.4) | S 170 / B 115 / D 175 à 82,3 kg : **deadlift** (ratio et percentile : 6e, 24 points sous les autres) ; D 180 : **deadlift** par le percentile seul (8e) ; squat sous l'attendu 2 bilans de suite, contre B/S = 0,55 : **squat** (la progression passe avant le ratio) ; 1 seul bilan : bench ; B/S = 0,55 chez une femme : rien ; choix de l'athlète, « aucun » compris : respecté |
+| T79 | Percentiles (§6.4) | Médiane de la catégorie → **50** ; à mi-chemin entre P25 et P50 → **37,5** ; bornes **5** et **99** ; 82,3 kg → −83 ; 83,5 kg → −93 ; 125 kg → 120+ ; femme 60 kg → −63 ; catégorie absente → rien |
+| T80 | Pools et matériel (§4.1, §5.6) | Barre et disques : squat Volume high-bar → tempo ; DL Technique pausé → déficit ; squat Technique sans pin squat. Avec SSB, blocs et pins : pools complets. Mêmes créneaux dans les 3 templates (bench Technique à 5 jours seulement). Douleur au dos sur le déficit, sans blocs : pas de substitut |
+| T81 | Variante nouvelle (§5.6) | Bench prise serrée nouveau le mardi : top set 6 @ **6,5 / 7 / 7,5** en ACC (au lieu de 7 / 7,5 / 8), **80 / 82,5 / 82,5 kg** (au lieu de 82,5 / 82,5 / 85) ; INT inchangé (7, 87,5 kg) ; seul le premier bloc est marqué ; plans valides dans les 3 templates |
 
 ---
 

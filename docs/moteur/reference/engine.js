@@ -21,7 +21,10 @@
 // v0.6, lot 4 : échauffements et série témoin dans la rampe (§9.6, INV-03), incrément par lift (§9.5), buffer de fatigue
 // appris par exercice (§9.3), retours sur les back-offs et les séries droites (§11.4), courbe reps-% personnelle (§11.5),
 // double progression du renforcement et tractions sans lest (§9.7), option VBT (§11.6).
-// Pas encore implémenté : rotation des variantes (§5.6), tentatives en direct (§13.3).
+// v0.6, lot 5 : créneaux de variante, pools filtrés par le matériel et rotation entre cycles (§5.6), RPE −0,5 sur le
+// premier bloc d'une variante nouvelle, points faibles et « où ça a coincé ? » (§5.5, §10.7), lift prioritaire détecté
+// (ratio, progression, percentile, §6.4), percentiles OpenPowerlifting FFForce (table générée par gen-percentiles.js).
+// Pas encore implémenté : tentatives en direct (§13.3).
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PLEngine = factory();
@@ -90,6 +93,10 @@
     bench_close: { name: 'Bench prise serrée', lift: 'bench', ratio: 0.93, range: [0.88, 0.97] },
     bench_spoto: { name: 'Spoto press', lift: 'bench', ratio: 0.92, range: [0.88, 0.95] },
     dl_blocks: { name: 'Deadlift sur blocs (sous les genoux)', lift: 'deadlift', ratio: 1.05, range: [1.00, 1.12], needs: ['blocks'] },
+    // v0.6, lot 5 : variantes des points faibles du §5.5 qui demandent des sécurités réglables (pins). Ratios estimés :
+    // corrigés dès la première séance (§11.4)
+    squat_pin: { name: 'Pin squat (départ bas, sur les sécurités)', lift: 'squat', ratio: 0.80, range: [0.74, 0.86], needs: ['pins'] },
+    bench_pin: { name: 'Pin press haut (sur les sécurités)', lift: 'bench', ratio: 1.00, range: [0.92, 1.10], needs: ['pins'] },
   };
   // Ratio en vigueur d'un exercice : appris (§11.4) s'il existe, sinon a priori
   function ratioOf(exId, ratios) {
@@ -308,7 +315,8 @@
     const m = liftMods(mods, lift);
     const e = e1rmOf(exId, E, opt.ratios);
     const reps = BLOCKS[block].reps[role];
-    const adj = rpeAdjFor(wk, lift, role);
+    // Variante nouvelle (§5.6, v0.6) : RPE −0,5 pendant son premier bloc (markNewVariants), plancher 6
+    const adj = rpeAdjFor(wk, lift, role) + (wk.newVariants && wk.newVariants.indexOf(exId) >= 0 ? -0.5 : 0);
     const rpe = Math.max(6, rpeFor(role, block, wk.k, wk.L, wk.wavePhase || phase, m) + adj);
     let n = setsFor(block, role, phase, m);
     if (wk.floorSets) n = 2;
@@ -666,10 +674,14 @@
         if (s === 'rest' || s === 'meet') return { day: d, j: dayOffset, special: s, items: [], acc: [] };
         const caps = capsAt(d);
         const items = s.map(function (en) {
-          // Le mock, les ouvertures et les % de l'ouverture restent sur le mouvement de compétition
-          const sub = ['mock', 'opener', 'pctop'].indexOf(en[2]) >= 0 ? en[0] : subOf(caps, en[0]);
+          // Le mock, les ouvertures et les % de l'ouverture restent sur le mouvement de compétition. Les variantes en
+          // place au début de la prépa y restent (pas de rotation en prépa, §5.4, §5.6)
+          const fixed = ['mock', 'opener', 'pctop'].indexOf(en[2]) >= 0;
+          const base = fixed ? en[0] : variantFor(en[0], en[1], o.variants);
+          const sub = fixed ? base : subOf(caps, base);
           const it = peakSlot(sub === en[0] ? en : [sub].concat(en.slice(1)), wk.peak, o.phase, o.E, opt);
-          return painItem(sub === en[0] ? it : Object.assign(it, { replaces: en[0] }), caps);
+          if (base !== en[0]) it.slot = slotKey(en[0], en[1]);
+          return painItem(sub === base ? it : Object.assign(it, { replaces: base }), caps);
         });
         const tday = tpl.days.find(function (x) { return x.day === d; });
         const isMock = items.some(function (it) { return it.role === 'mock'; });
@@ -684,12 +696,15 @@
     return applyMissed(tpl.days.map(function (d) {
       const caps = capsAt(d.day);
       const items = d.slots.map(function (sl) {
-        const exId = subOf(caps, sl[0]), role = sl[1], lift = EXERCISES[exId].lift;
+        // Variante en vigueur du créneau (rotation, §5.6), puis substitution en cas de douleur (§12.4)
+        const base = variantFor(sl[0], sl[1], o.variants);
+        const exId = subOf(caps, base), role = sl[1], lift = EXERCISES[exId].lift;
         const part = partial && wk.deloadLifts.indexOf(lift) >= 0;
         const lines = wk.block === 'DELOAD' ? deloadSlot(exId, role, wk, o.phase, o.E, opt, mods)
           : part ? deloadSlot(exId, role, partial, o.phase, o.E, opt, mods) : loadingSlot(exId, role, wk, o.phase, o.E, opt, mods);
         const it = { exId: exId, name: EXERCISES[exId].name, lift: lift, role: role, lines: lines };
-        if (exId !== sl[0]) it.replaces = sl[0];
+        if (base !== sl[0]) it.slot = slotKey(sl[0], sl[1]);
+        if (exId !== base) it.replaces = base;
         if (part) it.partialDeload = true;
         return painItem(it, caps);
       });
@@ -1360,6 +1375,264 @@
       out.multiplier[l] = m; out.volumeOffset[l] = off; out.rpeBonus[l] = bonus;
       out.lifts[l] = { dE: dE, expected: expected, threshold: reviewThreshold(expected), below: below, fatigueHigh: high, decision: decision, mObs: mObs };
     });
+    return out;
+  }
+
+  // ---------- Variantes (v0.6, lot 5) : créneaux, pools, points faibles, rotation entre cycles (§5.4 à §5.6)
+  // Un créneau de variante est désigné par son exercice par défaut et son rôle (« dl_paused/technique ») : la même clé dans
+  // les trois templates (§6.5). pool : les variantes du créneau, dans l'ordre de préférence, filtrées par le matériel
+  // (needs, §4.1). Les mouvements de compétition ne tournent jamais.
+  const VARIANT_SLOTS = {
+    'squat_hb/volume': { lift: 'squat', label: 'Squat (Volume)', goal: 'Quadriceps, buste droit, volume spécifique', pool: ['squat_hb', 'squat_ssb', 'squat_tempo'] },
+    'squat_paused/technique': { lift: 'squat', label: 'Squat (Technique)', goal: 'Position et sortie du trou', pool: ['squat_paused', 'squat_paused3', 'squat_tempo', 'squat_pin'] },
+    'bench_2ct/medium': { lift: 'bench', label: 'Bench (Modéré)', goal: 'Force au bench avec un autre stimulus', pool: ['bench_2ct', 'bench_close', 'bench_larsen', 'bench_spoto', 'bench_pin'] },
+    'bench_2ct/technique': { lift: 'bench', label: 'Bench (Technique)', goal: 'Pause et contrôle sur la poitrine', pool: ['bench_2ct', 'bench_3ct'] },
+    'dl_paused/technique': { lift: 'deadlift', label: 'Deadlift (Technique)', goal: 'Position et force, du sol au verrouillage', pool: ['dl_paused', 'dl_deficit', 'dl_blocks'] },
+  };
+  function slotKey(exId, role) { return exId + '/' + role; }
+  // Variante en vigueur d'un créneau. variants : { clé: exId } ou { clé: { exId, since } } (état de rotateVariants)
+  function variantFor(exId, role, variants) {
+    const v = variants && variants[slotKey(exId, role)];
+    const id = typeof v === 'string' ? v : v && v.exId;
+    return id && EXERCISES[id] && EXERCISES[id].lift === EXERCISES[exId].lift ? id : exId;
+  }
+  // Créneaux de variante d'un template, dans l'ordre de la semaine, et leur variante par défaut
+  function variantSlotsOf(tplId) {
+    const keys = [];
+    TEMPLATES[tplId || 5].days.forEach(function (d) {
+      d.slots.forEach(function (sl) { const k = slotKey(sl[0], sl[1]); if (VARIANT_SLOTS[k] && keys.indexOf(k) < 0) keys.push(k); });
+    });
+    return keys;
+  }
+  function poolFor(key, equipment) {
+    return VARIANT_SLOTS[key].pool.filter(function (id) { return isAvailable(id, equipment); });
+  }
+  // Points faibles (§5.5). variants : les variantes qui les ciblent, de la plus à la moins directe ; acc : renforcement
+  // conseillé, affiché au bilan et jamais ajouté sans l'accord de l'athlète (§6.3). ask : la puce de « où ça a coincé ? »
+  const WEAK_POINTS = {
+    squat: {
+      hole: { label: 'Sortie du trou', acc: null, ask: 'En bas, à la sortie du trou', variants: ['squat_paused', 'squat_paused3', 'squat_pin'] },
+      torso: { label: 'Bascule du buste à mi-parcours', acc: 'Extension lombaire, gainage', ask: 'À mi-parcours, le buste bascule', variants: ['squat_hb', 'squat_ssb', 'squat_tempo'] },
+      depth: { label: 'Profondeur, position', acc: null, ask: 'Position, profondeur', variants: ['squat_paused', 'squat_tempo'] },
+    },
+    bench: {
+      chest: { label: 'Décollage de la poitrine', acc: null, ask: 'Au décollage de la poitrine', variants: ['bench_2ct', 'bench_3ct', 'bench_spoto'] },
+      lockout: { label: 'Verrouillage', acc: 'Triceps lourds', ask: 'Au verrouillage', variants: ['bench_close', 'bench_pin'] },
+      path: { label: 'Trajectoire, stabilité', acc: 'Tractions, oiseau', ask: 'La barre part, trajectoire', variants: ['bench_larsen'] },
+    },
+    deadlift: {
+      floor: { label: 'Décollage du sol', acc: 'Quadriceps', ask: 'Au sol', variants: ['dl_deficit', 'dl_paused'] },
+      knees: { label: 'Passage des genoux, verrouillage', acc: 'RDL, extension lombaire', ask: 'Au passage des genoux, au verrouillage', variants: ['dl_blocks', 'dl_paused'] },
+      back: { label: 'Position du dos', acc: 'Rowing, gainage', ask: 'Le dos s\'arrondit', variants: ['dl_paused'] },
+    },
+  };
+  // « Où ça a coincé ? » (v0.6) : un geste facultatif après un top set « plus dur » ou « raté », qui répond par l'un des
+  // points faibles du lift. Sur les 12 dernières semaines, au moins 3 réponses dont 60 % au même endroit désignent un
+  // point faible. Un point faible déclaré au profil (§4.1) l'emporte toujours.
+  // o : { declared: { lift: point }, sticking: [{ day, lift, point }], day (jour du bilan) }
+  const STICKING = { window: 84, min: 3, share: 0.6 };
+  function weakPointOf(lift, o) {
+    o = o || {};
+    if (o.declared && o.declared[lift] && WEAK_POINTS[lift][o.declared[lift]]) return { point: o.declared[lift], source: 'declared' };
+    const xs = (o.sticking || []).filter(function (x) {
+      return x.lift === lift && WEAK_POINTS[lift][x.point] && (o.day == null || x.day == null || (x.day <= o.day && o.day - x.day < STICKING.window));
+    });
+    const count = {};
+    xs.forEach(function (x) { count[x.point] = (count[x.point] || 0) + 1; });
+    const top = Object.keys(count).sort(function (a, b) { return count[b] - count[a]; })[0];
+    if (xs.length >= STICKING.min && count[top] / xs.length >= STICKING.share - 1e-9) return { point: top, source: 'sticking', n: xs.length, count: count[top] };
+    return { point: null, source: null, n: xs.length };
+  }
+  function weakPoints(o) {
+    const out = {};
+    LIFTS.forEach(function (l) { const w = weakPointOf(l, o); if (w.point) out[l] = w.point; });
+    return out;
+  }
+  // Rotation des variantes à la fin d'un cycle (§5.6). Score de chaque créneau :
+  //   en place depuis 1 cycle +1, depuis 2 cycles ou plus +2 ; stagnation (progression de l'e1RM de la variante sur le
+  //   cycle sous le seuil du bilan, §12.3) +2 ; lift prioritaire +1 ; point faible mieux ciblé par une autre variante
+  //   disponible du pool (plus haut dans la liste de WEAK_POINTS) +1.
+  // Un créneau tourne à 2 points ou plus, du score le plus haut au plus bas (à égalité : la variante qui a le moins
+  // progressé), dans la limite du quota du niveau : 1 créneau en intermédiaire, 2 en avancé et en élite. Un créneau
+  // sans variante libre garde la sienne et ne consomme pas le quota. Variante suivante : celle du pool qui cible le mieux
+  // le point faible du lift, sinon la première du pool ; elle doit être disponible avec le matériel, ne pas être en place
+  // dans un autre créneau, et ne pas avoir été retirée (d'aucun créneau) depuis moins de 2 cycles. Une variante reste en
+  // place au moins un cycle. Rien quand le cycle suivant est une préparation de compétition (prep, §5.4).
+  // o : { state: { variants: { clé: { exId, since } }, retired: { exId: cycle } }, cycle (numéro du cycle qui se
+  //       termine, 1 pour le premier), tpl, level, priorityLift, weak: { lift: point } (weakPoints), equipment, prep,
+  //       gains: { clé: progression de la variante sur le cycle } ou bien E0, E1, ratios0, ratios1 ; expected (progression
+  //       attendue du cycle : nombre ou { lift: nombre }, celle du bilan) }
+  // Les variantes nouvelles démarrent avec leur ratio en vigueur (appris s'il existe, sinon a priori, §5.3) et RPE −0,5
+  // pendant le premier bloc du cycle suivant (markNewVariants).
+  const ROTATION = { min: 2, quota: { intermediate: 1, advanced: 2, elite: 2 }, rest: 2 };
+  function rotateVariants(o) {
+    const keys = variantSlotsOf(o.tpl);
+    const st0 = o.state || {}, cycle = o.cycle || 1;
+    const variants = {}, retired = Object.assign({}, st0.retired);
+    // Les créneaux absents du template (après un changement de template) gardent leur état, sans être notés
+    Object.keys(VARIANT_SLOTS).forEach(function (k) {
+      const v = st0.variants && st0.variants[k];
+      if (!v && keys.indexOf(k) < 0) return;
+      variants[k] = typeof v === 'string' ? { exId: v, since: 1 } : v ? { exId: v.exId, since: v.since != null ? v.since : 1 } : { exId: VARIANT_SLOTS[k].pool[0], since: 1 };
+    });
+    const out = { state: { variants: variants, retired: retired }, changes: [], scores: [], quota: ROTATION.quota[o.level || 'intermediate'] };
+    if (o.prep) { out.reason = 'prep'; return out; }
+    const inUse = function (exId, except) { return keys.some(function (k) { return k !== except && variants[k].exId === exId; }); };
+    const eligible = function (k, exId) {
+      return exId !== variants[k].exId && isAvailable(exId, o.equipment) && !inUse(exId, k) && !(retired[exId] != null && cycle - retired[exId] < ROTATION.rest);
+    };
+    const targetOf = function (lift) { const wp = o.weak && o.weak[lift]; return wp && WEAK_POINTS[lift][wp] ? WEAK_POINTS[lift][wp].variants : []; };
+    // Rang d'une variante pour le point faible : 0 = la plus directe ; hors liste = Infinity
+    const rankOf = function (target, id) { const i = target.indexOf(id); return i < 0 ? Infinity : i; };
+    const gainOf = function (k) {
+      if (o.gains && o.gains[k] != null) return o.gains[k];
+      if (!o.E0 || !o.E1) return null;
+      const lift = VARIANT_SLOTS[k].lift, id = variants[k].exId;
+      return (o.E1[lift] * ratioOf(id, o.ratios1)) / (o.E0[lift] * ratioOf(id, o.ratios0)) - 1;
+    };
+    const expectedOf = function (lift) { return o.expected == null ? null : typeof o.expected === 'number' ? o.expected : o.expected[lift]; };
+    out.scores = keys.map(function (k, i) {
+      const s = VARIANT_SLOTS[k], cur = variants[k].exId, reasons = [];
+      const inPlace = cycle - variants[k].since + 1;
+      let score = 0;
+      if (inPlace >= 2) { score += 2; reasons.push('en place depuis ' + inPlace + ' cycles'); }
+      else if (inPlace >= 1) { score += 1; reasons.push('en place depuis 1 cycle'); }
+      const g = gainOf(k), exp = expectedOf(s.lift);
+      if (g != null && exp != null && g < reviewThreshold(exp)) { score += 2; reasons.push('stagnation'); }
+      if (o.priorityLift === s.lift) { score += 1; reasons.push('lift prioritaire'); }
+      const target = targetOf(s.lift);
+      if (s.pool.some(function (id) { return rankOf(target, id) < rankOf(target, cur) && eligible(k, id); })) {
+        score += 1; reasons.push('point faible : ' + WEAK_POINTS[s.lift][o.weak[s.lift]].label);
+      }
+      return { slot: k, exId: cur, score: score, reasons: reasons, gain: g, inPlace: inPlace, order: i };
+    });
+    out.scores.filter(function (x) { return x.score >= ROTATION.min && x.inPlace >= 1; })
+      .sort(function (a, b) { return b.score - a.score || (a.gain != null && b.gain != null ? a.gain - b.gain : 0) || a.order - b.order; })
+      .forEach(function (x) {
+        if (out.changes.length >= out.quota) return;
+        const lift = VARIANT_SLOTS[x.slot].lift, target = targetOf(lift);
+        // La variante qui cible le mieux le point faible, sinon la première du pool (sort est stable : ordre du pool)
+        const cands = VARIANT_SLOTS[x.slot].pool.filter(function (id) { return eligible(x.slot, id); })
+          .sort(function (a, b) { const ra = rankOf(target, a), rb = rankOf(target, b); return ra === rb ? 0 : ra < rb ? -1 : 1; });
+        const pick = cands[0];
+        if (!pick) { x.blocked = true; return; }
+        retired[x.exId] = cycle;
+        variants[x.slot] = { exId: pick, since: cycle + 1 };
+        out.changes.push({ slot: x.slot, from: x.exId, to: pick, score: x.score, reasons: x.reasons, targeted: target.indexOf(pick) >= 0 });
+      });
+    return out;
+  }
+  // RPE −0,5 sur les variantes nouvelles pendant le premier bloc de charge à partir de la semaine w (plancher 6). Sur une
+  // semaine seulement, INV-09 (+0,5 au plus d'une semaine à l'autre) empêcherait de toute façon de rattraper la vague
+  // avant la fin du bloc.
+  function markNewVariants(plan, w, exIds) {
+    if (!exIds || !exIds.length) return plan;
+    for (let i = w; i < plan.length; i++) {
+      if (!isLoadingWeek(plan[i])) continue;
+      const r = runOf(plan, i), p = plan.slice();
+      for (let j = i; j <= r.e; j++) p[j] = Object.assign({}, plan[j], { newVariants: exIds.slice() });
+      return p;
+    }
+    return plan;
+  }
+
+  // ---------- Lift prioritaire (§6.4 ; v0.6, lot 5 : dans le moteur, toujours soumis à l'athlète)
+  // Trois critères :
+  //   ratio hors de sa plage raw : D/S 1,05–1,25 ; B/S 0,60–0,75 (H), 0,50–0,65 (F) ;
+  //   progression la plus faible : sous le seuil des 2 derniers bilans de cycle (§12.3), alors qu'un autre lift est
+  //     au-dessus au dernier ;
+  //   percentile le plus bas (table PERCENTILES), d'au moins 15 points sous la moyenne des deux autres lifts.
+  // Le lift qui remplit le plus de critères est proposé ; à égalité : progression, puis ratio (le plus éloigné de sa
+  // plage), puis percentile. Le choix de l'athlète l'emporte toujours (chosen : un lift, ou 'none').
+  // o : { E, sex, bodyweight (ou percentiles: { lift: rang }), reviews (sorties de cycleReview, de la plus ancienne à la
+  //       plus récente), chosen }
+  const PRIORITY = { ds: [1.05, 1.25], bs: { M: [0.60, 0.75], F: [0.50, 0.65] }, pctGap: 15 };
+  function detectPriority(o) {
+    const E = o.E, sex = o.sex === 'F' ? 'F' : 'M', cand = { squat: [], bench: [], deadlift: [] };
+    const f2 = function (x) { return x.toFixed(2).replace('.', ','); };
+    const ds = E.deadlift / E.squat, bs = E.bench / E.squat, rds = PRIORITY.ds, rbs = PRIORITY.bs[sex];
+    if (ds < rds[0] - 1e-9) cand.deadlift.push({ id: 'ratio', off: rds[0] / ds, detail: 'D/S = ' + f2(ds) + ', sous ' + f2(rds[0]) });
+    if (ds > rds[1] + 1e-9) cand.squat.push({ id: 'ratio', off: ds / rds[1], detail: 'D/S = ' + f2(ds) + ', au-dessus de ' + f2(rds[1]) });
+    if (bs < rbs[0] - 1e-9) cand.bench.push({ id: 'ratio', off: rbs[0] / bs, detail: 'B/S = ' + f2(bs) + ', sous ' + f2(rbs[0]) });
+    if (bs > rbs[1] + 1e-9) cand.squat.push({ id: 'ratio', off: bs / rbs[1], detail: 'B/S = ' + f2(bs) + ', au-dessus de ' + f2(rbs[1]) });
+    const rv = (o.reviews || []).filter(function (r) { return r && r.lifts; }).slice(-2);
+    if (rv.length === 2) {
+      const gap = {};
+      LIFTS.forEach(function (l) { gap[l] = sumOf(rv.map(function (r) { return r.lifts[l].dE - r.lifts[l].expected; })); });
+      const low = LIFTS.slice().sort(function (a, b) { return gap[a] - gap[b]; })[0];
+      if (rv.every(function (r) { return r.lifts[low].below; }) && LIFTS.some(function (l) { return l !== low && !rv[1].lifts[l].below; })) {
+        cand[low].push({ id: 'progress', gap: gap[low], detail: 'sous l\'attendu aux 2 derniers bilans (' + (gap[low] * 100).toFixed(1).replace('.', ',').replace('-', '−') + ' % sur 2 cycles)' });
+      }
+    }
+    const pc = o.percentiles || (o.bodyweight ? liftPercentiles(E, sex, o.bodyweight) : null);
+    if (pc && LIFTS.every(function (l) { return pc[l] != null; })) {
+      const low = LIFTS.slice().sort(function (a, b) { return pc[a] - pc[b]; })[0];
+      const others = LIFTS.filter(function (l) { return l !== low; });
+      const gap = (pc[others[0]] + pc[others[1]]) / 2 - pc[low];
+      if (gap >= PRIORITY.pctGap - 1e-9) cand[low].push({ id: 'percentile', gap: gap, detail: Math.round(pc[low]) + 'e percentile, ' + Math.round(gap) + ' points sous les deux autres' });
+    }
+    const has = function (l, id) { return cand[l].filter(function (c) { return c.id === id; })[0]; };
+    const ranked = LIFTS.filter(function (l) { return cand[l].length; }).sort(function (a, b) {
+      const pa = has(a, 'progress'), pb = has(b, 'progress'), ra = has(a, 'ratio'), rb = has(b, 'ratio'), qa = has(a, 'percentile'), qb = has(b, 'percentile');
+      return cand[b].length - cand[a].length || (pb ? 1 : 0) - (pa ? 1 : 0) || (rb ? rb.off : 0) - (ra ? ra.off : 0) || (qb ? qb.gap : 0) - (qa ? qa.gap : 0);
+    });
+    const out = { lift: ranked[0] || null, source: ranked.length ? 'criteria' : null, candidates: cand, ranked: ranked, ratios: { ds: ds, bs: bs }, percentiles: pc };
+    if (o.chosen === 'none') { out.lift = null; out.source = 'athlete'; }
+    else if (o.chosen && LIFTS.indexOf(o.chosen) >= 0) { out.lift = o.chosen; out.source = 'athlete'; }
+    return out;
+  }
+
+  // ---------- Percentiles (§6.4) : rang d'un e1RM parmi les résultats de compétition de la catégorie
+  // Les e1RM d'entraînement sont comparés à des résultats de compétition : le rang absolu est indicatif, l'écart entre
+  // les lifts sert à la détection. Sous le 5e percentile ou au-dessus du 99e, le rang est borné (5 ou 99).
+  // <percentiles> Généré par gen-percentiles.js : ne pas modifier à la main.
+  // OpenPowerlifting (domaine public), FFForce, SBD raw, compétitions du 2021-10-10 au 2026-10-10 : 586 compétitions,
+  // 20838 résultats valides, 9712 athlètes par catégorie (meilleur total de chacun). Catégories d'au moins 30 athlètes.
+  const PERCENTILES = {
+    source: 'OpenPowerlifting (openpowerlifting.org), FFForce, SBD raw, 2021-2026', from: '2021-10-10', to: '2026-10-10',
+    p: [5, 10, 25, 50, 75, 90, 95, 99],
+    M: {
+      '59': { n: 261, squat: [100, 107.5, 130, 145, 162.5, 180, 195, 212], bench: [60, 65, 77.5, 92.5, 105, 120, 125, 137.5], deadlift: [125, 140, 162.5, 177.5, 200, 215, 230, 263.5], total: [285, 320, 377.5, 415, 465, 510, 540, 600.5] },
+      '66': { n: 729, squat: [115, 125, 142.5, 162.5, 185, 203, 215, 227.5], bench: [75, 80, 92.5, 105, 117.5, 132.5, 140, 154.5], deadlift: [150, 160, 177.5, 200, 220, 240, 250, 270], total: [345, 375, 417.5, 465, 520, 567.5, 595, 634.5] },
+      '74': { n: 1438, squat: [124.5, 135, 155, 175, 199.5, 220, 232.5, 255], bench: [80, 87.5, 100, 112.5, 125, 140, 150, 170], deadlift: [160, 170, 190, 210, 230, 250, 267.5, 298], total: [374.5, 402.5, 447.5, 499, 547.5, 605.5, 640, 704] },
+      '83': { n: 1953, squat: [140, 150, 170, 190, 212.5, 235, 250, 275], bench: [90, 97.5, 110, 122.5, 137.5, 152.5, 162.5, 180], deadlift: [172.5, 185, 202.5, 225, 250, 270, 282.5, 310], total: [410, 440, 487.5, 540, 595, 647.5, 683, 751] },
+      '93': { n: 1550, squat: [150, 160, 182.5, 205, 230, 250, 260, 290], bench: [95, 102.5, 115, 132.5, 149.5, 162.5, 170, 192.5], deadlift: [180, 195, 215, 237.5, 260, 285, 297.5, 324], total: [437.5, 462.5, 520, 575, 632.5, 690, 715, 789] },
+      '105': { n: 742, squat: [155, 170, 195, 220, 245, 270, 280, 311.5], bench: [102.5, 112.5, 125, 140, 157.5, 172.5, 185, 205], deadlift: [185, 200, 225, 250, 275, 300, 315, 341], total: [457.5, 492.5, 550, 610, 668, 730, 772.5, 830] },
+      '120': { n: 285, squat: [165, 182.5, 210, 230, 255, 282.5, 302, 330], bench: [110, 117.5, 135, 152.5, 170, 187.5, 207, 223], deadlift: [193, 210, 235, 260, 282.5, 307.5, 320, 344], total: [483, 525, 577.5, 647.5, 702.5, 775, 798.5, 880] },
+      '120+': { n: 72, squat: [155.5, 180, 210, 239, 268, 304.5, 329.5, 371], bench: [108, 120, 137, 155, 180, 200, 220, 227], deadlift: [176.5, 193.5, 225, 251.5, 275, 309.5, 360, 365], total: [442, 512.5, 589.5, 636.5, 711.5, 828.5, 861, 940.5] },
+    },
+    F: {
+      '47': { n: 100, squat: [57.5, 65, 80, 100, 115, 125, 130, 150], bench: [30, 35, 42.5, 52.5, 61.5, 67.5, 75, 90], deadlift: [79.5, 90, 102, 124, 141, 155, 160, 175.5], total: [167.5, 189.5, 227, 277.5, 315, 345.5, 365, 410] },
+      '52': { n: 252, squat: [75, 80, 90, 102.5, 118, 135, 146, 165], bench: [37.5, 40, 47.5, 57.5, 65.5, 75, 85, 95], deadlift: [91.5, 100.5, 115, 127.5, 143.5, 160, 164, 183.5], total: [210, 230, 257, 290, 325, 365, 387.5, 439] },
+      '57': { n: 474, squat: [77.5, 85, 97.5, 111, 125, 142.5, 153.5, 173], bench: [40, 45, 52.5, 60, 70, 82.5, 88.5, 100.5], deadlift: [100, 107.5, 122.5, 137.5, 150, 165, 176, 200.5], total: [220, 245, 275, 310, 345, 382.5, 415, 464] },
+      '63': { n: 692, squat: [80, 90, 102.5, 117.5, 132.5, 150, 160, 180], bench: [45, 47.5, 55, 62.5, 75, 85, 92.5, 110], deadlift: [105, 110, 125, 140, 160, 175, 185, 212.5], total: [235, 252.5, 285, 325, 365, 407.5, 435, 484] },
+      '69': { n: 588, squat: [90, 95, 110, 122.5, 140, 160, 170, 190], bench: [47.5, 50, 57.5, 67.5, 80, 90, 97.5, 115.5], deadlift: [110, 120, 132, 147.5, 165, 185, 194.5, 215.5], total: [250, 270, 302, 337.5, 380, 423, 457.5, 516.5] },
+      '76': { n: 321, squat: [95, 102.5, 115, 130, 147.5, 170, 180, 201], bench: [50, 52.5, 60, 70, 82.5, 95, 105, 123], deadlift: [115, 125, 137.5, 152.5, 172.5, 190, 200, 228.5], total: [262.5, 287.5, 315, 352.5, 397.5, 457.5, 476.5, 544] },
+      '84': { n: 150, squat: [91, 100, 110.5, 130, 150, 172.5, 179, 207.5], bench: [50, 52.5, 57.5, 65, 82.5, 92.5, 102.5, 121.5], deadlift: [110, 120, 132.5, 152.5, 170, 195.5, 207.5, 234], total: [256, 270, 305, 351.5, 410, 452.5, 479, 556.5] },
+      '84+': { n: 105, squat: [71, 93.5, 115, 140, 165, 182.5, 190, 244.5], bench: [45.5, 50, 60, 72.5, 85, 98, 107, 140], deadlift: [110, 117, 132.5, 155, 175, 195, 206.5, 240], total: [221, 271, 315, 375, 422.5, 465, 501, 645.5] },
+    },
+  };
+  // </percentiles>
+  function weightClassOf(bodyweight, sex) {
+    const cl = IPF_CLASSES[sex === 'F' ? 'F' : 'M'];
+    for (let i = 0; i < cl.length; i++) if (bodyweight <= cl[i] + 1e-9) return String(cl[i]);
+    return cl[cl.length - 1] + '+';
+  }
+  function percentileOf(lift, kg, sex, cls) {
+    const row = PERCENTILES[sex === 'F' ? 'F' : 'M'][cls], xs = row && row[lift], ps = PERCENTILES.p;
+    if (!xs) return null;
+    if (kg <= xs[0]) return ps[0];
+    for (let i = 1; i < xs.length; i++) {
+      if (kg <= xs[i]) return xs[i] === xs[i - 1] ? ps[i] : ps[i - 1] + (ps[i] - ps[i - 1]) * (kg - xs[i - 1]) / (xs[i] - xs[i - 1]);
+    }
+    return ps[ps.length - 1];
+  }
+  function liftPercentiles(E, sex, bodyweight) {
+    const cls = weightClassOf(bodyweight, sex), row = PERCENTILES[sex === 'F' ? 'F' : 'M'][cls];
+    if (!row) return null;
+    const out = { cls: cls, n: row.n, source: PERCENTILES.source };
+    LIFTS.forEach(function (l) { out[l] = percentileOf(l, E[l], sex, cls); });
+    out.total = percentileOf('total', E.squat + E.bench + E.deadlift, sex, cls);
     return out;
   }
 
@@ -2150,7 +2423,7 @@
     const plan = o.plan, errors = [], warnings = [];
     function err(id, w, msg) { errors.push({ id: id, week: w + 1, msg: msg }); }
     function warn(id, w, msg) { warnings.push({ id: id, week: w + 1, msg: msg }); }
-    const weeks = plan.map(function (wk, w) { return weekSessions({ plan: plan, w: w, tpl: o.tpl, phase: o.phase, E: o.E, opt: opt, mods: o.mods }); });
+    const weeks = plan.map(function (wk, w) { return weekSessions({ plan: plan, w: w, tpl: o.tpl, phase: o.phase, E: o.E, opt: opt, mods: o.mods, variants: o.variants }); });
     const comp = plan.some(function (w) { return !!w.peak; });
     const att = attempts(o.E, o.phase, opt);
     const baseVolume = !(o.mods && (o.mods.aggressive || LIFTS.some(function (l) { return o.mods.volumeOffset && o.mods.volumeOffset[l]; })));
@@ -2347,5 +2620,11 @@
     WARMUP: WARMUP, warmup: warmup, sessionWarmups: sessionWarmups,
     ACC_STEP: ACC_STEP, ACC_UNIT: ACC_UNIT, PULLUP: PULLUP, isUnweightedPullup: isUnweightedPullup, accessoryNext: accessoryNext,
     VBT: VBT, vbtCalibrate: vbtCalibrate, vbtSlow: vbtSlow, vbtLoss: vbtLoss,
+    // v0.6, lot 5
+    VARIANT_SLOTS: VARIANT_SLOTS, slotKey: slotKey, variantFor: variantFor, variantSlotsOf: variantSlotsOf, poolFor: poolFor,
+    WEAK_POINTS: WEAK_POINTS, STICKING: STICKING, weakPointOf: weakPointOf, weakPoints: weakPoints,
+    ROTATION: ROTATION, rotateVariants: rotateVariants, markNewVariants: markNewVariants,
+    PRIORITY: PRIORITY, detectPriority: detectPriority,
+    PERCENTILES: PERCENTILES, weightClassOf: weightClassOf, percentileOf: percentileOf, liftPercentiles: liftPercentiles,
   };
 });

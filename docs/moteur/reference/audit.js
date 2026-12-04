@@ -865,6 +865,134 @@ function runAudit() {
     check('RENFORCEMENT', 'Double progression : 300 séances au hasard par exercice, phase et option de tractions : 1 à 3 séries (INV-02), charges au pas de l\'équipement, rien en deload ni en affûtage, tractions sans lest jamais lestées, niveaux et plage bornés', n, f, ex);
   }
 
+  // ---------- 21. v0.6 · Variantes (§5.3, §5.5, §5.6) et lift prioritaire (§6.4) : rotations sur 4 cycles pour chaque
+  // niveau, lift prioritaire, matériel, point faible et profil de progression ; plans validés avec les variantes obtenues
+  {
+    // a. Rotations : quota, score, durée minimale, pas de retour avant 2 cycles, variantes éligibles, rien en prépa
+    let n = 0, f = 0, ex = null, nv = 0, fv = 0, exv = null, rot = 0;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('ROTATION', msg); };
+    const failV = (msg) => { fv++; if (!exv) exv = msg; more('VARIANTES-PLANS', msg); };
+    const EQUIP = [[], ['ssb'], ['blocks', 'pins'], ['ssb', 'blocks', 'pins']];
+    const WEAK = [{}].concat(...P.LIFTS.map((l) => Object.keys(P.WEAK_POINTS[l]).map((pt) => ({ [l]: pt }))), [{ squat: 'hole', bench: 'lockout', deadlift: 'knees' }]);
+    const COMP = { squat: 1, bench: 1, deadlift: 1 };
+    let seed = 4242;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const states = new Map();
+    LEVELS.forEach((level) => PRIORITY.forEach((priorityLift) => EQUIP.forEach((equipment) => WEAK.forEach((weak) => ['conform', 'random', 'stalled'].forEach((gp) => TPLS.forEach((tpl) => {
+      let state = null;
+      const keys = P.variantSlotsOf(tpl), retiredAt = {};
+      for (let cycle = 1; cycle <= 4; cycle++) {
+        n++;
+        const tag = `${level}, ${tpl} j, prioritaire ${priorityLift || 'aucun'}, matériel [${equipment.join(' ')}], ${JSON.stringify(weak)}, ${gp}, cycle ${cycle}`;
+        const gains = {};
+        keys.forEach((k) => { gains[k] = gp === 'conform' ? 0.01 : gp === 'stalled' ? 0 : Math.round(rnd() * 30) / 1000 - 0.005; });
+        const prep = gp === 'random' && cycle === 3;
+        const r = P.rotateVariants({ state, cycle, tpl, level, priorityLift, weak, equipment, gains, expected: 0.01, prep });
+        const before = state ? state.variants : null;
+        const cur = (k) => (before && before[k] ? before[k].exId : P.VARIANT_SLOTS[k].pool[0]);
+        if (prep && r.changes.length) fail(`${tag} : rotation en prépa`);
+        if (r.changes.length > P.ROTATION.quota[level]) fail(`${tag} : ${r.changes.length} rotations pour un quota de ${P.ROTATION.quota[level]}`);
+        r.changes.forEach((c, i) => {
+          rot++;
+          const sc = r.scores.find((x) => x.slot === c.slot);
+          if (keys.indexOf(c.slot) < 0) fail(`${tag} : créneau ${c.slot} hors du template`);
+          if (!P.VARIANT_SLOTS[c.slot] || COMP[c.from] || COMP[c.to]) fail(`${tag} : mouvement de compétition dans une rotation (${c.from} → ${c.to})`);
+          if (c.score < P.ROTATION.min || sc.score !== c.score) fail(`${tag} : rotation à ${c.score} points`);
+          if (i > 0 && c.score > r.changes[i - 1].score) fail(`${tag} : rotations dans le désordre`);
+          if (c.from !== cur(c.slot)) fail(`${tag} : ${c.slot} retire ${c.from} au lieu de ${cur(c.slot)}`);
+          if (sc.inPlace < 1) fail(`${tag} : ${c.from} retiré après ${sc.inPlace} cycle`);
+          if (P.VARIANT_SLOTS[c.slot].pool.indexOf(c.to) < 0) fail(`${tag} : ${c.to} hors du pool ${c.slot}`);
+          if (!P.isAvailable(c.to, equipment)) fail(`${tag} : ${c.to} sans le matériel`);
+          if (retiredAt[c.to] != null && cycle - retiredAt[c.to] < P.ROTATION.rest) fail(`${tag} : ${c.to} revient ${cycle - retiredAt[c.to]} cycle après son retrait`);
+          if (keys.some((k) => k !== c.slot && r.state.variants[k].exId === c.to)) fail(`${tag} : ${c.to} en place dans deux créneaux`);
+          if (r.state.variants[c.slot].exId !== c.to || r.state.variants[c.slot].since !== cycle + 1) fail(`${tag} : état ${JSON.stringify(r.state.variants[c.slot])}`);
+          retiredAt[c.from] = cycle;
+        });
+        // Un créneau à 2 points ou plus qui ne tourne pas : quota atteint, ou aucune variante libre
+        r.scores.forEach((x) => {
+          if (x.score >= P.ROTATION.min && !r.changes.some((c) => c.slot === x.slot) && !prep && r.changes.length < P.ROTATION.quota[level] && !x.blocked) fail(`${tag} : ${x.slot} à ${x.score} points ne tourne pas`);
+        });
+        keys.forEach((k) => { if (!r.changes.some((c) => c.slot === k) && before && before[k] && r.state.variants[k].exId !== before[k].exId) fail(`${tag} : ${k} change sans rotation`); });
+        state = r.state;
+        const key = tpl + '|' + keys.map((k) => state.variants[k].exId).join(',');
+        if (!states.has(key)) states.set(key, { tpl, variants: state.variants, news: r.changes.map((c) => c.to) });
+      }
+    }))))));
+    check('ROTATION', 'Rotation des variantes sur 4 cycles (niveaux × lift prioritaire × matériel × point faible × progression × templates) : quota du niveau, 2 points au moins, du score le plus haut au plus bas, 1 cycle en place au moins, pas de retour avant 2 cycles, variante du pool, disponible et unique, jamais un mouvement de compétition, rien en prépa (' + String(rot).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' rotations)', n, f, ex);
+
+    // b. Plans validés avec chaque jeu de variantes obtenu, variantes nouvelles marquées sur le premier bloc
+    const opt = { inc: 2.5, buffer: 0.02, delta: 1 };
+    states.forEach((s) => GOALS.forEach((goal) => PHASES.forEach((phase) => {
+      nv++;
+      const plan = P.markNewVariants(P.buildPlan({ goal, phase, level: 'intermediate' }), 0, s.news);
+      const v = P.validatePlan({ plan, tpl: s.tpl, phase, E: PROFILES[1].E, opt, variants: s.variants });
+      const tag = `${s.tpl} j, ${goal}, ${phase}, ${Object.values(s.variants).map((x) => x.exId).join(' ')}`;
+      if (v.errors.length) failV(`${tag} : ${v.errors[0].id} S${v.errors[0].week} ${v.errors[0].msg}`);
+      // Chaque créneau de variante affiche la variante en vigueur (sauf en prépa, où le chemin de spécificité retire certains créneaux)
+      const ses = P.weekSessions({ plan, w: 0, tpl: s.tpl, phase, E: PROFILES[1].E, opt, variants: s.variants });
+      P.TEMPLATES[s.tpl].days.forEach((d, i) => d.slots.forEach((sl, j) => {
+        const k = P.slotKey(sl[0], sl[1]), it = ses[i].items[j];
+        const want = P.VARIANT_SLOTS[k] ? s.variants[k].exId : sl[0];
+        if (it.exId !== want) failV(`${tag} : ${d.day} ${k} affiche ${it.exId} au lieu de ${want}`);
+        if ((want !== sl[0]) !== (it.slot === k)) failV(`${tag} : ${d.day} ${k} : marque de créneau ${it.slot}`);
+      }));
+      // Toutes les semaines, deloads et prépa compris : aucun créneau de variante ne revient à sa variante par défaut
+      plan.forEach((wk, w) => P.weekSessions({ plan, w, tpl: s.tpl, phase, E: PROFILES[1].E, opt, variants: s.variants }).forEach((se) => se.items.forEach((it) => {
+        const k0 = P.slotKey(it.exId, it.role);
+        if (P.VARIANT_SLOTS[k0] && s.variants[k0] && s.variants[k0].exId !== it.exId) failV(`${tag} : S${w + 1} ${se.day} ${k0} reste à la variante par défaut`);
+        if (it.slot && s.variants[it.slot].exId !== it.exId) failV(`${tag} : S${w + 1} ${se.day} ${it.slot} affiche ${it.exId}`);
+      })));
+    })));
+    check('VARIANTES-PLANS', 'Plans (2 objectifs × 3 phases) avec chacun des ' + states.size + ' jeux de variantes obtenus par rotation, RPE −0,5 sur le premier bloc des variantes nouvelles : invariants respectés, chaque créneau affiche sa variante à chaque semaine (deloads et prépa compris)', nv, fv, exv);
+  }
+  {
+    // c. Lift prioritaire et percentiles : une grille de profils
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('PRIORITAIRE', msg); };
+    // La table est croissante par lift, catégorie et sexe ; le percentile est croissant avec la charge
+    ['M', 'F'].forEach((sex) => Object.keys(P.PERCENTILES[sex]).forEach((cls) => ['squat', 'bench', 'deadlift', 'total'].forEach((l) => {
+      n++;
+      const xs = P.PERCENTILES[sex][cls][l];
+      if (xs.length !== P.PERCENTILES.p.length || xs.some((x, i) => i > 0 && x < xs[i - 1])) fail(`${sex} ${cls} ${l} : table non croissante ${xs.join(' ')}`);
+      let prev = -1;
+      for (let kg = 20; kg <= 450; kg += 2.5) {
+        const p = P.percentileOf(l, kg, sex, cls);
+        if (p == null || p < prev - 1e-9 || p < 5 || p > 99) { fail(`${sex} ${cls} ${l} : percentile ${p} à ${kg} kg`); break; }
+        prev = p;
+      }
+    })));
+    // Lift proposé : un lift qui remplit au moins un critère, sinon rien ; le choix de l'athlète l'emporte
+    const rv = (low) => ({ lifts: { squat: { dE: low === 'squat' ? 0 : 0.012, expected: 0.01, below: low === 'squat' }, bench: { dE: low === 'bench' ? 0 : 0.012, expected: 0.01, below: low === 'bench' }, deadlift: { dE: low === 'deadlift' ? 0 : 0.012, expected: 0.01, below: low === 'deadlift' } } });
+    ['M', 'F'].forEach((sex) => [55, 66, 82.3, 100, 130].forEach((bw) => [100, 140, 180, 220].forEach((S) => [0.5, 0.6, 0.7, 0.8].forEach((bs) => [0.95, 1.05, 1.15, 1.3].forEach((ds) => [null, 'squat', 'bench', 'deadlift'].forEach((low) => {
+      n++;
+      const E = { squat: S, bench: P.roundLoad(S * bs), deadlift: P.roundLoad(S * ds) };
+      const reviews = low ? [rv(low), rv(low)] : [];
+      const r = P.detectPriority({ E, sex, bodyweight: bw, reviews });
+      const tag = `${sex} ${bw} kg, S ${E.squat} / B ${E.bench} / D ${E.deadlift}, progression faible : ${low || 'aucune'}`;
+      const nb = (l) => r.candidates[l].length;
+      if (r.lift == null && P.LIFTS.some((l) => nb(l))) fail(`${tag} : aucun lift proposé malgré des critères`);
+      if (r.lift != null && (!nb(r.lift) || P.LIFTS.some((l) => nb(l) > nb(r.lift)))) fail(`${tag} : ${r.lift} proposé avec ${nb(r.lift)} critère(s)`);
+      if (low && !r.candidates[low].some((c) => c.id === 'progress')) fail(`${tag} : progression faible non détectée`);
+      if (r.percentiles && P.LIFTS.some((l) => r.percentiles[l] == null)) fail(`${tag} : percentile manquant`);
+      ['squat', 'none'].forEach((ch) => { const c = P.detectPriority({ E, sex, bodyweight: bw, reviews, chosen: ch }); if (c.lift !== (ch === 'none' ? null : ch) || c.source !== 'athlete') fail(`${tag} : choix ${ch} ignoré`); });
+    }))))));
+    // Point de blocage : au moins 3 réponses dans les 12 semaines, dont 60 % au même endroit ; un point déclaré l'emporte
+    let seed = 777;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < 2000; i++) {
+      n++;
+      const lift = P.LIFTS[i % 3], pts = Object.keys(P.WEAK_POINTS[lift]), day = 200;
+      const xs = Array.from({ length: Math.floor(rnd() * 7) }, () => ({ day: Math.floor(rnd() * 150) + 50, lift, point: pts[Math.floor(rnd() * pts.length)] }));
+      const w = P.weakPointOf(lift, { sticking: xs, day });
+      const inW = xs.filter((x) => x.day <= day && day - x.day < P.STICKING.window);
+      const share = w.point ? inW.filter((x) => x.point === w.point).length / inW.length : 0;
+      if (w.point && (inW.length < P.STICKING.min || share < P.STICKING.share - 1e-9)) fail(`${lift} : ${w.point} sur ${inW.length} réponses (${share})`);
+      if (!w.point && inW.length >= P.STICKING.min && pts.some((pt) => inW.filter((x) => x.point === pt).length / inW.length >= P.STICKING.share - 1e-9)) fail(`${lift} : majorité ignorée`);
+      if (P.weakPointOf(lift, { sticking: xs, day, declared: { [lift]: pts[0] } }).point !== pts[0]) fail(`${lift} : point déclaré ignoré`);
+    }
+    check('PRIORITAIRE', 'Lift prioritaire sur une grille (sexe × poids de corps × squat × ratios B/S et D/S × progression) : le lift proposé remplit le plus de critères, le choix de l\'athlète l\'emporte ; table des percentiles croissante, rang borné de 5 à 99 ; point de blocage : 3 réponses et 60 % au moins', n, f, ex);
+  }
+
   out.ms = Date.now() - t0;
   out.hardErrors = Object.values(out.errors).reduce((a, b) => a + b.count, 0) + out.checks.reduce((a, c) => a + c.failures, 0);
   return out;
