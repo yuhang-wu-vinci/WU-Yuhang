@@ -169,7 +169,7 @@ Le mercredi, le squat pausé vient après le deadlift : le squat n'est pas encor
 | S7 (singles de contrôle) | 47 | 33 | 44 | 28 | 59 |
 | S8 (deload) | 28 | 19 | 24 | 18 | 34 |
 
-Ce sont des estimations à un rythme de référence : 3 h 30 par semaine de charge, 2 h en deload. L'app apprend ton rythme réel au fil des séances et corrige ces durées. Avec des repos courts, la semaine de S1 passe de 3 h 32 à 3 h 05 ; avec des repos longs, à 4 h 06.
+Ce sont des estimations à un rythme de référence : 3 h 30 par semaine de charge, 2 h en deload. L'app apprend ton rythme réel au fil des séances et corrige ces durées. Le renforcement est compté ici au milieu de sa plage de reps : l'app, qui part du bas de la plage, annonce jusqu'à 1 min de moins les premières semaines (54 min au lieu de 55 le premier lundi). Avec des repos courts, la semaine de S1 passe de 3 h 32 à 3 h 05 ; avec des repos longs, à 4 h 06.
 
 ### Bloc 1 · Accumulation (S1–S3)
 

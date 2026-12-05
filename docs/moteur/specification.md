@@ -1764,7 +1764,7 @@ S'il n'y a pas de créneau du lift à remplacer, il s'ajoute en tête de séance
 
 **Durée d'une séance (v0.7, T101).** Le moteur déroule la séance série par série (`sessionSteps`) : les échauffements qu'il génère (§9.6), les séries de travail, le renforcement. Chaque série compte deux temps :
 
-- **l'exécution** : se mettre en place et faire les reps, soit 20 s + 4 s par rep pour un mouvement principal, 10 s + 3 s par rep pour le renforcement ;
+- **l'exécution** : se mettre en place et faire les reps, soit 20 s + 4 s par rep pour un mouvement principal, 10 s + 3 s par rep pour le renforcement. Le renforcement est compté aux reps visées par sa double progression (§9.7) ; quand son état n'est pas connu, comme dans les documents, au milieu de sa plage. L'écart reste sous 1 min par séance ;
 - **le repos prescrit** qui la suit (§9.8), nul après la dernière série.
 
 La durée est la somme, multipliée par le rythme de l'athlète (`sessionMinutes`). Un mock meet compte 3 essais par lift.
