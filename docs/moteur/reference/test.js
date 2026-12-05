@@ -654,9 +654,9 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
   const sI = P.weekSessions({ plan: cut, w: 0, tpl: 5, phase: 'deficit', E: E175, opt: oi });
   const lds = (ss, d, exId) => ss.find((s) => s.day === d).items.find((x) => x.exId === exId).lines.map((l) => l.load);
   let thrown = false; try { P.incOf(null, oi); } catch (e) { thrown = true; }
-  eq('T69 incrément de 1 kg au bench, 2,5 kg ailleurs : bench du samedi 92 puis 87 kg (92,5 puis 87,5), 2ct du jeudi 86 kg, ouverture 103 kg ; squat inchangé ; échauffements au kilo ; plans valides ; un incrément par lift sans lift → erreur',
+  eq('T69 incrément de 1 kg au bench, 2,5 kg ailleurs : bench du samedi 92 puis 87 kg (92,5 puis 87,5), 2ct du jeudi 86 kg, ouverture 102,5 kg (essais au multiple de 2,5 kg, règle IPF, v0.6 lot 6) ; squat inchangé ; échauffements au kilo ; plans valides ; un incrément par lift sans lift → erreur',
     [lds(sI, 'Sam', 'bench'), lds(sI, 'Jeu', 'bench_2ct'), P.attempts(E175, 'deficit', oi).bench.opener, lds(sI, 'Sam', 'squat'), P.warmup(sI[4].items[1], { E: E175, opt: oi }).map((x) => x.load), val(cut, oi), val(comp, oi), thrown],
-    [[92, 87], [86], 103, [135, 127.5], [20, 37, 51, 64, 74, 83], [], [], true]);
+    [[92, 87], [86], 102.5, [135, 127.5], [20, 37, 51, 64, 74, 83], [], [], true]);
 
   // T70 : buffer de fatigue appris (§9.3)
   const bo = it('Sam', 'squat').lines[1];
@@ -823,6 +823,100 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
       [mar(p2, 4, v).lines[0].rpe, mar(p2, 4, v).lines[0].load], p2.map((w) => (w.newVariants ? 1 : 0)).join(''),
       [5, 4, 3].map((t) => val(P.markNewVariants(plan, 4, ['bench_close', 'dl_deficit', 'squat_tempo']), t, Object.assign({ 'dl_paused/technique': 'dl_deficit', 'squat_hb/volume': 'squat_tempo' }, v)))],
     [[6.5, 7, 7.5], [80, 82.5, 82.5], [7, 7.5, 8], [82.5, 82.5, 85], [7, 87.5], '11100000', [0, 0, 0]]);
+}
+
+// ---- v0.6, lot 6 : compétition (§13.2 à §13.5)
+{
+  const plS = P.attempts(E175, 'maintenance', opt).squat;   // ouverture 155, 2e 165, 3e 172,5
+  const nx = (done, extra) => { const x = P.nextAttempt(Object.assign({ lift: 'squat', planned: plS, done, opt }, extra || {})); return x.pass ? 'passe' : x.load; };
+  const open = (rpe) => [{ load: 155, made: true, rpe }];
+  const two = (rpe) => [{ load: 155, made: true, rpe: 7 }, { load: 165, made: true, rpe }];
+  // T12 et T13 : le tableau du §13.3
+  eq('T12 2e essai en direct, ouverture à 155 kg (PM 171,7) : RPE 6,5 / 7 / 7,5 / 8 / 8,5 → 167,5 / 165 / 162,5 / 160 / 157,5 ; bornes : RPE 6 → 170 (2e planifié + 5), RPE 9 → 157,5 (ouverture + 2,5) ; ouverture ratée → 155 de nouveau ; sans RPE → le 2e planifié (165)',
+    [[6.5, 7, 7.5, 8, 8.5].map((r) => nx(open(r))), nx(open(6)), nx(open(9)), nx([{ load: 155, made: false }]), nx([{ load: 155, made: true }])],
+    [[167.5, 165, 162.5, 160, 157.5], 170, 157.5, 155, 165]);
+  eq('T13 3e essai en direct, 2e à 165 kg, visé à RPE 9,5 : RPE 7,5 / 8 / 8,5 / 9 / 9,5 → 177,5 / 175 / 172,5 / 170 / on passe ; agressif (RPE 10) → 182,5 / 180 / 175 / 172,5 / 167,5 ; sans RPE → le 3e planifié (172,5) ; après 3 essais → fini',
+    [[7.5, 8, 8.5, 9, 9.5].map((r) => nx(two(r))), [7.5, 8, 8.5, 9, 9.5].map((r) => nx(two(r), { aggressive: true })), nx([{ load: 155, made: true, rpe: 7 }, { load: 165, made: true }]),
+      nx(two(8).concat([{ load: 175, made: true, rpe: 9 }]))],
+    [[177.5, 175, 172.5, 170, 'passe'], [182.5, 180, 175, 172.5, 167.5], 172.5, 'passe']);
+
+  // T82 : mock meet (§13.2), en sèche : ouverture 152,5, 2e plafonné à 162,5 (single @ 9)
+  const attD = P.attempts(E175, 'deficit', opt);
+  const mk = (done) => { const x = P.nextAttempt({ lift: 'squat', mode: 'mock', planned: attD.squat, done, opt }); return x.pass ? x.reason : x.load; };
+  const mm = P.mockMeet({ E: Object.assign({}, E175) }, { squat: [{ load: 152.5, made: true, rpe: 7 }, { load: 162.5, made: true, rpe: 8 }, { load: 167.5, made: true, rpe: 9 }] }, 'deficit', opt);
+  eq('T82 mock meet en sèche (E squat 170) : ouverture 152,5 ; à RPE 6 → 2e plafonné à 162,5 (single @ 9) ; ouverture à RPE 9 → pas de 2e ; 2e à RPE 8 → 3e à 167,5 (visé à RPE 9) ; 2e à RPE 8,5 → pas de 3e ; essai raté → arrêt ; 167,5 @ 9 → e1RM 170 → 173,2 (single de contrôle, α = 0,6), tentatives recalculées : 155 / 167,5 / 172,5 ; bench et deadlift non faits : inchangés',
+    [mk([]), mk([{ load: 152.5, made: true, rpe: 6 }]), mk([{ load: 152.5, made: true, rpe: 9 }]), mk([{ load: 152.5, made: true, rpe: 7 }, { load: 162.5, made: true, rpe: 8 }]),
+      mk([{ load: 152.5, made: true, rpe: 7 }, { load: 162.5, made: true, rpe: 8.5 }]), mk([{ load: 152.5, made: false }]),
+      +mm.st.E.squat.toFixed(1), [mm.attempts.squat.opener, mm.attempts.squat.second, mm.attempts.squat.third], mm.st.E.bench, mm.st.E.deadlift],
+    [152.5, 162.5, 'opener_hard', 167.5, 'second_hard', 'missed', 173.2, [155, 167.5, 172.5], 115, 175]);
+
+  // T83 : contrôle de l'ouverture à J-7 (J-10 au deadlift)
+  const co = (lift, op, d) => P.checkOpener({ lift, opener: op, done: d, opt }).opener;
+  eq('T83 contrôle de l\'ouverture (152,5 kg) : RPE 7 et 7,5 → gardée ; RPE 8 → 150 (−2,5) ; RPE 9 → 142,5 (−5 %, arrondi vers le bas) ; ouverture du deadlift (157,5) ratée → 147,5 ; sans saisie → gardée',
+    [co('squat', 152.5, { rpe: 7, made: true }), co('squat', 152.5, { rpe: 7.5, made: true }), co('squat', 152.5, { rpe: 8, made: true }), co('squat', 152.5, { rpe: 9, made: true }), co('deadlift', 157.5, { made: false }), co('bench', 102.5, {})],
+    [152.5, 152.5, 150, 142.5, 147.5, 102.5]);
+
+  // T84 : échauffement du jour J (§13.4)
+  const mw = P.meetWarmup({ lift: 'squat', opener: 152.5, E: E175, opt, start: '10:00', before: 12 });
+  const mw2 = P.meetWarmup({ lift: 'bench', opener: 102.5, E: E175, opt, at: '13:05' });
+  eq('T84 échauffement du jour J : squat, ouverture 152,5 kg, groupe à 10 h, 12 athlètes avant → essai vers 10:12 ; barre à 09:40, puis 60, 85, 107,5, 122,5, 137,5 et 145 kg (95 %) à 10:04, 8 min avant l\'essai, un palier toutes les 4 min ; bench, essai à 13:05 : dernier palier 97,5 kg à 12:57',
+    [mw.at, mw.sets.map((x) => x.load), mw.sets.map((x) => x.time), mw2.sets[mw2.sets.length - 1].load, mw2.sets[mw2.sets.length - 1].time],
+    ['10:12', [20, 60, 85, 107.5, 122.5, 137.5, 145], ['09:40', '09:44', '09:48', '09:52', '09:56', '10:00', '10:04'], 97.5, '12:57']);
+
+  // T85 : incrément des essais (règle IPF : multiples de 2,5 kg)
+  const oi = { inc: { squat: 2.5, bench: 1, deadlift: 5 }, buffer: 0.02, delta: 1 };
+  const comp = P.buildPlan({ goal: 'comp16', phase: 'maintenance', level: 'intermediate' });
+  const aI = P.attempts(E175, 'maintenance', oi);
+  eq('T85 incrément des essais : bench à 1 kg → essais au multiple de 2,5 (105 / 112,5 / 115), deadlift à 5 kg → au multiple de 5 (160 / 170 / 175, mock 165) ; prépa de 16 semaines valide avec ces incréments (INV-06 sur les essais)',
+    [['squat', 'bench', 'deadlift'].map((l) => P.meetIncOf(l, oi)), [aI.bench.opener, aI.bench.second, aI.bench.third], [aI.deadlift.opener, aI.deadlift.second, aI.deadlift.third, aI.deadlift.mock2],
+      P.validatePlan({ plan: comp, tpl: 5, phase: 'maintenance', E: E175, opt: oi }).errors.map((e) => e.id + ' S' + e.week + ' ' + e.msg)],
+    [[2.5, 2.5, 5], [105, 112.5, 115], [160, 170, 175, 165], []]);
+
+  // T86 : compétition d'entraînement (§13.5)
+  const cut = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  const comp16 = P.buildPlan({ goal: 'comp16', phase: 'deficit', level: 'intermediate' });
+  const tm = P.trainingMeet({ plan: cut, w: 5, day: 'Sam', weeksToMain: null }).plan;
+  const wsT = (pl, w) => P.weekSessions({ plan: pl, w, tpl: 5, phase: 'deficit', E: E175, opt });
+  const sat = wsT(tm, 5).find((x) => x.day === 'Sam');
+  const tmV = (pl) => P.validatePlan({ plan: pl, tpl: 5, phase: 'deficit', E: E175, opt }).errors.length;
+  const tr = (rpe) => { const x = P.nextAttempt({ lift: 'squat', mode: 'training', planned: attD.squat, done: [{ load: 162.5, made: true, rpe }], opt }); return x.pass ? x.reason : x.load; };
+  eq('T86 compétition d\'entraînement le samedi de la 2e semaine d\'INT, en sèche : ouvertures = 2es essais planifiés (162,5 / 110 / 167,5) ; séries au plancher le reste de la semaine : volume 73 → 52 (−29 %) ; semaine suivante inchangée ; 2e en direct visé à RPE 9 (ouverture à 8 → 167,5 ; à 9 → on s\'arrête) ; refusée dans les semaines du pic ; à 8 semaines ou plus de la principale, l\'athlète choisit ; à 6 semaines de la principale : plan valide',
+    [sat.items.map((it) => it.lines[0].load), P.volumeOf(wsT(cut, 5)), P.volumeOf(wsT(tm, 5)), JSON.stringify(wsT(tm, 6)) === JSON.stringify(wsT(cut, 6)), [tr(8), tr(9)],
+      P.trainingMeet({ plan: comp16, w: 12, weeksToMain: 4 }).refused, !!P.trainingMeet({ plan: comp16, w: 4, weeksToMain: 11 }).choice, tmV(tm), tmV(P.trainingMeet({ plan: comp16, w: 9, weeksToMain: 6 }).plan)],
+    [[162.5, 110, 167.5], 73, 52, true, [167.5, 'opener_hard'], 'peak', true, 0, 0]);
+
+  // T87 : test de max sur demande (§13.5)
+  const off = P.buildPlan({ goal: 'offseason', phase: 'maintenance', level: 'intermediate' });
+  const lbl = (pl) => pl.map((w) => (w.peak || w.block) + (w.homeTest ? '!' : '') + (w.cycleReview ? '*' : '')).join(' ');
+  const h3 = P.planHomeTest({ plan: off, weeks: 3, phase: 'maintenance' }), h2 = P.planHomeTest({ plan: off, weeks: 2, phase: 'maintenance' });
+  const hV = (pl, ph) => P.validatePlan({ plan: pl, tpl: 5, phase: ph || 'maintenance', E: E175, opt }).errors.map((e) => e.id + ' S' + e.week + ' ' + e.msg);
+  eq('T87 test de max au maintien : après l\'INT, à la place de son deload (bilan de cycle gardé) : R3 → affûtage → test (3 semaines), ou affûtage → test (2) ; plans valides ; 3e essai visé à RPE 10 (2e à 165 @ 9 → 172,5) ; refusé en sèche agressive et pendant une prépa ; déconseillé en sèche',
+    [lbl(h3.plan), lbl(h2.plan), hV(h3.plan), hV(h2.plan), nx(two(9), { mode: 'test' }),
+      P.planHomeTest({ plan: cut, weeks: 3, phase: 'deficit', aggressive: true }).refused, P.planHomeTest({ plan: comp16, weeks: 3, phase: 'deficit' }).refused, P.planHomeTest({ plan: cut, weeks: 3, phase: 'deficit' }).warning],
+    ['ACC ACC ACC ACC ACC DELOAD INT INT INT INT R3! TAPER! COMP!*', 'ACC ACC ACC ACC ACC DELOAD INT INT INT INT TAPER! COMP!*', [], [], 172.5, 'aggressive_deficit', 'prep', 'deficit']);
+
+  // T88 : contrôles de compétition segmentés (un test de max au milieu d'une année, puis une prépa)
+  const year = off.concat(P.buildPlan({ goal: 'comp16', phase: 'maintenance', level: 'intermediate' }));
+  const yH = P.planHomeTest({ plan: year, weeks: 3, phase: 'maintenance' }).plan;
+  const tIdx = yH.findIndex((w) => w.homeTest && w.block === 'TAPER');
+  const broken = yH.slice(0, tIdx).concat(yH.slice(tIdx + 1));
+  eq('T88 contrôles de compétition par semaine COMP : test de max en semaine 13 puis prépa de 16 semaines (29 semaines) valides ; sans son affûtage, le test de max perd ses ouvertures (INV-10 en semaine 12, la sienne) et la compétition principale reste valide',
+    [yH.length, hV(yH), hV(broken).filter((e) => e.indexOf('INV-10') === 0)],
+    [29, [], ['INV-10 S12 squat : pas de séance d\'ouverture', 'INV-10 S12 bench : pas de séance d\'ouverture', 'INV-10 S12 deadlift : pas de séance d\'ouverture']]);
+
+  // T89 : réponse à l'affûtage apprise (option)
+  const lt = P.learnTaper({ prev: 0.01, E: E175, done: { squat: [{ load: 170, made: true, rpe: 9.5 }], bench: [{ load: 115, made: true, rpe: 10 }], deadlift: [{ load: 177.5, made: true, rpe: 9.5 }] } });
+  eq('T89 affûtage appris : 170 @ 9,5, 115 @ 10, 177,5 @ 9,5 pour un e1RM de fin de Réalisation 170 / 115 / 175 → gain observé 2,0 %, bonus 1 % → 1,15 % (α = 0,15) ; borné à 3 % et à 0 ; compétition en sèche → rien appris ; bonus de 2 % → PM squat 173,4, ouverture 157,5 ; en sèche → bonus 0',
+    [+(100 * lt.obs).toFixed(1), +(100 * lt.bonus).toFixed(2), P.learnTaper({ prev: 0.03, E: E175, done: { squat: [{ load: 180, made: true, rpe: 10 }] } }).bonus,
+      P.learnTaper({ prev: 0, E: E175, done: { squat: [{ load: 160, made: true, rpe: 10 }] } }).bonus, P.learnTaper({ prev: 0.01, E: E175, phase: 'deficit', done: { squat: [{ load: 180, made: true, rpe: 10 }] } }).bonus,
+      P.attempts(E175, 'maintenance', Object.assign({}, opt, { taper: 0.02 })).squat.pm, P.attempts(E175, 'maintenance', Object.assign({}, opt, { taper: 0.02 })).squat.opener, P.attempts(E175, 'deficit', Object.assign({}, opt, { taper: 0.02 })).squat.pm],
+    [2.0, 1.15, 0.03, 0, 0.01, 173.4, 157.5, 170]);
+
+  // T90 : résultat d'une compétition ou d'un test de max
+  const res = (ph, o) => P.meetResult({ E: Object.assign({}, E175) }, { squat: [{ load: 155, made: true, rpe: 7 }, { load: 165, made: true, rpe: 8.5 }, { load: 175, made: true, rpe: 10 }], bench: [{ load: 110, made: false }] }, ph, o || opt);
+  eq('T90 résultat : 3e squat à 175 kg @ 10 au maintien → e1RM du jour 175, sans l\'affûtage (1 %) 173,3 → e1RM 170 → 172,0 (α = 0,6) ; en sèche (bonus 0) → 173,0 ; bonus appris de 2 % → 170,9 ; bench raté, deadlift non saisi : inchangés',
+    [+res('maintenance').st.E.squat.toFixed(1), +res('maintenance').obs.squat.toFixed(1), +res('deficit').st.E.squat.toFixed(1), +res('maintenance', Object.assign({}, opt, { taper: 0.02 })).st.E.squat.toFixed(1), res('maintenance').st.E.bench, res('maintenance').st.E.deadlift],
+    [172.0, 173.3, 173.0, 170.9, 115, 175]);
 }
 
 // ---- Plans

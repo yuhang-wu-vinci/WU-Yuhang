@@ -185,11 +185,12 @@ function runAudit() {
     for (let e = 60; e <= 400; e += 0.5) PHASES.forEach((phase) => INCS.forEach((inc) => {
       n++;
       const a = P.attempts({ squat: e, bench: e, deadlift: e }, phase, { inc }).squat;
-      const ok = a.opener < a.second && a.second < a.third && a.opener <= 0.93 * a.pm + 1e-9 && a.opener >= 0.90 * a.pm - inc - 1e-9 &&
-        a.mock2 <= a.second && Math.abs(a.third - a.pm) <= inc / 2 + 1e-9;
+      const mi = P.meetIncOf('squat', { inc });   // essais au multiple de 2,5 kg (règle IPF, v0.6)
+      const ok = a.opener < a.second && a.second < a.third && a.opener <= 0.93 * a.pm + 1e-9 && a.opener >= 0.90 * a.pm - mi - 1e-9 &&
+        a.mock2 <= a.second && Math.abs(a.third - a.pm) <= mi / 2 + 1e-9;
       if (!ok) { f++; if (!ex) ex = `${phase} e1RM ${e} incrément ${inc} : ${JSON.stringify(a)}`; }
     }));
-    check('TENTATIVES', 'Tentatives : ouverture < 2e < 3e, ouverture entre 90 et 93 % du PM, mock ≤ 2e, 3e ≈ PM', n, f, ex);
+    check('TENTATIVES', 'Tentatives : ouverture < 2e < 3e, ouverture entre 90 et 93 % du PM (à l\'incrément des essais près), mock ≤ 2e, 3e ≈ PM', n, f, ex);
   }
 
   // ---------- 7. Progression des blocs dans une prépa (§7.2) : l'intensité monte, le volume baisse
@@ -991,6 +992,173 @@ function runAudit() {
       if (P.weakPointOf(lift, { sticking: xs, day, declared: { [lift]: pts[0] } }).point !== pts[0]) fail(`${lift} : point déclaré ignoré`);
     }
     check('PRIORITAIRE', 'Lift prioritaire sur une grille (sexe × poids de corps × squat × ratios B/S et D/S × progression) : le lift proposé remplit le plus de critères, le choix de l\'athlète l\'emporte ; table des percentiles croissante, rang borné de 5 à 99 ; point de blocage : 3 réponses et 60 % au moins', n, f, ex);
+  }
+
+  // ---------- 22. v0.6 · Compétition (§13.2 à §13.5) : essais planifiés et en direct, test de max, compétition
+  // d'entraînement, réponse à l'affûtage
+  {
+    // a. Essais : planifiés (attempts) puis en direct (nextAttempt), pour chaque profil, phase, incrément et bonus
+    let n = 0, f = 0, ex = null, seq = 0;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('ESSAIS', msg); };
+    const INC_OPTS = [2.5, 1, 5, { squat: 2.5, bench: 1, deadlift: 5 }];
+    const RPES = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10, null];
+    const mult = (x, inc) => Math.abs(x / inc - Math.round(x / inc)) < 1e-9;
+    PROFILES.forEach((pr) => PHASES.forEach((phase) => INC_OPTS.forEach((inc) => [undefined, 0, 0.02, 0.03].forEach((taper) => {
+      const opt = { inc, buffer: 0.02, delta: 1, taper };
+      const att = P.attempts(pr.E, phase, opt);
+      P.LIFTS.forEach((lift) => {
+        n++;
+        const a = att[lift], mi = P.meetIncOf(lift, opt), tag = `${pr.label} · ${phase} · incrément ${JSON.stringify(inc)} · bonus ${taper} · ${lift}`;
+        const bonus = phase === 'deficit' ? 0 : taper == null ? 0.01 : taper;
+        if (Math.abs(a.pm - pr.E[lift] * (1 + bonus)) > 1e-9) fail(`${tag} : PM ${a.pm}`);
+        if (!mult(mi, 2.5)) fail(`${tag} : incrément des essais ${mi}`);
+        [a.opener, a.second, a.third, a.mock2].forEach((x) => { if (!mult(x, mi)) fail(`${tag} : essai à ${x} kg (incrément ${mi})`); });
+        if (!(a.opener < a.second && a.second <= a.third)) fail(`${tag} : essais ${a.opener} / ${a.second} / ${a.third}`);
+        const k0 = phase === 'deficit' ? 0.90 : 0.91;
+        if (a.opener > k0 * a.pm + 1e-9 || a.opener <= k0 * a.pm - mi - 1e-9) fail(`${tag} : ouverture ${a.opener} pour un PM de ${a.pm}`);
+        if (a.mock2 > a.second + 1e-9) fail(`${tag} : 2e du mock ${a.mock2} au-dessus du 2e planifié`);
+        // En direct : toutes les suites d'essais (réussi ou raté, RPE de 6 à 10 ou non saisi), 4 modes, prudent ou agressif
+        ['meet', 'test', 'mock', 'training'].forEach((mode) => [false, true].forEach((aggressive) => {
+          const light = mode === 'mock' || mode === 'training';
+          const first = P.nextAttempt({ lift, mode, planned: a, done: [], opt, aggressive });
+          if (first.load !== (mode === 'training' ? a.second : a.opener)) fail(`${tag} · ${mode} : ouverture ${first.load}`);
+          const outcomes = [];
+          RPES.forEach((rpe) => outcomes.push({ made: true, rpe }));
+          outcomes.push({ made: false, rpe: null });
+          outcomes.forEach((o1) => outcomes.forEach((o2) => {
+            seq++;
+            const done = [{ load: first.load, made: o1.made, rpe: o1.rpe }];
+            const s2 = P.nextAttempt({ lift, mode, planned: a, done, opt, aggressive });
+            const chk = (x, last, k) => {
+              if (x.pass) {
+                if (!light && !last.made) fail(`${tag} · ${mode} : passe après un essai raté`);
+                return;
+              }
+              if (!mult(x.load, mi)) fail(`${tag} · ${mode} · essai ${k} : ${x.load} kg (incrément ${mi})`);
+              if (!last.made) { if (light) fail(`${tag} · ${mode} : essai après un raté`); else if (x.load !== last.load) fail(`${tag} · ${mode} : ${x.load} après un raté à ${last.load}`); return; }
+              if (x.load < last.load + mi - 1e-9) fail(`${tag} · ${mode} · essai ${k} : ${x.load} kg après ${last.load} (+${mi} au moins)`);
+              if (light) {
+                if (last.rpe != null && k === 2 && last.rpe >= 9) fail(`${tag} · ${mode} : 2e après une ouverture à RPE ${last.rpe}`);
+                if (last.rpe != null && k === 3 && last.rpe > 8) fail(`${tag} · ${mode} : 3e après un 2e à RPE ${last.rpe}`);
+                if (mode === 'mock' && k === 2 && x.load > a.mock2 + 1e-9) fail(`${tag} · mock : 2e à ${x.load} au-dessus de ${a.mock2}`);
+                if (last.rpe != null && x.load > last.load * P.pct(1, 9) / P.pct(1, last.rpe) + mi / 2 + 1e-9) fail(`${tag} · ${mode} : ${x.load} au-delà de RPE 9`);
+              } else if (k === 2 && x.load > Math.max(P.roundDown(a.second + 5, mi), last.load + mi) + 1e-9) fail(`${tag} · ${mode} : 2e à ${x.load} au-dessus du 2e planifié + 5`);
+              else if (k === 3 && last.rpe != null) {
+                const target = mode === 'test' || aggressive ? 10 : 9.5;
+                if (x.load > last.load * P.pct(1, target) / P.pct(1, last.rpe) + mi / 2 + 1e-9) fail(`${tag} · ${mode} : 3e à ${x.load} au-delà de RPE ${target}`);
+              }
+            };
+            chk(s2, done[0], 2);
+            if (s2.pass) return;
+            done.push({ load: s2.load, made: o2.made, rpe: o2.rpe });
+            const s3 = P.nextAttempt({ lift, mode, planned: a, done, opt, aggressive });
+            chk(s3, done[1], 3);
+            if (!s3.pass) { done.push({ load: s3.load, made: true, rpe: 9 }); if (!P.nextAttempt({ lift, mode, planned: a, done, opt, aggressive }).pass) fail(`${tag} · ${mode} : un 4e essai`); }
+          }));
+        }));
+      });
+    }))));
+    check('ESSAIS', 'Essais (profils × phases × incréments, dont 1 et 5 kg × bonus d\'affûtage) : PM = e1RM × (1 + bonus), 0 en sèche ; ouverture < 2e ≤ 3e, ouverture = 0,91 × PM (0,90 en sèche) arrondi vers le bas ; tout au multiple de 2,5 kg (règle IPF) ou de l\'incrément s\'il en est un multiple. En direct (' + String(seq).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' suites de 2 essais, 4 modes, prudent et agressif) : +2,5 kg au moins après un essai réussi, la même charge après un raté (compétition, test) ou l\'arrêt (mock, compétition d\'entraînement), 2e au plus le 2e planifié + 5, 3e au plus au RPE visé ; mock et entraînement : RPE 9 au plus, 2e du mock plafonné, pas de 3e après un 2e à RPE 8,5 ; 3 essais au plus', n, f, ex);
+  }
+  {
+    // b. Test de max après chaque INT de chaque plan off-season (1 et 2 cycles), et pendant une prépa : refusé
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('TEST-MAX', msg); };
+    const opt = { inc: 2.5, buffer: 0.02, delta: 1 };
+    PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => [1, 2].forEach((cycles) => [2, 3].forEach((weeks) => [false, true].forEach((aggressive) => {
+      if (aggressive && phase !== 'deficit') return;
+      const one = P.buildPlan({ goal: 'offseason', phase, level });
+      const plan = cycles === 1 ? one : one.concat(one.map((w) => Object.assign({}, w, { cycle: 2 })));
+      let at = 0;
+      for (;;) {
+        const i = plan.findIndex((x, j) => j >= at && x.block === 'INT');
+        if (i < 0) break;
+        n++;
+        const tag = `${phase} · ${level} · ${tpl} j · ${cycles} cycle(s) · ${weeks} semaines · INT en S${i + 1}${aggressive ? ' · sèche agressive' : ''}`;
+        const r = P.planHomeTest({ plan, at, weeks, phase, aggressive });
+        at = P.runOf(plan, i).e + 1;
+        if (aggressive) { if (r.refused !== 'aggressive_deficit') fail(`${tag} : non refusé`); continue; }
+        if (r.refused) { fail(`${tag} : refusé (${r.refused})`); continue; }
+        const hp = r.plan, c = hp.findIndex((x) => x.homeTest && x.block === 'COMP');
+        if (hp.length !== plan.length + weeks - (r.replaced ? 1 : 0)) fail(`${tag} : ${hp.length} semaines`);
+        if (c !== r.at + weeks - 1 || hp.filter((x) => x.homeTest).length !== weeks) fail(`${tag} : semaines du test mal placées`);
+        if (r.replaced && !!plan[r.at].cycleReview !== !!hp[c].cycleReview) fail(`${tag} : bilan de cycle perdu`);
+        if ((phase === 'deficit') !== (r.warning === 'deficit')) fail(`${tag} : avertissement ${r.warning}`);
+        const v = P.validatePlan({ plan: hp, tpl, phase, E: PROFILES[1].E, opt });
+        if (v.errors.length) fail(`${tag} : ${v.errors[0].id} S${v.errors[0].week} ${v.errors[0].msg}`);
+      }
+    }))))));
+    // Pendant une prépa (l'INT mène au pic) : refusé ; dans les cycles off-season d'une prépa longue : accepté et valide
+    PHASES.forEach((phase) => TPLS.forEach((tpl) => {
+      n++;
+      const comp = P.buildPlan({ goal: 'comp16', phase, level: 'intermediate' });
+      if (P.planHomeTest({ plan: comp, weeks: 3, phase }).refused !== 'prep') fail(`${phase} · ${tpl} j : test de max accepté pendant la prépa`);
+      const long = P.buildPlan({ goal: 'comp', weeks: 40, phase, level: 'intermediate' });
+      const r = P.planHomeTest({ plan: long, weeks: 3, phase });
+      const v = r.refused ? null : P.validatePlan({ plan: r.plan, tpl, phase, E: PROFILES[1].E, opt });
+      if (r.refused) fail(`${phase} · ${tpl} j : test de max refusé avant une prépa longue (${r.refused})`);
+      else if (v.errors.length) fail(`${phase} · ${tpl} j · prépa longue : ${v.errors[0].id} S${v.errors[0].week} ${v.errors[0].msg}`);
+    }));
+    check('TEST-MAX', 'Test de max après chaque INT (phases × niveaux × templates × 1 ou 2 cycles × 2 ou 3 semaines) : à la place du deload qui suit, bilan de cycle gardé, plan valide (INV-01 à INV-12, contrôles de compétition sur la semaine du test) ; déconseillé en sèche, refusé en sèche agressive et pendant une prépa ; accepté et valide dans les cycles qui précèdent une prépa longue', n, f, ex);
+  }
+  {
+    // c. Compétition d'entraînement à chaque semaine possible de chaque plan, samedi ou dimanche
+    let n = 0, f = 0, ex = null, drops = [], kept = [];
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('COMP-ENTRAINEMENT', msg); };
+    const opt = { inc: 2.5, buffer: 0.02, delta: 1 };
+    const E = PROFILES[1].E;
+    GOALS.forEach((goal) => PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => ['Sam', 'Dim'].forEach((day) => {
+      const plan = P.buildPlan({ goal, phase, level });
+      const att = P.attempts(E, phase, opt);
+      plan.forEach((wk, w) => {
+        n++;
+        const tag = `${goal} · ${phase} · ${level} · ${tpl} j · ${day} · S${w + 1} ${wk.peak || wk.block}`;
+        const r = P.trainingMeet({ plan, w, day, weeksToMain: goal === 'comp16' ? plan.length - 1 - w : null, asTraining: true });
+        if (wk.peak) { if (r.refused !== 'peak') fail(`${tag} : accepté dans le pic`); return; }
+        const v = P.validatePlan({ plan: r.plan, tpl, phase, E, opt });
+        if (v.errors.length) fail(`${tag} : ${v.errors[0].id} S${v.errors[0].week} ${v.errors[0].msg}`);
+        const ws = P.weekSessions({ plan: r.plan, w, tpl, phase, E, opt }), base = P.weekSessions({ plan, w, tpl, phase, E, opt });
+        const md = ws.filter((s) => s.meet === 'training');
+        if (md.length !== 1 || md[0].day !== day) { fail(`${tag} : jour de compétition ${md.map((s) => s.day).join(' ')}`); return; }
+        P.LIFTS.forEach((l) => { const it = md[0].items.find((x) => x.lift === l); if (!it || it.lines[0].load !== att[l].second) fail(`${tag} : ouverture ${l} ${it && it.lines[0].load} au lieu de ${att[l].second}`); });
+        ws.forEach((s) => { const d = P.DAY_INDEX[s.day], m = P.DAY_INDEX[day]; if ((d === m - 1 || d > m) && s.items.length) fail(`${tag} : séance ${s.day} la veille ou après`); });
+        const vb = P.volumeOf(base), vm = P.volumeOf(ws);
+        if (P.isLoadingWeek(wk)) {
+          if (!(vm < vb)) fail(`${tag} : volume ${vb} → ${vm}`); else drops.push(1 - vm / vb);
+          // Séances gardées (ni le jour de la compétition ni les jours de repos) : séries au plancher
+          const days = ws.filter((s) => !s.special && !s.meet).map((s) => s.day), on = (ss) => ss.filter((s) => days.indexOf(s.day) >= 0);
+          const kb = P.volumeOf(on(base)), km = P.volumeOf(on(ws));
+          if (km > kb) fail(`${tag} : séances gardées ${kb} → ${km}`); else if (kb > 0) kept.push(1 - km / kb);
+        }
+        if (w + 1 < plan.length && JSON.stringify(P.weekSessions({ plan: r.plan, w: w + 1, tpl, phase, E, opt })) !== JSON.stringify(P.weekSessions({ plan, w: w + 1, tpl, phase, E, opt }))) fail(`${tag} : la semaine suivante change`);
+      });
+    })))));
+    const stat = (xs) => ({ mean: xs.reduce((a, b) => a + b, 0) / xs.length, min: Math.min.apply(null, xs), max: Math.max.apply(null, xs) });
+    const pc = (x) => Math.round(100 * x);
+    out.trainingMeetDrop = { week: stat(drops), kept: stat(kept) };
+    const w = out.trainingMeetDrop.week, k = out.trainingMeetDrop.kept;
+    check('COMP-ENTRAINEMENT', 'Compétition d\'entraînement à chaque semaine de chaque plan (objectifs × phases × niveaux × templates × samedi ou dimanche) : refusée dans le pic ; ailleurs, plan valide, ouvertures = 2es essais planifiés, repos la veille et après, semaine suivante inchangée ; sur les semaines de charge, volume des séances gardées −' + pc(k.mean) + ' % en moyenne (de −' + pc(k.min) + ' à −' + pc(k.max) + ' %, séries au plancher), de la semaine entière −' + pc(w.mean) + ' % (de −' + pc(w.min) + ' à −' + pc(w.max) + ' %)', n, f, ex);
+  }
+  {
+    // d. Réponse à l'affûtage : bonus appris borné de 0 à 3 %, rien en sèche ; le bonus ne touche pas les essais en sèche
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('AFFUTAGE', msg); };
+    let seed = 99;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < 5000; i++) {
+      n++;
+      const prev = Math.round(rnd() * 30) / 1000, E = PROFILES[i % 4].E, phase = PHASES[i % 3];
+      const done = {};
+      P.LIFTS.forEach((l) => { if (rnd() < 0.8) done[l] = [{ load: P.roundLoad(E[l] * (0.9 + 0.2 * rnd())), made: rnd() < 0.9, rpe: rnd() < 0.9 ? 6 + Math.round(8 * rnd()) / 2 : null }]; });
+      const r = P.learnTaper({ prev, E, done, phase });
+      if (r.bonus < -1e-12 || r.bonus > 0.03 + 1e-12) fail(`bonus ${r.bonus}`);
+      if (phase === 'deficit' && r.bonus !== prev) fail(`bonus appris en sèche : ${prev} → ${r.bonus}`);
+      if (r.n === 0 && r.bonus !== prev) fail(`bonus changé sans mesure`);
+      if (r.n > 0 && phase !== 'deficit' && Math.abs(r.bonus - prev) > P.TAPER.alpha * Math.abs(r.obs - prev) + 1e-12) fail(`pas plus grand que α × écart`);
+      const a = P.attempts(E, 'deficit', { inc: 2.5, taper: r.bonus });
+      if (P.LIFTS.some((l) => a[l].pm !== E[l])) fail(`bonus appliqué en sèche`);
+    }
+    check('AFFUTAGE', 'Réponse à l\'affûtage apprise (option, 5 000 résultats tirés au hasard) : bonus borné de 0 à 3 %, pas plus grand que α × l\'écart observé, inchangé sans mesure et pour une compétition en sèche ; jamais appliqué en sèche', n, f, ex);
   }
 
   out.ms = Date.now() - t0;

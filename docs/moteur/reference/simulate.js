@@ -454,6 +454,82 @@ function straightStudy(N) {
 }
 function straightTransferRule(N) { return compareOptions({ straight: 'ratio' }, { straight: 'transfer' }, N); }
 
+// ---------- v0.6, lot 6 · Réponse à l'affûtage apprise (§13.3). Des athlètes dont le vrai gain d'affûtage r n'est pas
+// toujours 1 % font 4 compétitions, une par prépa, au maintien. À chacune, l'e1RM du moteur en fin de Réalisation s'écarte
+// de la vraie force de σ = 1,25 % (l'ordre de l'erreur de suivi des simulations du §11.8), la forme du jour de σ = 1,5 %,
+// et le RPE annoncé après chaque essai de σ = 0,5 (arrondi au demi-point). Les essais suivent le moteur : attempts, puis
+// nextAttempt en direct (3e visé à RPE 9,5) ; un essai passe si sa charge ne dépasse pas le vrai max du jour. Bonus fixe
+// (1 %) contre bonus appris (learnTaper), avec les mêmes tirages. Mesures sur les compétitions 2 à 4 (la 1re est la même
+// dans les deux cas) : erreur du PM (|PM / (S × (1 + r)) − 1|, la règle d'adoption porte sur elle), total réalisé / somme
+// des vrais max du jour, part des essais ratés.
+const TAPER_SCENARIOS = [
+  { id: 'R0', label: 'Aucun gain d\'affûtage (r = 0 %)', r: () => 0 },
+  { id: 'R1', label: 'Gain de 1 % (le défaut du moteur)', r: () => 0.01 },
+  { id: 'R2', label: 'Gain de 2 %', r: () => 0.02 },
+  { id: 'R3', label: 'Gain de 3 %', r: () => 0.03 },
+  { id: 'RX', label: 'Gain propre à chacun, de −0,5 à 3,5 %', r: (rr) => -0.005 + 0.04 * rr() },
+  { id: 'RL', label: 'Gain propre à chacun, validateur paresseux (e1RM suivi à σ = 2 %)', r: (rr) => -0.005 + 0.04 * rr(), noise: { track: 0.02 } },
+  { id: 'RB', label: 'Gain propre à chacun, RPE peu fiable (σ = 0,75)', r: (rr) => -0.005 + 0.04 * rr(), noise: { rpe: 0.75 } },
+];
+const TAPER_NOISE = { track: 0.0125, form: 0.015, rpe: 0.5, meets: 4 };
+// RPE ressenti d'un single à la fraction x du vrai max du jour (table RPE), annoncé avec un bruit, au demi-point, de 6 à 10
+function singleRpe(x, noise) { return Math.min(10, Math.max(6, Math.round(2 * (11 - repsMax(x) + noise)) / 2)); }
+function taperAthlete(sc, seed, learn) {
+  const r0 = rng(seed), r = sc.r(r0), opt = { inc: 2.5, buffer: 0.02, delta: 1 }, nz = Object.assign({}, TAPER_NOISE, sc.noise || {});
+  // Tous les tirages d'abord : les deux règles voient les mêmes athlètes, les mêmes jours et les mêmes RPE annoncés
+  const draws = [];
+  for (let m = 0; m < nz.meets; m++) {
+    const d = {};
+    P.LIFTS.forEach((l) => { d[l] = { e: nz.track * gauss(r0), f: nz.form * gauss(r0), rpe: [0, 1, 2].map(() => nz.rpe * gauss(r0)) }; });
+    draws.push(d);
+  }
+  let bonus = P.TAPER.def;
+  const out = { pmErr: 0, eff: 0, miss: 0, n: 0, bonus: 0 };
+  let tried = 0, missed = 0;
+  draws.forEach((d, m) => {
+    const S = {}, E = {}, M = {};
+    P.LIFTS.forEach((l) => { S[l] = E0[l] * (1 + 0.03 * m); E[l] = S[l] * (1 + d[l].e); M[l] = S[l] * (1 + r) * (1 + d[l].f); });
+    const att = P.attempts(E, 'maintenance', Object.assign({}, opt, { taper: bonus }));
+    const done = {};
+    let total = 0, best = 0, err = 0;
+    P.LIFTS.forEach((l) => {
+      done[l] = [];
+      for (let n = 1; n <= 3; n++) {
+        const nx = P.nextAttempt({ lift: l, mode: 'meet', planned: att[l], done: done[l], opt });
+        if (nx.pass) break;
+        const made = nx.load <= M[l] + 1e-9;
+        done[l].push({ load: nx.load, made, rpe: made ? singleRpe(nx.load / M[l], d[l].rpe[n - 1]) : null });
+      }
+      const ok = done[l].filter((x) => x.made).map((x) => x.load);
+      total += ok.length ? Math.max.apply(null, ok) : 0; best += M[l];
+      err += Math.abs(att[l].pm / (S[l] * (1 + r)) - 1) / 3;
+      if (m > 0) { tried += done[l].length; missed += done[l].filter((x) => !x.made).length; }
+    });
+    if (m > 0) { out.pmErr += err; out.eff += total / best; out.n++; }
+    if (learn) bonus = P.learnTaper({ prev: bonus, E, done, phase: 'maintenance', opt }).bonus;
+  });
+  out.pmErr /= out.n; out.eff /= out.n; out.miss = tried ? missed / tried : 0; out.bonus = bonus; out.r = r;
+  return out;
+}
+function taperStudy(N) {
+  N = N || 2000;
+  const rows = TAPER_SCENARIOS.map((sc) => {
+    const arms = [false, true].map((learn) => {
+      const a = { pmErr: 0, eff: 0, miss: 0, bonus: 0, bonusErr: 0 };
+      for (let i = 0; i < N; i++) {
+        const x = taperAthlete(sc, 7000 + i, learn);
+        a.pmErr += x.pmErr / N; a.eff += x.eff / N; a.miss += x.miss / N; a.bonus += x.bonus / N; a.bonusErr += Math.abs(x.bonus - x.r) / N;
+      }
+      return a;
+    });
+    return { id: sc.id, label: sc.label, fixed: arms[0], learned: arms[1], base: arms[0].pmErr, rule: arms[1].pmErr, change: arms[1].pmErr / arms[0].pmErr - 1 };
+  });
+  const mean = (k) => rows.reduce((x, r) => x + r[k], 0) / rows.length;
+  const gain = 1 - mean('rule') / mean('base');
+  const worst = rows.reduce((x, r) => (r.change > x.change ? r : x), rows[0]);
+  return { rows, gain, worst, adopt: gain >= ADOPT.gain && worst.change <= ADOPT.worst };
+}
+
 function runAll(N) {
   return SCENARIOS.map((sc) => {
     const base = Object.assign({ E0 }, sc.o);
@@ -505,10 +581,18 @@ if (require.main === module) {
     console.log(`   Règle candidate (le lift bouge aussi), contre « ratio » : erreur moyenne ${c.gain >= 0 ? '−' : '+'}${pc(Math.abs(c.gain))}, pire scénario ${c.worst.id} ${c.worst.change >= 0 ? '+' : '−'}${pc(Math.abs(c.worst.change))} → ${c.adopt ? 'ADOPTÉE' : 'option'}`);
     c.rows.forEach((r) => console.log(`      ${r.id} : |suivi| ${pc(r.base)} → ${pc(r.rule)} (${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)} %)`));
   }
+  console.log('\nv0.6, lot 6 · Réponse à l\'affûtage (§13.3) : bonus fixe de 1 % → bonus appris, compétitions 2 à 4');
+  {
+    const c = taperStudy(Math.max(N * 10, 2000));
+    console.log(`   erreur moyenne du PM ${c.gain >= 0 ? '−' : '+'}${pc(Math.abs(c.gain))}, pire scénario ${c.worst.id} ${c.worst.change >= 0 ? '+' : '−'}${pc(Math.abs(c.worst.change))} → ${c.adopt ? 'ADOPTÉE' : 'option'}`);
+    c.rows.forEach((r) => console.log(`      ${r.id} ${r.label} : |PM| ${pc(r.fixed.pmErr)} → ${pc(r.learned.pmErr)} (${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)} %), ` +
+      `total / max du jour ${pc(r.fixed.eff)} → ${pc(r.learned.eff)}, essais ratés ${pc(r.fixed.miss)} → ${pc(r.learned.miss)}, bonus appris ${pc(r.learned.bonus)} (écart au vrai ${pc(r.learned.bonusErr)})`));
+  }
   console.log('\nv0.6 · Bruit des pesées : part des semaines classées « sèche agressive » (> 0,75 %/sem.) et F4');
   weightNoise(4000).forEach((x) => console.log(`   vitesse réelle ${(x.rate * 100).toFixed(2)} %/sem. : agressive sur 1 semaine ${pc(x.oneWeek)}, sur 2 semaines ${pc(x.twoWeeks)}, F4 ${pc(x.F4)}`));
   console.log(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
 }
 module.exports = { simulate, runScenario, runAll, yearPlan, SCENARIOS, ENGINES, E0, OFF_RATIOS, USER_RATE, EARLY_WEEKS, TOO_EASY, repsMax, rng, gauss, weightNoise, WEIGHT_RATES, ADOPT, RULES_TESTED, compareRule,
   SPIKE, FATIGUE_SCENARIOS, fatigueStudy,
-  repsMaxS, compareOptions, CURVE_SCENARIOS, curveStudy, BUFFER_SCENARIOS, bufferStudy, STRAIGHT_SCENARIOS, straightStudy, straightTransferRule, MAINT_YEAR, USER_YEAR };
+  repsMaxS, compareOptions, CURVE_SCENARIOS, curveStudy, BUFFER_SCENARIOS, bufferStudy, STRAIGHT_SCENARIOS, straightStudy, straightTransferRule, MAINT_YEAR, USER_YEAR,
+  TAPER_SCENARIOS, TAPER_NOISE, singleRpe, taperAthlete, taperStudy };

@@ -24,7 +24,10 @@
 // v0.6, lot 5 : créneaux de variante, pools filtrés par le matériel et rotation entre cycles (§5.6), RPE −0,5 sur le
 // premier bloc d'une variante nouvelle, points faibles et « où ça a coincé ? » (§5.5, §10.7), lift prioritaire détecté
 // (ratio, progression, percentile, §6.4), percentiles OpenPowerlifting FFForce (table générée par gen-percentiles.js).
-// Pas encore implémenté : tentatives en direct (§13.3).
+// v0.6, lot 6 : essais au multiple de 2,5 kg (règle IPF), mock meet et e1RM recalé (§13.2), contrôle de l'ouverture,
+// 2e et 3e essais en direct, résultat de compétition et, en option, réponse à l'affûtage apprise (§13.3), échauffement
+// du jour J (§13.4), compétition d'entraînement et test de max (§13.5), contrôles INV-10 à INV-12 par compétition.
+// Lot 7 à venir : incertitude de l'e1RM, fiabilité du RPE, versionnage des règles, données réelles.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PLEngine = factory();
@@ -344,13 +347,14 @@
     return [{ kind: 'deload', n: 2, reps: Math.max(2, prevReps - 2), load: roundLoad(0.9 * planned, opt.inc), planned: planned }];
   }
 
-  // ---------- Tentatives (§13.3)
+  // ---------- Tentatives (§13.3). Charges au multiple de 2,5 kg (règle IPF, meetIncOf, v0.6). Bonus d'affûtage : 1 %,
+  // 0 en déficit ; v0.6 : appris pour l'athlète (opt.taper, learnTaper), en option
+  function taperBonus(phase, opt) { return phase === 'deficit' ? 0 : opt && opt.taper != null ? opt.taper : 0.01; }
   function attempts(E, phase, opt) {
     const out = {};
     LIFTS.forEach(function (lift) {
-      const o = optFor(lift, opt), inc = o.inc;
-      const bonus = phase === 'deficit' ? 0 : 0.01;
-      const pm = E[lift] * (1 + bonus);
+      const o = optFor(lift, opt), inc = meetIncOf(lift, o);
+      const pm = E[lift] * (1 + taperBonus(phase, o));
       const opener = roundDown((phase === 'deficit' ? 0.90 : 0.91) * pm, inc);
       const second = roundLoad(0.96 * pm, inc);
       const third = roundLoad(pm, inc);
@@ -651,6 +655,8 @@
     if (wk.off) return tpl.days.map(function (d) { return { day: d.day, special: 'off', items: [], acc: [] }; });
     // Semaine chargée sans deload à déplacer (§7.10) : séries au plancher, RPE inchangés
     if (wk.busy && isLoadingWeek(wk)) wk = Object.assign({}, wk, { floorSets: true });
+    // Compétition d'entraînement (§13.5, v0.6) : mini-affûtage, séries au plancher (≈ −30 % de volume)
+    if (wk.meet && isLoadingWeek(wk)) wk = Object.assign({}, wk, { floorSets: true });
     const mods = Object.assign({}, o.mods || {}, { offsetRoles: adaptiveRoles(o.tpl) });
     mods.priorityRole = priorityRoleFor(o.tpl, wk.block, o.phase, mods);
     // Douleur (§12.4, v0.6) : mouvement douloureux remplacé, RPE plafonné et −1 série sur les lifts de la zone
@@ -693,7 +699,7 @@
     // Deload partiel (§12.6, v0.6) : les créneaux du lift fatigué passent en deload, référence = semaine où la fatigue est apparue
     const partial = wk.deloadLifts && wk.deloadRef
       ? { block: 'DELOAD', prevBlock: wk.deloadRef.block, prevK: wk.deloadRef.k, prevL: wk.deloadRef.L, wavePhase: wk.wavePhase } : null;
-    return applyMissed(tpl.days.map(function (d) {
+    const res = applyMissed(tpl.days.map(function (d) {
       const caps = capsAt(d.day);
       const items = d.slots.map(function (sl) {
         // Variante en vigueur du créneau (rotation, §5.6), puis substitution en cas de douleur (§12.4)
@@ -711,6 +717,7 @@
       const acc = d.acc.map(function (a) { return accessoryFor(a, wk, o.phase, 99, mods, opt, o.acc && o.acc[a]); }).filter(Boolean).map(function (a) { return painAcc(a, caps); });
       return { day: d.day, items: items, acc: acc };
     }), wk.missed);
+    return wk.meet ? withMeet(res, wk, o, opt) : res;
   }
   // Séances manquées de la semaine (§14), dans l'ordre
   function applyMissed(sessions, missed) {
@@ -2401,6 +2408,190 @@
     return { plan: head.concat(tail), peakExpress: !!o.weeks && o.weeks <= PEAK_EXPRESS, deloadFirst: deloadFirst };
   }
 
+  // ---------- Compétition (v0.6, lot 6) : essais en direct, mock meet, contrôle de l'ouverture, échauffement du jour J,
+  // compétition d'entraînement, test de max, réponse à l'affûtage (§13.2 à §13.5)
+  // Règles IPF des essais : charges multiples de 2,5 kg (0,5 kg seulement pour une tentative de record) ; +2,5 kg au moins
+  // après un essai réussi ; après un essai raté, la même charge au plus bas.
+  const MEET = {
+    inc: 2.5,
+    second: { rpe: 9, overPlan: 5 },                    // 2e en direct : visé à RPE 9, au plus le 2e planifié + 5 kg
+    third: { rpe: 9.5, aggressive: 10, test: 10 },      // 3e en direct : RPE visé (prudent, agressif, test de max)
+    light: { rpe: 9, thirdIf: 8 },                      // mock et compétition d'entraînement : RPE 9 au plus, 3e si le 2e ≤ 8
+    opener: { maxRpe: 7.5, drop: 2.5, hardRpe: 9, hardDrop: 0.05 },   // contrôle de l'ouverture (J-7, J-10 au deadlift)
+    minutesPerLifter: 1, lastWarmup: 8, warmupGap: 4,  // jour J (§13.4)
+    trainingWeeks: 8,                                   // compétition d'entraînement : moins de 8 semaines avant la principale
+  };
+  // Incrément des essais d'un lift : celui du lift s'il est multiple de 2,5 kg (5 kg…), sinon 2,5 kg. Avec des
+  // micro-disques au bench (1 kg), les essais restent au multiple de 2,5 kg.
+  function meetIncOf(lift, opt) { const i = incOf(lift, optFor(lift, opt)); return isMultiple(i, MEET.inc) ? i : MEET.inc; }
+  // Essai suivant en direct (§13.2, §13.3). o : { lift, mode: 'meet' (défaut) | 'test' | 'mock' | 'training', planned
+  //   (attempts(...)[lift]), done: [{ load, made, rpe }] (essais faits, dans l'ordre), aggressive, opt }
+  // Retour : { attempt, load, rule } ou { attempt, pass: true, reason }.
+  //   meet, test : 2e = arrondi(charge × %(1 ; 9) / %(1 ; RPE)), entre la charge + 2,5 et le 2e planifié + 5 ; 3e visé à
+  //     RPE 9,5 (10 en agressif et en test de max) ; à moins de 2,5 kg au-dessus du 2e, on passe. Sans RPE saisi : le
+  //     plan. Essai raté : on reprend la même charge.
+  //   mock, training : 2e et 3e visés à RPE 9 ; pas de 2e si l'ouverture était à RPE 9 ou plus, pas de 3e si le 2e
+  //     dépassait RPE 8 ; au mock, le 2e est plafonné à mock2 (§13.2) ; un essai raté arrête le lift. Compétition
+  //     d'entraînement : l'ouverture est le 2e essai planifié de la compétition principale (§13.5).
+  function nextAttempt(o) {
+    const done = o.done || [], n = done.length + 1, mode = o.mode || 'meet', pl = o.planned;
+    const ox = optFor(o.lift, o.opt), inc = meetIncOf(o.lift, ox), sv = ox.s;
+    const light = mode === 'mock' || mode === 'training';
+    if (n === 1) return { attempt: 1, load: mode === 'training' ? pl.second : pl.opener, rule: 'opener' };
+    if (n > 3) return { attempt: n, pass: true, reason: 'done' };
+    const last = done[n - 2];
+    if (!last.made) return light ? { attempt: n, pass: true, reason: 'missed' } : { attempt: n, load: last.load, rule: 'retake' };
+    const min = last.load + inc;
+    const scale = function (target) { return roundLoad(last.load * pct(1, target, sv) / pct(1, last.rpe, sv), inc); };
+    const pass = function (reason) { return { attempt: n, pass: true, reason: reason }; };
+    if (light) {
+      if (last.rpe == null) return n === 2 && mode === 'mock' && pl.mock2 >= min - 1e-9 ? { attempt: 2, load: pl.mock2, rule: 'plan' } : pass('no_rpe');
+      if (n === 2 && last.rpe >= MEET.light.rpe - 1e-9) return pass('opener_hard');
+      if (n === 3 && last.rpe > MEET.light.thirdIf + 1e-9) return pass('second_hard');
+      let x = scale(MEET.light.rpe);
+      if (n === 2 && mode === 'mock') x = Math.min(x, pl.mock2);
+      return x >= min - 1e-9 ? { attempt: n, load: x, rule: 'rpe9' } : pass('too_close');
+    }
+    if (n === 2) {
+      if (last.rpe == null) return { attempt: 2, load: Math.max(pl.second, min), rule: 'plan' };
+      const x = Math.min(scale(MEET.second.rpe), roundDown(pl.second + MEET.second.overPlan, inc));
+      return { attempt: 2, load: Math.max(x, min), rule: x < min - 1e-9 ? 'min' : 'rpe' };
+    }
+    const target = mode === 'test' ? MEET.third.test : o.aggressive ? MEET.third.aggressive : MEET.third.rpe;
+    const x = last.rpe == null ? pl.third : scale(target);
+    return x >= min - 1e-9 ? { attempt: 3, load: x, rule: last.rpe == null ? 'plan' : 'rpe', target: target } : pass('too_close');
+  }
+  // e1RM du jour d'une compétition : meilleur essai réussi dont le RPE est connu
+  function meetE1rm(lift, done, opt) {
+    const sv = optFor(lift, opt).s;
+    const best = (done || []).filter(function (d) { return d.made && d.rpe != null; }).sort(function (a, b) { return b.load - a.load; })[0];
+    return best ? best.load / pct(1, best.rpe, sv) : null;
+  }
+  // Mock meet (§13.2) : le meilleur essai réussi recale l'e1RM comme un single de contrôle (α = 0,6), puis les tentatives
+  // sont recalculées (attempts). Il ne dit rien de l'affûtage : à J-21, l'athlète n'est pas affûté.
+  // bonus : après une compétition ou un test de max, l'e1RM du jour est divisé par (1 + bonus d'affûtage) (meetResult)
+  function applyMock(st, lift, done, opt, bonus) {
+    const day = meetE1rm(lift, done, opt);
+    if (day == null) return { st: st, changed: false, obs: null };
+    const obs = day / (1 + (bonus || 0)), cur = st.E[lift];
+    const u = updateE1rm(cur, obs, obs > cur ? 'easier' : obs < cur ? 'harder' : 'as_planned', 'control', null, { explicit: true, loadChanged: true });
+    const E = Object.assign({}, st.E); E[lift] = u.value;
+    return { st: Object.assign({}, st, { E: E }), changed: true, obs: obs, alpha: u.alpha };
+  }
+  // Fin du mock meet : chaque lift fait recale son e1RM, puis les tentatives sont recalculées.
+  // done : { lift: essais [{ load, made, rpe }] } ; retour : { st, attempts, obs: { lift: e1RM du jour } }
+  function mockMeet(st, done, phase, opt) {
+    let cur = st; const obs = {};
+    LIFTS.forEach(function (l) { const r = applyMock(cur, l, done && done[l], opt); cur = r.st; obs[l] = r.obs; });
+    return { st: cur, attempts: attempts(cur.E, phase, opt), obs: obs };
+  }
+  // Après une compétition ou un test de max (v0.6) : l'e1RM du jour contient le gain d'affûtage ; divisé par (1 + bonus
+  // en vigueur, 0 en déficit), il recale l'e1RM comme un single de contrôle. À appeler après learnTaper, qui a besoin de
+  // l'e1RM de fin de Réalisation. done : { lift: essais } ; retour : { st, obs: { lift: e1RM sans l'affûtage }, bonus }
+  function meetResult(st, done, phase, opt) {
+    const b = taperBonus(phase, opt);
+    let cur = st; const obs = {};
+    LIFTS.forEach(function (l) { const r = applyMock(cur, l, done && done[l], opt, b); cur = r.st; obs[l] = r.obs; });
+    return { st: cur, obs: obs, bonus: b };
+  }
+  // Contrôle de l'ouverture (§13.3) à J-7 (squat, bench) et J-10 (deadlift). o : { lift, opener, done: { rpe, made }, opt }
+  //   RPE ≤ 7,5 : confirmée ; au-dessus : −2,5 kg. v0.6 : RPE 9 ou plus, ou ouverture ratée → −5 %, arrondi vers le bas
+  //   (une ouverture à RPE 9 vaut ≈ 95,5 % du max du jour : le PM était surestimé d'environ 5 %).
+  function checkOpener(o) {
+    const inc = meetIncOf(o.lift, o.opt), d = o.done || {}, op = o.opener;
+    if (d.made === false || (d.rpe != null && d.rpe >= MEET.opener.hardRpe - 1e-9)) {
+      return { opener: roundDown(op * (1 - MEET.opener.hardDrop), inc), changed: true, reason: d.made === false ? 'missed' : 'hard' };
+    }
+    if (d.rpe != null && d.rpe > MEET.opener.maxRpe + 1e-9) return { opener: roundDown(op - MEET.opener.drop, inc), changed: true, reason: 'rpe' };
+    return { opener: op, changed: false, reason: 'ok' };
+  }
+  // Échauffement du jour J (§13.4), à rebours depuis l'heure de l'essai : la rampe du §9.6 pour l'ouverture (dernier
+  // palier à ≈ 95 %), le dernier 8 min avant l'essai, les autres toutes les 4 min. Heure de l'essai : donnée (at), ou début
+  // du groupe + 1 min par athlète qui passe avant (start, before). o : { lift, opener, E, opt, at | start, before }
+  function hhmm(t) { const m = ((Math.round(t) % 1440) + 1440) % 1440; return (m < 600 ? '0' : '') + Math.floor(m / 60) + ':' + (m % 60 < 10 ? '0' : '') + (m % 60); }
+  function minutesOf(s) { const p = String(s).split(':'); return 60 * +p[0] + +p[1]; }
+  function meetWarmup(o) {
+    const at = o.at != null ? minutesOf(o.at) : minutesOf(o.start) + (o.before || 0) * MEET.minutesPerLifter;
+    const ws = warmup({ exId: o.lift, lift: o.lift, lines: [{ kind: 'opener', n: 1, reps: 1, load: o.opener }] }, { E: o.E, opt: o.opt });
+    return {
+      at: hhmm(at),
+      sets: ws.map(function (x, i) { const before = MEET.lastWarmup + MEET.warmupGap * (ws.length - 1 - i); return Object.assign({}, x, { before: before, time: hhmm(at - before) }); }),
+    };
+  }
+  // Compétition d'entraînement (§13.5). o : { plan, w (semaine), day ('Sam' par défaut), weeksToMain (semaines jusqu'à la
+  //   compétition principale ; null sans principale), asTraining (choix de l'athlète à 8 semaines ou plus) }
+  // La semaine w devient un mini-affûtage : séries au plancher (≈ −30 % de volume), repos la veille et après ; la
+  // compétition remplace la séance du jour (weekSessions). Le reste du plan ne change pas. À 8 semaines ou plus de la
+  // principale, l'athlète choisit : deux macrocycles, ou compétition d'entraînement (choice). Dans les semaines du pic,
+  // le mock meet en tient lieu (refused).
+  function trainingMeet(o) {
+    const plan = o.plan, wk = plan[o.w];
+    if (wk.peak || wk.off) return { plan: plan, refused: wk.peak ? 'peak' : 'off' };
+    if (o.weeksToMain != null && o.weeksToMain >= MEET.trainingWeeks && !o.asTraining) return { plan: plan, choice: true };
+    const out = plan.slice();
+    out[o.w] = Object.assign({}, wk, { meet: { day: o.day || 'Sam', kind: 'training' } });
+    return { plan: out };
+  }
+  const LIFT_NAME = { squat: 'Squat', bench: 'Bench', deadlift: 'Deadlift' };
+  function withMeet(sessions, wk, o, opt) {
+    const md = wk.meet.day || 'Sam', mi = DAY_INDEX[md];
+    const att = attempts(o.E, o.phase, opt);
+    const items = LIFTS.map(function (l) {
+      return { exId: l, name: LIFT_NAME[l] + ' · compétition d\'entraînement', lift: l, role: 'mock', meet: 'training',
+        note: 'ouverture = 2e essai planifié ; 2e et 3e en direct, RPE 9 au plus',
+        lines: [{ kind: 'mock', n: 1, reps: 1, load: att[l].second, second: null, meet: 'training' }] };
+    });
+    const meetDay = { day: md, items: items, acc: [], meet: 'training' };
+    const out = sessions.map(function (s) {
+      const d = DAY_INDEX[s.day];
+      if (d === mi) return meetDay;
+      return d === mi - 1 || d > mi ? { day: s.day, special: 'rest', items: [], acc: [] } : s;
+    });
+    if (!sessions.some(function (s) { return DAY_INDEX[s.day] === mi; })) out.push(meetDay);
+    return out;
+  }
+  // Test de max sur demande (§13.5) : un mini-peak de 3 semaines (une semaine de Réalisation, l'affûtage, le test) ou de
+  // 2 (sans la Réalisation), placé après le prochain bloc INT, à la place de son deload ; le cycle suivant reprend ensuite.
+  // Essais comme au §13.3, 3e visé à RPE 10 (nextAttempt, mode 'test') : le seul jour où RPE 10 est permis (INV-04).
+  // Refusé en déficit agressif et pendant une prépa (le mock meet en tient lieu) ; déconseillé en déficit (warning).
+  // o : { plan, at (première semaine où le chercher), weeks (2 ou 3), phase, aggressive }
+  function planHomeTest(o) {
+    const plan = o.plan;
+    if (o.aggressive) return { plan: plan, refused: 'aggressive_deficit' };
+    const i = plan.findIndex(function (x, j) { return j >= (o.at || 0) && x.block === 'INT'; });
+    if (i < 0) return { plan: plan, refused: 'no_int' };
+    const p = runOf(plan, i).e + 1;
+    // Un INT qui mène à un pic sans bilan de cycle entre les deux fait partie d'une prépa
+    const nextPeak = plan.findIndex(function (x, j) { return j >= p && !!x.peak; });
+    const nextReview = plan.findIndex(function (x, j) { return j >= p && !!x.cycleReview; });
+    if (nextPeak >= 0 && (nextReview < 0 || nextPeak < nextReview)) return { plan: plan, refused: 'prep' };
+    const peak = (o.weeks === 2 ? [] : [{ block: 'REAL', k: 1, L: 1, peak: 'R3', homeTest: true }]).concat([
+      { block: 'TAPER', k: 1, L: 1, peak: 'TAPER', homeTest: true },
+      { block: 'COMP', k: 1, L: 1, peak: 'COMP', homeTest: true }]);
+    const replaced = !!plan[p] && plan[p].block === 'DELOAD';
+    if (replaced && plan[p].cycleReview) peak[peak.length - 1].cycleReview = true;
+    // Rappel (§7.6) : les singles de contrôle suffisent pour programmer ; le test ne sert qu'à connaître son max
+    return { plan: plan.slice(0, p).concat(peak, plan.slice(replaced ? p + 1 : p)), at: p, replaced: replaced, warning: o.phase === 'deficit' ? 'deficit' : null, note: 'control_singles' };
+  }
+  // Réponse à l'affûtage (§13.3, v0.6) : après une compétition ou un test de max, l'écart entre l'e1RM du jour (meilleur
+  // essai réussi, avec son RPE) et l'e1RM du moteur en fin de Réalisation donne le gain d'affûtage observé : moyenne des
+  // lifts mesurés, lissée (α = 0,15) avec le bonus en vigueur, bornée de 0 à 3 %. En option : la simulation (taperStudy)
+  // ne la justifie pas comme règle par défaut, et le total réalisé ne bouge pas (l'essai en direct rattrape l'erreur
+  // du PM). α = 0,15 est le meilleur compromis de l'étude (de 0,1 à 0,5). Le mock (J-21) et la compétition
+  // d'entraînement (une semaine allégée) ne comptent pas, ni une compétition faite en déficit (le bonus y est de 0 et la
+  // force du jour ne dit rien de l'affûtage). Le bonus appris remplace le 1 % (opt.taper), sauf en déficit.
+  // o : { prev (bonus en vigueur, 1 % par défaut), E (e1RM du moteur en fin de Réalisation), done: { lift: essais }, phase, opt }
+  const TAPER = { def: 0.01, min: 0, max: 0.03, alpha: 0.15 };
+  function learnTaper(o) {
+    const prev = o.prev == null ? TAPER.def : o.prev, obs = [];
+    if (o.phase === 'deficit') return { bonus: prev, obs: null, n: 0, changed: false, reason: 'deficit' };
+    LIFTS.forEach(function (l) { const e = meetE1rm(l, o.done && o.done[l], o.opt); if (e != null && o.E[l]) obs.push(e / o.E[l] - 1); });
+    if (!obs.length) return { bonus: prev, obs: null, n: 0, changed: false };
+    const m = sumOf(obs) / obs.length;
+    const b = Math.min(TAPER.max, Math.max(TAPER.min, prev + TAPER.alpha * (m - prev)));
+    return { bonus: b, obs: m, n: obs.length, changed: Math.abs(b - prev) > 1e-12 };
+  }
+
   // ---------- Validateur d'invariants (§2) : erreurs (règles dures) et avertissements (règles souples)
   const MAX_LOADING_STREAK = { deficit: 4, maintenance: 5, surplus: 6 };
   const WEEKLY_SETS_RANGE = {   // §8.1, séries hebdomadaires par lift en ACC et TRANS ; INT : bas de plage − 2
@@ -2446,9 +2637,11 @@
           it.lines.forEach(function (l) {
             if (l.rpe != null && l.rpe > 9) err('INV-04', w, s.day + ' ' + it.exId + ' : RPE ' + l.rpe);
             if (l.rpe != null && l.rpe < 6) warn('RPE-6', w, s.day + ' ' + it.exId + ' : RPE ' + l.rpe);
+            // Essais (mock, ouverture, compétition d'entraînement) : multiples de 2,5 kg, règle IPF (meetIncOf, v0.6)
+            const incL = l.kind === 'mock' || l.kind === 'opener' ? meetIncOf(it.lift, opt) : incOf(it.lift, opt);
             [l.load, l.second].forEach(function (x) {
               if (x == null) return;
-              if (!isMultiple(x, incOf(it.lift, opt))) err('INV-06', w, s.day + ' ' + it.exId + ' : ' + x + ' kg (incrément ' + incOf(it.lift, opt) + ')');
+              if (!isMultiple(x, incL)) err('INV-06', w, s.day + ' ' + it.exId + ' : ' + x + ' kg (incrément ' + incL + ')');
               if (x < 20) warn('BARRE', w, s.day + ' ' + it.exId + ' : ' + x + ' kg, sous le poids de la barre');
             });
             if (l.rpe != null && l.rpe >= 7) exposures[it.lift].push(day);
@@ -2488,7 +2681,7 @@
       // Le lift prioritaire a droit à une série de plus que le haut de la plage (§6.4).
       // Les baisses voulues d'une semaine (semaine chargée, reprise, décision hebdomadaire, deload partiel, séance manquée)
       // ne sont pas signalées.
-      if (isLoadingWeek(wk) && baseVolume && !wk.floorSets && !wk.busy && !(wk.missed && wk.missed.length)) {
+      if (isLoadingWeek(wk) && baseVolume && !wk.floorSets && !wk.busy && !wk.meet && !(wk.missed && wk.missed.length)) {
         const v = weeklySets(sessions);
         LIFTS.forEach(function (l) {
           if ((wk.setsAdj && wk.setsAdj[l]) || (wk.deloadLifts && wk.deloadLifts.indexOf(l) >= 0)) return;
@@ -2539,12 +2732,24 @@
       }
     });
 
-    if (comp) {
+    // Contrôles de compétition, pour chaque semaine COMP (v0.6) : la compétition principale, un test de max (§13.5) ; chacun
+    // sur les semaines de pic qui la précèdent d'affilée. Sans semaine COMP, toutes les semaines de pic (comme en v0.5).
+    const comps = [];
+    plan.forEach(function (wk, w) {
+      if (wk.block !== 'COMP') return;
+      let a = w;
+      while (a > 0 && plan[a - 1].peak && plan[a - 1].block !== 'COMP') a--;
+      comps.push({ from: a, to: w });
+    });
+    if (comp && !comps.length) comps.push({ from: 0, to: plan.length - 1, all: true });
+    comps.forEach(function (seg) {
+      const at = seg.to;
+      const inSeg = function (w) { return w >= seg.from && w <= seg.to && !!plan[w].peak; };
       // INV-10 : rien au-dessus de l'ouverture après J-14 (S, B) et J-17 (D) ; rien au-dessus de 85 % de l'ouverture à partir de J-6
       const openers = { squat: [], bench: [], deadlift: [] };
       let lastSession = Infinity;
       weeks.forEach(function (sessions, w) {
-        if (!plan[w].peak) return;
+        if (!inSeg(w)) return;
         sessions.forEach(function (s) {
           if (s.special) return;
           lastSession = Math.min(lastSession, s.j);
@@ -2568,17 +2773,17 @@
       });
       LIFTS.forEach(function (l) {
         const lim = l === 'deadlift' ? 10 : 7;
-        if (!openers[l].length) err('INV-10', plan.length - 1, l + ' : pas de séance d\'ouverture');
-        else if (Math.min.apply(null, openers[l]) < lim) err('INV-10', plan.length - 1, l + ' : ouverture après J-' + lim);
+        if (!openers[l].length) err('INV-10', at, l + ' : pas de séance d\'ouverture');
+        else if (Math.min.apply(null, openers[l]) < lim) err('INV-10', at, l + ' : ouverture après J-' + lim);
       });
-      if (lastSession < 2 || lastSession > 3) err('INV-10', plan.length - 1, 'dernière séance à J-' + lastSession);
-      // INV-12 : la semaine de compétition fait au plus 50 % du volume moyen des semaines de Réalisation
+      if (lastSession < 2 || lastSession > 3) err('INV-10', at, 'dernière séance à J-' + lastSession);
+      // INV-12 : la semaine de compétition fait au plus 50 % du volume moyen des semaines de Réalisation qui la précèdent
       // Les semaines de Réalisation perdues (sans salle, §14) ne comptent pas dans la moyenne
-      const real = weeks.filter(function (s, w) { return plan[w].block === 'REAL' && !plan[w].off; }).map(volumeOf);
-      const compW = weeks.filter(function (s, w) { return plan[w].block === 'COMP'; }).map(volumeOf)[0];
+      const real = weeks.filter(function (s, w) { return inSeg(w) && plan[w].block === 'REAL' && !plan[w].off; }).map(volumeOf);
+      const compW = seg.all ? weeks.filter(function (s, w) { return plan[w].block === 'COMP'; }).map(volumeOf)[0] : volumeOf(weeks[seg.to]);
       const avg = real.reduce(function (a, b) { return a + b; }, 0) / real.length;
-      if (real.length && compW > 0.5 * avg + 1e-9) err('INV-12', plan.length - 1, 'semaine de compétition à ' + Math.round(100 * compW / avg) + ' % de la Réalisation');
-    }
+      if (real.length && compW > 0.5 * avg + 1e-9) err('INV-12', at, 'semaine de compétition à ' + Math.round(100 * compW / avg) + ' % de la Réalisation');
+    });
     return { errors: errors, warnings: warnings };
   }
 
@@ -2614,6 +2819,9 @@
     partialDeload: partialDeload, insertReactiveDeload: insertReactiveDeload, weeklyDecision: weeklyDecision,
     MOVE_INTO: MOVE_INTO, missedSession: missedSession, TIME: TIME, lineMinutes: lineMinutes, sessionMinutes: sessionMinutes, cutOneSet: cutOneSet, trimSession: trimSession,
     REPRISE: REPRISE, repriseE1rm: repriseE1rm, lostWeek: lostWeek, PEAK_EXPRESS: PEAK_EXPRESS, cleanWeek: cleanWeek, absence: absence, replanComp: replanComp,
+    // v0.6, lot 6
+    MEET: MEET, meetIncOf: meetIncOf, taperBonus: taperBonus, nextAttempt: nextAttempt, meetE1rm: meetE1rm, applyMock: applyMock, mockMeet: mockMeet, meetResult: meetResult,
+    checkOpener: checkOpener, meetWarmup: meetWarmup, trainingMeet: trainingMeet, planHomeTest: planHomeTest, TAPER: TAPER, learnTaper: learnTaper,
     // v0.6, lot 4
     tableAt: tableAt, incOf: incOf, optFor: optFor, curveOf: curveOf, BUFFER: BUFFER, learnBuffer: learnBuffer, applyBackoffs: applyBackoffs,
     STRAIGHT: STRAIGHT, applyStraightSet: applyStraightSet, CURVE: CURVE, fitRpeCurve: fitRpeCurve,

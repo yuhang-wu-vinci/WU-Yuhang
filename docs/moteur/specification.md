@@ -122,7 +122,8 @@ INV-01 et INV-05 sont vérifiés aussi après le recalcul en direct des back-off
 - **INV-09.** La semaine 1 d'un bloc fait exception, y compris un bloc relancé après une absence. Un créneau n'est comparé qu'à lui-même (même lift, même rôle). Un Lourd reporté après une séance manquée n'est donc pas comparé au créneau qu'il remplace, et un lift en deload partiel (§12.6) n'est pas comparé à ses semaines de charge.
 - **INV-12.** Une semaine de Réalisation perdue (§14) ne compte pas dans la moyenne : sinon, une semaine à 0 série la ferait baisser.
 - **INV-03.** Le validateur génère les échauffements de chaque séance (§9.6) et vérifie que chaque palier est plus léger que la 1re série de travail, plus lourd que le palier précédent, et multiple de l'incrément du lift.
-- **INV-06.** L'incrément peut différer d'un lift à l'autre (§9.5) : chaque charge est vérifiée avec l'incrément de son lift, variantes comprises.
+- **INV-06.** L'incrément peut différer d'un lift à l'autre (§9.5) : chaque charge est vérifiée avec l'incrément de son lift, variantes comprises. Les essais (mock meet, ouvertures, compétition d'entraînement) sont vérifiés au multiple de 2,5 kg, la règle IPF (§13.3).
+- **INV-10 à INV-12.** Ils sont vérifiés pour chaque compétition du plan, principale ou test de max (§13.5), sur les semaines de pic qui la précèdent d'affilée.
 
 Règles **souples** (simples avertissements) :
 
@@ -187,7 +188,8 @@ flowchart LR
 | Peu de temps aujourd'hui | Séance coupée dans l'ordre du §14 pour tenir dans le temps donné ; jamais le top set d'un Lourd | `trimSession` |
 | Semaine perdue, absence | Deload avancé ou semaine insérée, semaine de reprise, e1RM × 0,97 ou × 0,95, bloc relancé après 2 semaines ou plus (§14) | `lostWeek`, `absence`, `repriseE1rm` |
 | Compétition annoncée, déplacée ou annulée | Suite du plan re-planifiée, historique gardé ; peak express à 3 semaines ou moins (§14) | `replanComp` |
-| Compétition | Tentatives, puis 2e et 3e essais recalculés en direct (§13.3) | `selectAttempts`, `nextAttempt` |
+| Compétition | Tentatives (§13.3) ; mock meet à J-21, e1RM recalé (§13.2) ; ouverture contrôlée à J-7 et J-10 (§13.3) ; échauffement du jour J à rebours (§13.4) ; 2e et 3e essais recalculés en direct ; après la compétition, e1RM recalé et, en option, réponse à l'affûtage apprise (§13.3) | `selectAttempts`, `nextAttempt` (référence : `attempts`, `mockMeet`, `checkOpener`, `meetWarmup`, `nextAttempt`, `meetResult`, `learnTaper`) |
+| Compétition d'entraînement, test de max demandé | Mini-affûtage d'une semaine ; mini-peak de 2 ou 3 semaines après un INT (§13.5) | `trainingMeet`, `planHomeTest` |
 
 L'athlète n'intervient que pour valider ses séries. Il *peut* en faire plus (saisir le détail d'une série, répondre au check-in, changer ses jours ou sa phase nutritionnelle), mais rien de tout cela n'est obligatoire.
 
@@ -886,7 +888,7 @@ charge_BO  = arrondi( e1RM_jour × %(reps_BO, RPE_BO) × (1 − b) )   avec char
 - **Charge calculée depuis un RPE** (top set, back-off, série droite, deload, 2e essai) : arrondi au multiple le plus proche (égalité → vers le bas).
 - **Charge soumise à un plafond** : arrondi **vers le bas**. C'est le cas de l'ouverture et des séries de la semaine de compétition (au plus 85 % de l'ouverture à partir de J-6, INV-10). Un arrondi au plus proche peut dépasser le plafond : 85 % d'une ouverture à 105 kg font 89,25 kg, arrondis à 90 kg, soit 85,7 %. L'audit v0.3 a trouvé 60 charges sur 204 dans ce cas.
 - Back-off : au maximum `charge_top − incrément` (INV-05).
-- **Incrément par lift (v0.6)** : l'incrément peut être un nombre ou un incrément par lift (`{ squat, bench, deadlift }`), par exemple 1 kg au bench avec des micro-disques et 2,5 kg ailleurs. Chaque charge d'un exercice est arrondie à l'incrément de son lift, variantes, échauffements et tentatives compris (`incOf`, `optFor`). Exemple (T69) : bench du samedi en ACC S1 en sèche à **92 puis 87 kg** (92,5 puis 87,5 kg avec 2,5 kg), bench 2ct du jeudi à 86 kg, ouverture du bench à 103 kg ; squat inchangé. Pour toi : 2,5 kg partout. L'audit fait tourner tous les plans avec un incrément par lift (bench à 1 ou 1,25 kg, deadlift à 5 kg…) : tous valides (contrôle `INCREMENT-LIFT`).
+- **Incrément par lift (v0.6)** : l'incrément peut être un nombre ou un incrément par lift (`{ squat, bench, deadlift }`), par exemple 1 kg au bench avec des micro-disques et 2,5 kg ailleurs. Chaque charge d'un exercice est arrondie à l'incrément de son lift, variantes et échauffements compris (`incOf`, `optFor`) ; les essais de compétition restent au multiple de 2,5 kg (règle IPF, §13.3). Exemple (T69) : bench du samedi en ACC S1 en sèche à **92 puis 87 kg** (92,5 puis 87,5 kg avec 2,5 kg), bench 2ct du jeudi à 86 kg, ouverture du bench à 102,5 kg ; squat inchangé. Pour toi : 2,5 kg partout. L'audit fait tourner tous les plans avec un incrément par lift (bench à 1 ou 1,25 kg, deadlift à 5 kg…) : tous valides (contrôle `INCREMENT-LIFT`).
 
 ### 9.6 Échauffement (généré, hors plafonds)
 
@@ -1406,7 +1408,7 @@ Règles par défaut, toutes configurables :
 
 Les séries en % de l'ouverture sont arrondies vers le bas (§9.5).
 
-**Projection sur le calendrier.** Les ancres (mock J-21, lourds J-14, ouverture DL J-10, ouvertures S/B J-7, dernière séance J-2/J-3) sont placées sur le jour d'entraînement disponible le plus proche, en préférant le jour d'avant (tolérance ± 2 jours). Pour une compétition le dimanche, tout glisse d'un jour. Le validateur contrôle ensuite INV-10 à INV-12.
+**Projection sur le calendrier.** Les ancres (mock J-21, lourds J-14, ouverture DL J-10, ouvertures S/B J-7, dernière séance J-2/J-3) sont placées sur le jour d'entraînement disponible le plus proche, en préférant le jour d'avant (tolérance ± 2 jours). Pour une compétition le dimanche, tout glisse d'un jour. Le validateur contrôle ensuite INV-10 à INV-12, pour chaque compétition du plan (v0.6 : un test de max placé avant une prépa en est une, §13.5).
 
 ### 13.2 Mock meet (J-21 ± 3)
 
@@ -1414,20 +1416,24 @@ Les séries en % de l'ouverture sont arrondies vers le bas (§9.5).
 - Deux essais : l'ouverture, puis le 2e essai visé (RPE ≤ 9). Un 3e essai n'est autorisé que si le 2e était à RPE ≤ 8, et toujours plafonné à RPE 9.
 - **Cible du 2e essai au mock** = `min( 2e planifié ; arrondi(E × %(1 ; 9)) )`. À J-21, l'athlète n'est pas encore affûté : le 2e planifié (calculé avec le bonus d'affûtage) peut tomber vers RPE 9,5. On le plafonne donc à la charge d'un single @ 9.
 - Pas de back-off, pas de renforcement.
-- Les résultats mettent à jour le PM et les tentatives.
+- **En direct (v0.6, `nextAttempt`, mode `mock`).** Le 2e se calcule comme au §13.3, mais visé à RPE 9 et plafonné à la cible ci-dessus. Pas de 2e si l'ouverture était à RPE 9 ou plus ; un 3e, visé lui aussi à RPE 9, seulement si le 2e était à RPE 8 ou moins. Un essai raté arrête le lift : au mock, on ne retente pas.
+- **Résultats (v0.6, `mockMeet`).** Le meilleur essai réussi donne l'e1RM du jour (charge / %(1 ; RPE)). Il recale l'e1RM comme un single de contrôle (α = 0,6, §11.3), puis les tentatives sont recalculées. Le mock ne dit rien de l'affûtage : à J-21, l'athlète n'est pas affûté.
+
+Exemple (T82), en sèche, e1RM squat 170 : ouverture 152,5 kg. À RPE 6, le 2e calculé serait 170 kg : il est plafonné à **162,5**. 2e à RPE 8 → 3e à **167,5** ; 2e à RPE 8,5 → pas de 3e. Avec 167,5 @ 9, l'e1RM passe de 170 à **173,2**, et les tentatives à 155 / 167,5 / 172,5.
 
 ### 13.3 Choix des tentatives
 
 ```
 PM          = E_lissé (fin de Réalisation) × (1 + bonus_affûtage)    bonus = 1 % (0 % si déficit pendant RÉAL)
-Ouverture   = arrondi_bas( 0,91 × PM )   plage 0,90–0,93 — « triplable un mauvais jour », RPE ≤ 7
+Ouverture   = arrondi_bas( 0,91 × PM )   0,90 en déficit ; plage 0,90–0,93 — « triplable un mauvais jour », RPE ≤ 7
 2e essai    = arrondi( 0,96 × PM )       plage 0,95–0,97 — cohérent avec le mock meet
 3e essai    = décidé en direct (ci-dessous), autour de 1,00–1,02 × PM
 ```
 
-- **Validation de l'ouverture** à J-7 (squat, bench) et J-10 (deadlift) : un RPE réalisé > 7,5 entraîne une ouverture −2,5 kg.
-- **2e essai en direct** : `arrondi( ouverture × %(1 ; 9) / %(1 ; RPE_ouverture) )`, borné à [ouverture + 2,5 ; 2e planifié + 5].
-- **3e essai en direct** : `arrondi( 2e × %(1 ; RPE_visé) / %(1 ; RPE_2e) )`. RPE_visé vaut 9,5 par défaut (prudent) ou 10 (agressif).
+- **Incrément des essais (v0.6, `meetIncOf`).** Les charges d'essai sont des multiples de 2,5 kg (règle IPF ; 0,5 kg seulement pour une tentative de record). Un incrément plus fin, comme 1 kg au bench avec des micro-disques (§9.5), ne s'applique donc ni aux essais, ni au mock et aux séances d'ouverture qui les préparent. Un incrément de 5 kg, si : il est multiple de 2,5. Exemple (T85) : bench à 1 kg → 105 / 112,5 / 115 ; deadlift à 5 kg → 160 / 170 / 175.
+- **Validation de l'ouverture** à J-7 (squat, bench) et J-10 (deadlift) (`checkOpener`) : un RPE réalisé > 7,5 entraîne une ouverture −2,5 kg. v0.6 : à RPE 9 ou plus, ou ouverture ratée, −5 % arrondi vers le bas. Une ouverture à RPE 9 vaut environ 95,5 % du max du jour : le PM était surestimé d'environ 5 %, et 2,5 kg de moins ne suffiraient pas. Exemple (T83) : 152,5 kg à RPE 8 → 150 ; à RPE 9 → 142,5.
+- **2e essai en direct** (`nextAttempt`) : `arrondi( ouverture × %(1 ; 9) / %(1 ; RPE_ouverture) )`, borné à [ouverture + 2,5 ; 2e planifié + 5]. Sans RPE saisi : le 2e planifié. Ouverture ratée : la même charge, qui ne peut pas baisser (règle IPF).
+- **3e essai en direct** : `arrondi( 2e × %(1 ; RPE_visé) / %(1 ; RPE_2e) )`. RPE_visé vaut 9,5 par défaut (prudent) ou 10 (agressif, et au test de max). À moins de 2,5 kg au-dessus du 2e, on passe et le 2e reste le résultat : après un essai réussi, l'essai suivant prend 2,5 kg de plus au moins. 2e raté : la même charge.
 
 **Pourquoi un bonus d'affûtage de 1 % seulement.** Quatre semaines d'affûtage après 16 semaines d'entraînement ont encore apporté +2 % de force maximale chez des athlètes entraînés en force (Izquierdo et al., 2007), et la méta-analyse de Bosquet et al. (2007) trouve le meilleur effet avec 2 semaines d'affûtage, un volume réduit de 41 à 60 %, une intensité et une fréquence maintenues. Mais l'e1RM de fin de Réalisation profite déjà d'une partie de cette récupération, et une ouverture surestimée coûte plus cher qu'une ouverture prudente : le moteur garde 1 %.
 
@@ -1439,20 +1445,48 @@ Exemple avec PM squat = 170 × 1,01 = 171,7 → ouverture **155**, 2e **165**, 3
 | 7 | **165** | 8 | 175 (+6,1 %) |
 | 7,5 | 162,5 | 8,5 | **172,5** (+4,2 %) |
 | 8 | 160 | 9 | 170 (+2,4 %) |
-| 8,5 | 157,5 | 9,5 | 165 (on reste) |
+| 8,5 | 157,5 | 9,5 | on passe (165 reste le résultat) |
+
+Le moteur vérifie ce tableau (T12, T13).
 
 Option « stratégie de total » : le 3e deadlift peut être choisi pour atteindre un total ou un placement cible. C'est une fonctionnalité de l'interface, qui utilise les mêmes formules.
 
+**Après la compétition ou le test de max (v0.6, `meetResult`).** L'e1RM du jour contient le gain d'affûtage. Divisé par (1 + bonus en vigueur, 0 en déficit), il recale l'e1RM comme un single de contrôle (α = 0,6). Exemple (T90) : 3e squat à 175 kg @ 10 au maintien → 175 / 1,01 = 173,3 → e1RM 170 → **172,0**.
+
+**Réponse à l'affûtage apprise (v0.6, option, `learnTaper`).** Après une compétition ou un test de max, l'écart entre l'e1RM du jour (meilleur essai réussi, avec son RPE) et l'e1RM du moteur en fin de Réalisation donne le gain d'affûtage observé. Le moteur en fait la moyenne sur les lifts mesurés, la lisse avec le bonus en vigueur (α = 0,15) et la borne de 0 à 3 %. Le bonus appris remplace le 1 % à la prépa suivante, sauf en déficit où il reste 0. Ne comptent pas : le mock (J-21, l'athlète n'est pas affûté), la compétition d'entraînement (une semaine allégée seulement) et une compétition faite en déficit. L'apprentissage se fait avant `meetResult`, sur l'e1RM de fin de Réalisation. Exemple (T89) : 170 @ 9,5, 115 @ 10 et 177,5 @ 9,5 pour un e1RM de 170 / 115 / 175 → gain observé 2,0 %, bonus 1 % → 1,15 %.
+
+La simulation (`taperStudy` dans `simulate.js`) fait passer à 4 000 athlètes par scénario 4 compétitions chacun, au maintien. À chaque compétition, l'e1RM du moteur en fin de Réalisation s'écarte de la vraie force de σ = 1,25 % (l'ordre de l'erreur de suivi du §11.8), la forme du jour de σ = 1,5 %, et le RPE annoncé après chaque essai de σ = 0,5. Les essais suivent le moteur : tentatives, puis 2e et 3e en direct. Les mesures portent sur les compétitions 2 à 4, la 1re étant la même dans les deux cas :
+
+| Scénario | Erreur du PM : bonus fixe → appris | Total / vrais max du jour | Essais ratés | Bonus appris à la fin |
+|---|---|---|---|---|
+| R0 : aucun gain d'affûtage | 1,32 → 1,21 % (−8,0 %) | 97,44 → 97,43 % | 5,44 → 5,39 % | 0,55 % |
+| R1 : gain de 1 % (le défaut) | 1,00 → 1,03 % (**+3,5 %**) | 97,41 % | 5,23 → 5,24 % | 1,01 % |
+| R2 : gain de 2 % | 1,27 → 1,17 % (−7,8 %) | 97,38 → 97,39 % | 4,88 → 4,92 % | 1,48 % |
+| R3 : gain de 3 % | 1,99 → 1,58 % (−20,6 %) | 97,34 → 97,36 % | 4,52 → 4,67 % | 1,95 % |
+| RX : gain propre à chacun, de −0,5 à 3,5 % | 1,41 → 1,26 % (−10,5 %) | 97,38 % | 5,11 → 5,15 % | 1,25 % |
+| RL : idem, validateur paresseux (suivi à σ = 2 %) | 1,87 → 1,77 % (−5,4 %) | 97,37 → 97,38 % | 5,14 → 5,17 % | 1,27 % |
+| RB : idem, RPE peu fiable (σ = 0,75) | 1,41 → 1,27 % (−10,3 %) | 96,90 → 96,92 % | 9,24 → 9,33 % | 1,41 % |
+
+L'erreur moyenne du PM baisse de 9,5 %, sous le seuil de 10 % de la règle d'adoption, et R1 se dégrade de 3,5 % : **la règle reste une option**. α = 0,15 est le meilleur compromis essayé. À α = 0,2, l'erreur baisse de 10,8 % mais R1 se dégrade de 5,7 % ; à α = 0,5, de 9,9 % et de 19,9 %. Le total réalisé, lui, ne bouge pas (2 centièmes de point au plus) : les 2e et 3e essais en direct rattrapent l'erreur du PM. Seuls l'ouverture et le 2e planifié dépendent du bonus.
+
 ### 13.4 Jour J
 
-- **Échauffement planifié à rebours** depuis l'heure estimée du 1er essai (≈ 1 min par athlète avant soi dans le groupe). Dernier échauffement à 92–95 % de l'ouverture, 6 à 10 min avant l'essai.
-- **Après chaque essai** : saisie du RPE (ou de la vitesse) → l'essai suivant est calculé (§13.3).
+- **Échauffement planifié à rebours** depuis l'heure estimée du 1er essai (≈ 1 min par athlète avant soi dans le groupe). Dernier échauffement à 92–95 % de l'ouverture, 6 à 10 min avant l'essai. v0.6 (`meetWarmup`) : la rampe du §9.6 vers l'ouverture (barre, puis 40 à 90 %, puis 95 %), le dernier palier 8 min avant l'essai, les autres toutes les 4 min. Exemple (T84) : ouverture du squat à 152,5 kg, groupe à 10 h, 12 athlètes avant → essai vers 10 h 12 ; barre à 9 h 40, puis 60, 85, 107,5, 122,5, 137,5 et 145 kg, ce dernier à 10 h 04.
+- **Après chaque essai** : saisie du RPE (ou de la vitesse) → l'essai suivant est calculé (§13.3, `nextAttempt`).
 
 ### 13.5 Compétitions secondaires
 
-- **Moins de 8 semaines avant la compétition principale** : c'est une compétition d'entraînement. Mini-affûtage d'une semaine (volume −30 %), ouvertures = 2e essais planifiés, pas de 3e essai maximal. Le plan principal reste intact.
-- **8 semaines avant ou plus** : soit deux macrocycles successifs (chacun sa prépa), soit traitement en compétition d'entraînement. C'est l'athlète qui choisit.
-- **Test de max sur demande** : sans compétition, l'athlète peut vouloir connaître son vrai max. Le moteur le traite comme une compétition d'entraînement à domicile (`kind: 'home-test'`), placée de préférence après un bloc INT. Il prévoit un mini-peak de 2 à 3 semaines (RÉAL 1 si besoin → Affûtage → test) et choisit les essais comme au §13.3. RPE 10 est autorisé ce jour-là seulement (INV-04), et les règles d'affûtage (INV-10 à INV-12) s'appliquent. Il n'y a pas de pesée. Le test est déconseillé en déficit (max sous-estimé, récupération plus lente) et refusé en déficit agressif. Le moteur rappelle que les singles de contrôle suffisent pour programmer (§7.6).
+- **Moins de 8 semaines avant la compétition principale** : c'est une compétition d'entraînement (`trainingMeet`, v0.6). Mini-affûtage d'une semaine : les séances gardées passent au plancher de séries, la veille et les jours suivants deviennent du repos, et la compétition remplace la séance du jour. Ouvertures = 2es essais planifiés de la principale. Les 2e et 3e essais se calculent en direct, visés à RPE 9 au plus : pas de 3e si le 2e dépassait RPE 8, et un essai raté arrête le lift (`nextAttempt`, mode `training`). Pas de 3e essai maximal, donc. Le plan principal reste intact : la semaine suivante est inchangée. Dans les semaines du pic, une compétition d'entraînement est refusée : le mock meet (§13.2) en tient lieu.
+  - Volume, dans l'audit : −32 % en moyenne sur les séances gardées (de −6 à −48 %), −44 % sur la semaine entière (de −4 à −61 % selon le template et le jour). Le cas à −4 % : 3 séances par semaine et une compétition le dimanche, où la séance du vendredi (J-2) reste, au plancher.
+  - Exemple (T86), 2e semaine d'INT en sèche, compétition le samedi : ouvertures 162,5 / 110 / 167,5 ; volume de la semaine 73 → 52 ; ouverture à RPE 8 → 2e à 167,5.
+- **8 semaines avant ou plus** : soit deux macrocycles successifs (chacun sa prépa), soit traitement en compétition d'entraînement. C'est l'athlète qui choisit (`trainingMeet` renvoie ce choix).
+- **Test de max sur demande** : sans compétition, l'athlète peut vouloir connaître son vrai max. Le moteur le traite comme une compétition d'entraînement à domicile (`kind: 'home-test'` ; `planHomeTest`, v0.6). Il le place après le prochain bloc INT, à la place de son deload, en gardant le bilan de cycle.
+  - Mini-peak de 3 semaines (la semaine de Réalisation de J-14, avec son single @ 8,5 et l'ouverture du deadlift à J-10 ; l'affûtage ; le test) ou de 2 (l'affûtage et le test). Le cycle suivant reprend ensuite.
+  - Essais comme au §13.3, 3e visé à RPE 10 (mode `test`). RPE 10 est autorisé ce jour-là seulement (INV-04), et les règles d'affûtage (INV-10 à INV-12) s'appliquent, vérifiées sur les semaines du test. Il n'y a pas de pesée.
+  - Le test est déconseillé en déficit (max sous-estimé, récupération plus lente) et refusé en déficit agressif. Il est aussi refusé pendant une prépa, c'est-à-dire après un INT qui mène au pic sans bilan de cycle entre les deux : le mock meet en tient lieu. Le moteur rappelle que les singles de contrôle suffisent pour programmer (§7.6).
+  - Exemple (T87), au maintien : ACC × 5, deload, INT × 4, puis R3, affûtage et test (avec le bilan de cycle), et le cycle suivant.
+
+L'audit vérifie les essais planifiés et en direct (contrôle `ESSAIS`, 557 568 suites de 2 essais), place un test de max après chaque INT de chaque plan off-season (`TEST-MAX`, 225 cas) et une compétition d'entraînement à chaque semaine de chaque plan (`COMP-ENTRAINEMENT`, 1 398 cas), et contrôle l'apprentissage de l'affûtage (`AFFUTAGE`). Tous les plans restent valides.
 
 ---
 
@@ -1773,7 +1807,7 @@ stickingPoint: { windowDays: 84, minAnswers: 3, share: 0.6 }   # §10.7
 
 ## 16. Cas de test de référence
 
-Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T11, T14 à T35 et T37 à T81 ; son [audit](./reference/audit.js) vérifie T36. Les autres portent sur un module qu'il n'implémente pas encore : les tentatives en direct (T12, T13).
+Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T35 et T37 à T90 ; son [audit](./reference/audit.js) vérifie T36.
 
 | # | Entrée | Attendu |
 |---|---|---|
@@ -1845,7 +1879,7 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T66 | Semaine perdue, absence | ACC S2 perdue → semaine insérée, puis reprise ; ACC S3 → deload avancé ; INT S3 → single de contrôle gardé, après la reprise ; squat 170 × 0,97 = **164,9**. 2 semaines d'absence en INT S2 → INT relancée à sa S1, bilan traité comme un premier, e1RM × 0,95. Prépa de 16 semaines : 3 semaines d'absence en TRANS S2 → re-planifiée, toujours 16 semaines ; 2 semaines en RÉAL S2 → **peak express** |
 | T67 | Compétition annoncée en ACC S3 d'un cycle en sèche, dans 3, 6 ou 12 semaines | **RÉAL1 → Affût. → Compét** (peak express) ; **INT2 → RÉAL2 → Affût. → Compét** ; **Deload → TRANS3 → Deload → INT3 → RÉAL2 → Affût. → Compét** (deload d'abord : INV-08). Plans valides |
 | T68 | Échauffements, ACC S1 en sèche (§9.6) | Squat 135 kg : barre × 8, 55 × 5, 75 × 3, 95 × 2, 107,5 × 1, **122,5 × 1** (témoin). Deadlift 140 kg : **60** × 5, 77,5 × 3, 97,5 × 2, 112,5 × 1, 125 × 1. DL pausé 115 kg : 60 × 5, 80 × 2, 92,5 × 1, 102,5 × 1. Single de contrôle 157,5 kg : … 142,5 × 1 (témoin), **150 × 1** (95 %) ; squat déjà échauffé : dès **87,5 × 3**. Bench 50 kg : barre, 27,5, 35, 40, 45. Mock : …, 137,5 (témoin), 145. Plans valides (INV-03) |
-| T69 | Incrément de 1 kg au bench, 2,5 kg ailleurs (§9.5) | Bench du samedi **92 puis 87 kg** ; 2ct du jeudi **86 kg** ; ouverture **103 kg** ; squat inchangé (135, 127,5) ; échauffement du bench 20, 37, 51, 64, 74, 83 kg ; plans valides. Un incrément par lift demandé sans lift : erreur |
+| T69 | Incrément de 1 kg au bench, 2,5 kg ailleurs (§9.5) | Bench du samedi **92 puis 87 kg** ; 2ct du jeudi **86 kg** ; ouverture **102,5 kg** (essais au multiple de 2,5 kg, §13.3) ; squat inchangé (135, 127,5) ; échauffement du bench 20, 37, 51, 64, 74, 83 kg ; plans valides. Un incrément par lift demandé sans lift : erreur |
 | T70 | Back-offs 2 × 5 @ 6,5 à 127,5 kg, squat du samedi (§9.3) | « Plus dur » à chaque séance : buffer **3, 4, 5, 6, 6 %** ; « à la limite » : **4 %** ; ✓ : 2 % ; back-off à −10 % fixe (règle 3) : 2 % ; « plus facile » deux fois depuis 1 % : **0** ; back-offs **127,5 / 125 / 122,5 kg** à 2, 4 et 6 % ; bench inchangé (92,5 puis 87,5) |
 | T71 | Squat pausé 2 × 4 @ 6 à 115 kg, « plus facile », squat mesuré 4 jours plus tôt (§11.4) | Écart 0,6 kg : ratio 0,87 → **0,8736**, E squat **170** ; sans squat récent : rien ; 2e « plus facile » : α 0,6, ratio **0,8778**, créneau à **117,5 kg** à la même semaine du bloc ; partage (option) : E squat 170,35, ratio 0,8709 ; « comme prévu » : rien |
 | T72 | Courbe reps-% (§11.5) | %(5 ; 8) = 81,1 / **78,1** / **84,2 %** à s = 1 / 1,2 / 0,8 ; %(1 ; 10) = 100 % à s = 1,3. 36 séries saisies (7 @ 7, 5 @ 7,5, 3 @ 8 par semaine) : s = **0,8 / 1 / 1,2** retrouvé (β = −0,25 / 0 / 0,167) ; 20 séries : rien ; écarts arrondis au RPE entier : 1,25. Bench du samedi : **87,5 puis 82,5 kg** à s = 1,2, **95 puis 90 kg** à 0,8. Option désactivée |
@@ -1858,6 +1892,15 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T79 | Percentiles (§6.4) | Médiane de la catégorie → **50** ; à mi-chemin entre P25 et P50 → **37,5** ; bornes **5** et **99** ; 82,3 kg → −83 ; 83,5 kg → −93 ; 125 kg → 120+ ; femme 60 kg → −63 ; catégorie absente → rien |
 | T80 | Pools et matériel (§4.1, §5.6) | Barre et disques : squat Volume high-bar → tempo ; DL Technique pausé → déficit ; squat Technique sans pin squat. Avec SSB, blocs et pins : pools complets. Mêmes créneaux dans les 3 templates (bench Technique à 5 jours seulement). Douleur au dos sur le déficit, sans blocs : pas de substitut |
 | T81 | Variante nouvelle (§5.6) | Bench prise serrée nouveau le mardi : top set 6 @ **6,5 / 7 / 7,5** en ACC (au lieu de 7 / 7,5 / 8), **80 / 82,5 / 82,5 kg** (au lieu de 82,5 / 82,5 / 85) ; INT inchangé (7, 87,5 kg) ; seul le premier bloc est marqué ; plans valides dans les 3 templates |
+| T82 | Mock meet en sèche, e1RM squat 170 (§13.2) | Ouverture **152,5** ; à RPE 6, 2e plafonné à **162,5** (170 calculé) ; ouverture à RPE 9 : pas de 2e ; 2e à RPE 8 → 3e **167,5** ; 2e à RPE 8,5 : pas de 3e ; raté : arrêt. 167,5 @ 9 → e1RM **173,2**, tentatives 155 / 167,5 / 172,5 |
+| T83 | Contrôle de l'ouverture à 152,5 kg (§13.3) | RPE 7 et 7,5 : gardée ; RPE 8 : **150** ; RPE 9 : **142,5** (−5 %) ; deadlift à 157,5 raté : **147,5** |
+| T84 | Échauffement du jour J (§13.4) | Squat, ouverture 152,5, groupe à 10 h, 12 athlètes avant → essai à **10 h 12** ; barre à 9 h 40, puis 60, 85, 107,5, 122,5, 137,5 et **145 kg à 10 h 04** ; bench, essai à 13 h 05 : dernier palier 97,5 kg à 12 h 57 |
+| T85 | Incrément des essais (§13.3) | Bench à 1 kg : **105 / 112,5 / 115** ; deadlift à 5 kg : **160 / 170 / 175**, mock 165 ; prépa de 16 semaines valide avec ces incréments |
+| T86 | Compétition d'entraînement, 2e semaine d'INT en sèche (§13.5) | Ouvertures **162,5 / 110 / 167,5** (2es essais planifiés) ; volume **73 → 52** ; semaine suivante inchangée ; ouverture à RPE 8 → 2e **167,5**, à RPE 9 → arrêt ; refusée dans le pic ; à 8 semaines ou plus de la principale : choix de l'athlète |
+| T87 | Test de max au maintien (§13.5) | Après l'INT, à la place de son deload : **R3 → affûtage → test** (ou affûtage → test), bilan de cycle gardé, plans valides ; 2e à 165 @ 9 → 3e **172,5** (RPE 10) ; refusé en sèche agressive et pendant une prépa ; déconseillé en sèche |
+| T88 | Test de max puis prépa de 16 semaines (§2, §13.1) | 29 semaines, valides ; sans l'affûtage du test : **INV-10 en semaine 12**, celle du test, et la prépa reste valide |
+| T89 | Réponse à l'affûtage, option (§13.3) | 170 @ 9,5, 115 @ 10 et 177,5 @ 9,5 pour un e1RM de 170 / 115 / 175 : gain observé **2,0 %**, bonus 1 % → **1,15 %** ; bornes 0 et 3 % ; compétition en sèche : rien appris ; bonus de 2 % → PM squat 173,4, ouverture 157,5 |
+| T90 | Résultat de compétition (§13.3) | 3e squat à 175 kg @ 10 au maintien → 175 / 1,01 = 173,3 → e1RM 170 → **172,0** ; en sèche → 173,0 ; bonus de 2 % → 170,9 ; bench raté : inchangé |
 
 ---
 
