@@ -92,7 +92,7 @@
 - **Percentiles** : tes e1RM d'entraînement sont comparés à des résultats de compétition (FFForce, 2021 à 2026). Le rang absolu est indicatif ; seul l'écart entre les lifts sert à la détection du lift prioritaire.
 - **Variantes** : la simulation ne modélise pas l'effet propre d'une variante sur la force. La rotation se juge sur la progression mesurée, cycle après cycle.
 - **Douleur** : le moteur n'est pas un outil médical. Il arrête l'exercice, propose un substitut et conseille de consulter à partir de 7/10, ou après 2 semaines de douleur.
-- **L'app mobile reste à écrire.** Le moteur de référence tourne en JavaScript, et le [simulateur](./reference/simulateur.html) le montre en action.
+- **L'app mobile**, qui restait à écrire à la date de cet audit, existe depuis ([`app/`](../../app/README.md)) : elle fait tourner ce moteur tel quel. Le [simulateur](./reference/simulateur.html) reste l'outil pour explorer une règle à la main.
 
 ---
 

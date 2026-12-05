@@ -4,6 +4,12 @@ Application de powerlifting moderne pour athlètes intermédiaires et avancés.
 
 Le cœur de l'app est un **moteur de programmation** : il génère et ajuste le programme en fonction de la phase nutritionnelle (déficit, maintien, surplus), d'une éventuelle compétition datée, et des performances réellement enregistrées (RPE, e1RM, fatigue). L'app est entièrement automatisée : l'athlète ne fait que valider ses séries.
 
+## L'app
+
+| Document | Contenu |
+|---|---|
+| [Coach Powerlifting](app/README.md) | L'app mobile (`app/`) : inscription, aujourd'hui, séance, programme, progression, historique et profil. Elle s'installe sur l'écran d'accueil et marche sans réseau. Elle fait tourner le moteur tel quel, par un orchestrateur qui enchaîne ses fonctions dans le temps réel (séance du jour, série validée, fin de semaine, fin de cycle, compétition). Avec ses tests : l'orchestrateur seul, puis l'app entière dans un navigateur au format téléphone |
+
 ## Conception du moteur
 
 | Document | Contenu |
@@ -20,4 +26,6 @@ Le cœur de l'app est un **moteur de programmation** : il génère et ajuste le 
 
 ## État
 
-Phase de conception : la logique du moteur est spécifiée (v0.6). Un moteur de référence en JavaScript code toutes ses règles, les vérifie par des tests, un audit de toutes les combinaisons de plans et des simulations d'athlètes virtuels, et génère les documents. L'app mobile n'est pas encore implémentée, et le moteur n'a pas encore été confronté à des données réelles.
+La logique du moteur est spécifiée (v0.6). Un moteur de référence en JavaScript code toutes ses règles, les vérifie par des tests, un audit de toutes les combinaisons de plans et des simulations d'athlètes virtuels, et génère les documents.
+
+L'app mobile est écrite au-dessus de ce moteur (`app/`) et vérifiée de bout en bout dans un navigateur au format téléphone. Il reste à la mettre en ligne (un hébergement statique en HTTPS suffit) et à confronter le moteur à des données réelles : l'app exporte le journal d'entraînement que `calibrate.js` sait rejouer.

@@ -1,8 +1,9 @@
 // Service worker de la version installable (PWA) : l'app s'ouvre sans réseau, en salle comme au sous-sol.
 // Les fichiers de l'app sont mis en cache d'un bloc, sous un nom de version : une mise à jour remplace tout le lot d'un
-// coup (jamais un mélange d'ancien et de nouveau code). À CHAQUE MISE EN LIGNE, changer VERSION ci-dessous.
+// coup (jamais un mélange d'ancien et de nouveau code). VERSION est l'empreinte des fichiers : elle se recalcule avec
+// `node app/test/pack.js --write`, et les tests échouent si elle n'est plus à jour.
 // La version publiée comme artefact claude.ai n'utilise pas ce fichier.
-const VERSION = '2026-12-05.1';
+const VERSION = '41d532e3ae07';
 const SHELL = 'coach-pl-' + VERSION;
 const FONTS = 'coach-pl-fonts';
 const FILES = [

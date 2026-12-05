@@ -141,6 +141,8 @@
   function closeSheet() { if (sheetEl) { sheetEl.remove(); sheetEl = null; } }
   function openSheet(build) {
     closeSheet();
+    const old = document.querySelector('.toast');
+    if (old) old.remove();
     const box = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', tabindex: '-1' });
     add(box, build());
     sheetEl = h('div', { class: 'sheet-back', onclick: function (e) { if (e.target === sheetEl) closeSheet(); } }, box);
@@ -463,10 +465,12 @@
     if (ev.type === 'cycle') {
       return [h('h3', null, 'Bilan du cycle ' + ev.cycle),
         h('p', { class: 'note' }, ev.first ? 'Premier bilan : il sert de point de départ, sans juger ta vitesse de progression.' : ev.loadingWeeks + ' semaines de charge, en ' + PHASE[ev.phase].toLowerCase() + '.'),
-        h('dl', { class: 'kv' }, LIFTS.map(function (l) {
+        h('div', { class: 'cy' }, LIFTS.map(function (l) {
           const x = ev.lifts[l];
-          return [h('dt', null, LIFT[l] + ' · ' + DECISION[x.decision] + (x.m1 !== x.m0 ? ' · vitesse ×' + nf(x.m1, 2) : '')),
-            h('dd', null, nf(x.E0, 1) + ' → ' + nf(x.E1, 1) + ' (' + signed(x.dE * 100, 1) + ' %)')];
+          return h('div', null,
+            h('div', { class: 'row' }, h('b', { class: 'grow' }, LIFT[l]), h('span', { class: 'num' }, nf(x.E0, 1) + ' → ' + nf(x.E1, 1)),
+              h('span', { class: 'delta ' + (x.dE > 0.0005 ? 'up' : x.dE < -0.0005 ? 'down' : '') }, signed(x.dE * 100, 1) + ' %')),
+            h('p', { class: 'small muted' }, cap(DECISION[x.decision]) + (x.m1 !== x.m0 ? ' · vitesse de progression ×' + nf(x.m1, 2) : '')));
         })),
         ev.changes.length ? h('p', null, 'Nouvelle variante : ' + ev.changes.map(function (c) { return P.EXERCISES[c.from].name + ' → ' + P.EXERCISES[c.to].name; }).join(' ; ') + '.') : h('p', { class: 'small muted' }, 'Pas de changement de variante ce cycle.'),
         ev.priority && ev.priority.lift ? h('p', { class: 'small' }, 'Lift prioritaire : ' + LIFT[ev.priority.lift].toLowerCase() + (ev.priority.why && ev.priority.why.length ? ' (' + whyText(ev.priority.why) + ')' : '') + '.') : null,
@@ -488,7 +492,8 @@
   }
   function todayPage() {
     const doc = app.doc, ov = C.overview(doc, app.today), out = [];
-    out.push(h('div', null, h('p', { class: 'eyebrow' }, cap(dLong(app.today))), h('h2', null, ov.started ? ov.weekName : 'Bientôt')));
+    const nm = ov.started ? ov.weekName.split(' · ') : ['Bientôt'];
+    out.push(h('div', { id: 'today-head' }, h('p', { class: 'eyebrow' }, cap(dLong(app.today))), h('h2', null, nm[0]), nm.length > 1 ? h('p', { class: 'h-sub' }, nm.slice(1).join(' · ')) : null));
 
     // Bilans et messages non lus
     if (doc.pending && doc.pending.push) {
@@ -867,7 +872,7 @@
             h('button', { class: 'btn sm grow', id: id + '-detail-ok', onclick: function () { app.tmp.accDetail = null; act({ t: 'acc', accId: a.accId, res: 'reps', reps: reps }, true); } }, 'Valider ces reps'),
             h('button', { class: 'btn sm ghost', id: id + '-detail-cancel', onclick: function () { app.tmp.accDetail = null; render(); } }, 'Annuler')));
         } else kids.push(h('div', { class: 'row' },
-          h('button', { class: 'btn sm grow', id: id + '-ok', onclick: function () { act({ t: 'acc', accId: a.accId, res: 'done' }, true); } }, '✓ Fait comme prévu'),
+          h('button', { class: 'btn sm grow', id: id + '-ok', onclick: function () { act({ t: 'acc', accId: a.accId, res: 'done' }, true); } }, '✓ Fait'),
           h('button', { class: 'btn sm ghost', id: id + '-detail', onclick: function () { app.tmp.accDetail = a.accId; render(); } }, 'Autres reps'),
           h('button', { class: 'btn sm ghost', id: id + '-skip', 'aria-label': a.name + ' : pas fait', onclick: function () { act({ t: 'acc', accId: a.accId, res: 'skip' }); } }, '✗')));
       } else {
@@ -972,14 +977,14 @@
     const kids = [];
     rec.sets.forEach(function (x) {
       const name = P.EXERCISES[x.exId] ? P.EXERCISES[x.exId].name : LIFT[x.exId] || x.exId;
-      let right = '', left = name;
-      if (x.kind === 'top' || x.kind === 'single') { left = name; right = '1 × ' + x.reps + ' · ' + kg(x.load) + ' kg · ' + ({ as_planned: 'comme prévu', easier: 'plus facile', harder: 'plus dur', failed: 'raté' }[x.status]); }
+      let right = '', left = name, sub = '';
+      if (x.kind === 'top' || x.kind === 'single') { right = '1 × ' + x.reps + ' · ' + kg(x.load) + ' kg'; sub = { as_planned: 'comme prévu', easier: 'plus facile que prévu', harder: 'plus dur que prévu', failed: 'raté' }[x.status] || ''; }
       else if (x.kind === 'backoff') { left = '↳ back-offs'; right = (x.sets ? x.sets.length : x.done != null ? x.done : x.n) + ' × ' + x.reps + ' · ' + kg(x.load) + ' kg'; }
       else if (x.kind === 'mock' || x.kind === 'meet') { right = x.attempts.map(function (a) { return kg(a.load) + (a.made ? '' : ' ✗'); }).join(' · ') + ' kg'; }
       else if (x.kind === 'opener') { right = 'ouverture ' + kg(x.load) + ' kg' + (x.made ? '' : ' ✗'); }
       else if (x.kind === 'skipped') { right = 'non fait'; }
       else { right = (x.done != null ? x.done : x.n) + ' × ' + x.reps + ' · ' + kg(x.load) + ' kg'; }
-      kids.push(h('div', null, h('span', null, left), h('span', { class: 'num' }, right)));
+      kids.push(h('div', null, h('span', null, left, sub ? h('small', null, sub) : null), h('span', { class: 'num' }, right)));
     });
     (rec.acc || []).forEach(function (a) { kids.push(h('div', null, h('span', { class: 'muted' }, P.ACCESSORIES[a.accId].name), h('span', { class: 'num muted' }, a.sets + ' × ' + (a.reps ? a.reps.join(', ') : a.target) + (a.load != null ? ' · ' + kg(a.load) : '')))); });
     if (!kids.length) kids.push(h('div', null, h('span', { class: 'muted' }, 'Aucune série validée.')));
@@ -1032,12 +1037,14 @@
     const first = Math.max(0, doc.w - (showPast ? 9999 : 1));
     if (first > 0 || showPast) out.push(h('button', { class: 'btn quiet', id: 'plan-past', onclick: function () { app.tmp.planPast = !showPast; render(); } }, showPast ? 'Masquer les semaines passées' : 'Voir les semaines passées'));
     const open = app.tmp.planOpen === undefined ? doc.w : app.tmp.planOpen;
+    const phaseNow = C.phaseOf(doc, doc.w);
     out.push(h('div', { class: 'weeks' }, rows.slice(first).map(function (r) {
-      const isOpen = open === r.w;
+      const isOpen = open === r.w, nm = r.name.split(' · ');
+      const sub = nm.slice(1).concat(r.current ? ['cette semaine'] : [], r.phase !== phaseNow ? [PHASE[r.phase].toLowerCase()] : [], r.cal ? ['calendrier'] : []).join(' · ');
       return h('div', { class: 'wk' + (r.past ? ' past' : '') + (r.current ? ' current' : ''), id: 'wk-' + r.w },
         h('button', { type: 'button', id: 'wk-btn-' + r.w, 'aria-expanded': String(isOpen), onclick: function () { app.tmp.planOpen = isOpen ? null : r.w; render(); } },
           h('span', { class: 'color ' + r.cls }), h('span', { class: 'n' }, 'S' + (r.w + 1), h('small', null, dShort(r.monday))),
-          h('span', { class: 'name' }, r.name, h('small', null, (r.current ? 'cette semaine · ' : '') + PHASE[r.phase].toLowerCase() + (r.cal ? ' · calendrier' : ''))),
+          h('span', { class: 'name' }, nm[0], sub ? h('small', null, sub) : null),
           h('span', { class: 'tag ' + r.cls }, r.short)),
         isOpen ? h('div', { class: 'body' }, weekBody(r)) : null);
     })));
@@ -1262,6 +1269,11 @@
 
     // Données
     const info = Store.info();
+    const installed = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+    if (!Store.hosted() && !installed) {
+      out.push(h('p', { class: 'sec' }, 'Installation'));
+      out.push(h('div', { class: 'card', id: 'install-card' }, h('p', { class: 'small' }, 'Pour l\'ouvrir comme une app : dans le menu de ton navigateur, choisis « Ajouter à l\'écran d\'accueil » (sur iPhone : le bouton Partager de Safari). Elle s\'ouvre ensuite en plein écran, même sans réseau.')));
+    }
     out.push(h('p', { class: 'sec' }, 'Données'));
     out.push(h('div', { class: 'card', id: 'data-card' },
       h('p', { class: 'small' }, info.mode === 'cloud' ? (info.state === 'error' ? 'Enregistré sur cet appareil. La copie dans ton compte Claude n\'a pas pu être mise à jour pour l\'instant.' : 'Enregistré sur cet appareil et dans ton compte Claude : tu retrouves tout sur tes autres appareils.') : 'Enregistré sur cet appareil. Fais une sauvegarde de temps en temps.'),

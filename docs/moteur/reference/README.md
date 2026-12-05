@@ -1,6 +1,6 @@
 # Moteur de référence
 
-Implémentation JavaScript des règles de la [spécification v0.6](../specification.md). Ce sont des fonctions pures, sans dépendance, utilisables dans Node comme dans un navigateur (`window.PLEngine`). Ce code sert à vérifier les règles et à produire les documents : ce n'est pas encore le code de l'app.
+Implémentation JavaScript des règles de la [spécification v0.6](../specification.md). Ce sont des fonctions pures, sans dépendance, utilisables dans Node comme dans un navigateur (`window.PLEngine`). Ce code sert à vérifier les règles et à produire les documents. C'est aussi le moteur de l'[app](../../../app/README.md), qui en embarque une copie exacte (`app/js/engine.js`).
 
 | Fichier | Rôle | Commande |
 |---|---|---|
@@ -18,4 +18,4 @@ Implémentation JavaScript des règles de la [spécification v0.6](../specificat
 
 **Tout ce que la spécification décrit est codé** (voir l'en-tête de `engine.js`). Depuis la v0.5 (lots 1 à 7 de la v0.6) : poids et phases, calendrier, séance du jour (check-in, série témoin, douleur, technique dégradée), décision hebdomadaire et deload réactif, cas limites du §14, échauffements (INV-03), buffer de fatigue appris, ressenti sur les séries droites, courbe reps-% (option), double progression du renforcement, incrément par lift, VBT (option), rotation des variantes filtrée par le matériel, points faibles et « où ça a coincé ? », lift prioritaire détecté (ratio, progression, percentile), mock meet, essais en direct, contrôle de l'ouverture, échauffement du jour J, compétition d'entraînement, test de max, réponse à l'affûtage apprise (option), e1RM ± incertitude par filtre de Kalman (mode auto, adopté sur simulation), fiabilité du RPE (option), versionnage des règles, journal d'entraînement et `calibrate.js`. Le lot 8 a mis la spécification, les documents et le simulateur à jour. L'[audit v0.6](../audit-v06.md) dit ce qui a changé, ce que les simulations ont décidé et ce qui reste ; l'[audit v0.5](../audit-v05.md#6-ce-qui-reste) détaillait ce qui restait à la v0.5.
 
-**Pour l'app mobile** : ce code tourne tel quel en JavaScript, par exemple dans une app React Native. Sur une autre plateforme, les tests donnent les valeurs attendues.
+**L'app mobile** ([`app/`](../../../app/README.md)) fait tourner ce code tel quel. Après toute modification de `engine.js`, recopier le fichier dans `app/js/engine.js` (les tests de l'app échouent si les deux diffèrent), puis lancer `node app/test/pack.js --write` et `node app/test/coach.test.js`. Sur une autre plateforme, les tests donnent les valeurs attendues.

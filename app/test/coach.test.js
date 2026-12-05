@@ -584,5 +584,24 @@ section('C17 profil : template, incréments, matériel', function () {
   eq('C17 document inconnu refusé', [C.load(null), C.load({ schema: 99 })], [null, null]);
 });
 
+// ---------- C18. Version installable : le cache hors ligne contient tous les fichiers de l'app, sous une version à jour
+section('C18', function () {
+  const pack = require('./pack.js');
+  const src = pack.swSource(), files = pack.swFiles(src);
+  eq('C18 le cache hors ligne contient tous les fichiers de l\'app', files.filter(function (f) { return f !== './'; }).sort(), pack.appFiles());
+  eq('C18 version du cache à jour (sinon : node app/test/pack.js --write)', pack.swVersion(src), pack.fingerprint(files));
+  // Les deux pages (installable, artefact) chargent les mêmes fichiers, qui existent
+  const refs = function (name) {
+    const out = [];
+    fs.readFileSync(path.join(pack.APP, name), 'utf8').replace(/(?:src|href)="([^"]+)"/g, function (m, u) { if (!/^https?:/.test(u)) out.push(u); return m; });
+    return out;
+  };
+  const idx = refs('index.html');
+  eq('C18 fichiers de index.html présents', idx.filter(function (u) { return !fs.existsSync(path.join(pack.APP, u)); }), []);
+  eq('C18 l\'artefact charge les mêmes styles et scripts', refs('artifact.html'), idx.filter(function (u) { return /\.(js|css)$/.test(u); }));
+  const man = JSON.parse(fs.readFileSync(path.join(pack.APP, 'manifest.webmanifest'), 'utf8'));
+  eq('C18 icônes du manifeste présentes', man.icons.filter(function (i) { return !fs.existsSync(path.join(pack.APP, i.src)); }), []);
+});
+
 console.log((failed ? 'ÉCHECS : ' + failed + ' · ' : '') + passed + ' vérifications réussies');
 process.exit(failed ? 1 : 0);

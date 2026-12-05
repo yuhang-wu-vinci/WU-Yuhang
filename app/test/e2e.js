@@ -227,7 +227,8 @@ async function finishSession(page) {
     has('A2 séance du jour affichée', await text(page, '#focus-session'), 'SÉANCE DU JOUR');
     has('A2 premier exercice et sa charge', await text(page, '#focus-session'), refV.items[0].name);
     has('A2 charge du premier top set', await text(page, '#focus-session'), fr(refV.items[0].top.line.load) + ' kg');
-    has('A2 semaine affichée', t.toLowerCase(), 'accumulation · semaine 1 sur 3');
+    has('A2 bloc affiché', await text(page, '#today-head'), 'accumulation');
+    has('A2 semaine affichée', await text(page, '#today-head'), 'semaine 1 sur 3');
     has('A2 max estimés', await text(page, '#e1rm-card'), '170,0');
 
     // ---- A3. Séance du lundi : tout « comme prévu »
