@@ -33,6 +33,12 @@ function serve() {
   return new Promise(function (resolve) {
     const srv = http.createServer(function (req, res) {
       let p = decodeURIComponent(req.url.split('?')[0]);
+      if (p === '/artefact') {
+        // La page de l'artefact, enveloppée dans un document comme à la publication
+        res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' });
+        res.end('<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body>' + fs.readFileSync(path.join(ROOT, 'artifact.html'), 'utf8') + '</body></html>');
+        return;
+      }
       if (p.charAt(p.length - 1) === '/') p += 'index.html';
       const file = path.join(ROOT, path.normalize(p));
       if (file.indexOf(ROOT) !== 0 || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('absent'); return; }
@@ -639,6 +645,165 @@ async function finishSession(page) {
     ok('D l\'app s\'ouvre sans réseau', (await pd.$('#onb-squat')) !== null);
     ok('D aucune erreur hors ligne', errD.length === 0, errD);
     await ctxD.close();
+
+    // =================================================================================================
+    // E. Version artefact : la copie dans le compte, sur deux téléphones
+    // =================================================================================================
+    // Le compte est tenu par le test ; chaque téléphone y accède par la même interface que dans un artefact
+    // (claude.use('db') et claude.use('user')), et son réseau peut être coupé.
+    const account = {}, net = { a: true, b: true };
+    const acc = function (k) { const j = account['data/users/u1/' + k]; return j ? JSON.parse(j) : null; };
+    const accLogs = function () { return Object.keys(account).filter(function (k) { return k.indexOf('/log-') > 0; }).length; };
+    const until = async function (label, fn) {
+      for (let i = 0; i < 100; i++) { if (fn()) return ok(label, true); await new Promise(function (r) { setTimeout(r, 100); }); }
+      return ok(label, false, 'toujours pas au bout de 10 s');
+    };
+    const hosted = async function (name) {
+      const c = await browser.newContext(phone);
+      await fonts(c);
+      await c.exposeFunction('__acc', function (op, p, body) {
+        if (!net[name]) return { error: 'unavailable' };
+        if (op === 'get') return { body: p in account ? account[p] : null };
+        if (op === 'list') return { docs: Object.keys(account).filter(function (k) { return k.indexOf(p + '/') === 0 && k.slice(p.length + 1).indexOf('/') < 0; }).sort().map(function (k) { return { id: k.split('/').pop(), body: account[k] }; }) };
+        if (op === 'set') account[p] = body; else delete account[p];
+        return {};
+      });
+      await c.addInitScript(function () {
+        const call = async function (op, p, body) { const r = await window.__acc(op, p, body == null ? null : JSON.stringify(body)); if (r.error) throw { code: r.error }; return r; };
+        const snap = function (id, body) { return { id: id, exists: body != null, data: function () { return body == null ? undefined : JSON.parse(body); } }; };
+        const db = { collection: function (col) {
+          return {
+            get: async function () { return { docs: (await call('list', col)).docs.map(function (d) { return snap(d.id, d.body); }) }; },
+            doc: function (id) {
+              const p = col + '/' + id;
+              return { get: async function () { return snap(id, (await call('get', p)).body); }, set: function (body) { return call('set', p, body); }, delete: function () { return call('delete', p); } };
+            },
+          };
+        } };
+        window.claude = { use: async function (n) { return n === 'db' ? db : n === 'user' ? { id: async function () { return 'u1'; } } : null; } };
+      });
+      const pg = await c.newPage();
+      watch(pg, errors);
+      return { ctx: c, page: pg };
+    };
+    // Le téléphone revient au premier plan, plus tard
+    const wake = async function (pg, iso, hhmm) { await setDate(pg, iso, hhmm); await pg.evaluate(function () { document.dispatchEvent(new Event('visibilitychange')); }); };
+    const toastOf = async function (pg, part) { await pg.waitForFunction(function (x) { const el = document.querySelector('.toast'); return !!el && el.textContent.indexOf(x) >= 0; }, part, { timeout: 8000 }).catch(function () {}); const el = await pg.$('.toast'); return el ? el.innerText() : ''; };
+    const d6 = C.create(profile());
+    playUntil(d6, '2026-12-07', '2026-12-16');
+    C.advance(d6, '2026-12-16');
+    const n6 = d6.log.length;
+
+    // ---- E1. Premier téléphone : sa copie part dans le compte
+    const A = await hosted('a');
+    await setDate(A.page, '2026-12-16');
+    await A.page.goto(web.url + 'artefact');
+    await A.page.waitForSelector('#onboarding');
+    ok('E1 compte vide, téléphone vide : inscription proposée', Object.keys(account).length === 0);
+    await inject(A.page, d6);
+    await reopen(A.page, '2026-12-16');
+    await until('E1 la copie du téléphone est dans le compte', function () { return !!acc('state') && acc('state').n === n6 && !!acc('log-0'); });
+    await tab(A.page, 'profil');
+    t = await layout(A.page, 'E profil version artefact');
+    has('E1 Profil : enregistré dans le compte', t, 'dans ton compte Claude');
+    ok('E1 pas de carte Installation dans un artefact', (await A.page.$('#install-card')) === null);
+
+    // ---- E2. Deuxième téléphone : il retrouve tout
+    const B = await hosted('b');
+    await setDate(B.page, '2026-12-16');
+    await B.page.goto(web.url + 'artefact');
+    await B.page.waitForSelector('#page-aujourdhui');
+    has('E2 message', await toastOf(B.page, 'retrouvées'), 'Données retrouvées dans ton compte');
+    ok('E2 le deuxième téléphone a tout le journal', (await stored(B.page)).log.length === n6);
+    await layout(B.page, 'E aujourdhui deuxieme telephone');
+
+    // ---- E3. Séance faite sur le deuxième téléphone : elle arrive dans le compte, puis sur le premier
+    await B.page.click('#start-session');
+    if (await B.page.$('#late-skip')) await B.page.click('#late-skip');
+    await B.page.waitForSelector('#page-seance');
+    await doSession(B.page);
+    await finishSession(B.page);
+    await until('E3 la séance est dans le compte', function () { return acc('state').n === n6 + 1; });
+    await wake(A.page, '2026-12-16', '18:05');
+    has('E3 message sur le premier téléphone', await toastOf(A.page, 'autre appareil'), 'Mis à jour depuis ton autre appareil');
+    ok('E3 le premier téléphone a la séance', (await stored(A.page)).log.length === n6 + 1);
+    await tab(A.page, 'aujourdhui');
+    ok('E3 séance du jour affichée comme faite', (await A.page.waitForSelector('#done-today', { timeout: 5000 }).catch(function () { return null; })) !== null);
+
+    // ---- E4. Le lendemain, sans réseau : séance sur le premier téléphone, pesée sur le second entre-temps
+    await wake(A.page, '2026-12-17');
+    await wake(B.page, '2026-12-17');
+    await A.page.waitForSelector('#start-session');
+    net.a = false;
+    await A.page.click('#start-session');
+    if (await A.page.$('#late-skip')) await A.page.click('#late-skip');
+    await A.page.waitForSelector('#page-seance');
+    await doSession(A.page);
+    await finishSession(A.page);
+    ok('E4 séance enregistrée sur le téléphone sans réseau', (await stored(A.page)).log.length === n6 + 2 && acc('state').n === n6 + 1);
+    await tab(A.page, 'profil');
+    await A.page.waitForFunction(function () { return document.getElementById('data-card').textContent.indexOf('pas pu être mise à jour') >= 0; }, null, { timeout: 8000 }).catch(function () {});
+    has('E4 Profil : la copie du compte attend', await text(A.page, '#data-card'), 'n\'a pas pu être mise à jour');
+    await layout(A.page, 'E profil sans reseau');
+    await tab(B.page, 'aujourdhui');
+    await B.page.locator('#weigh-input').fill('81,9');
+    await B.page.locator('#weigh-input').blur();
+    await until('E4 la pesée du second téléphone est dans le compte', function () { return JSON.parse(acc('state').json).weighIns.some(function (w) { return w.kg === 81.9; }); });
+    net.a = true;
+    await wake(A.page, '2026-12-17', '18:10');
+    await until('E4 réseau revenu : la séance faite sans réseau est dans le compte', function () { return acc('state').n === n6 + 2; });
+    ok('E4 le premier téléphone a gardé sa séance', (await stored(A.page)).log.length === n6 + 2);
+    await A.page.waitForFunction(function () { return document.getElementById('data-card').textContent.indexOf('dans ton compte Claude :') >= 0; }, null, { timeout: 8000 }).catch(function () {});
+    has('E4 Profil : de nouveau à jour', await text(A.page, '#data-card'), 'et dans ton compte Claude');
+    await wake(B.page, '2026-12-17', '18:10');
+    has('E4 message sur le second téléphone', await toastOf(B.page, 'autre appareil'), 'Mis à jour depuis ton autre appareil');
+    ok('E4 le second téléphone a la séance', (await stored(B.page)).log.length === n6 + 2);
+    await B.page.waitForSelector('#done-today');
+    await layout(B.page, 'E aujourdhui apres synchronisation');
+
+    // ---- E5. Tout effacer sur un téléphone : effacé dans le compte et sur l'autre
+    await tab(B.page, 'profil');
+    await B.page.click('#reset-all');
+    has('E5 la feuille prévient pour le compte', await text(B.page, '.sheet'), 'et de ton compte');
+    await B.page.click('#sheet-yes');
+    await B.page.waitForSelector('#onboarding');
+    await until('E5 compte vidé', function () { return acc('state').json === '' && accLogs() === 0; });
+    await wake(A.page, '2026-12-17', '18:20');
+    has('E5 message sur l\'autre téléphone', await toastOf(A.page, 'effacées'), 'Données effacées depuis un autre appareil');
+    ok('E5 l\'autre téléphone revient à l\'inscription', (await A.page.waitForSelector('#onboarding', { timeout: 5000 }).catch(function () { return null; })) !== null && (await stored(A.page)) === null);
+    await A.ctx.close();
+    await B.ctx.close();
+
+    // =================================================================================================
+    // F. Deux onglets sur le même téléphone
+    // =================================================================================================
+    const ctxF = await browser.newContext(phone);
+    await fonts(ctxF);
+    const f1 = await ctxF.newPage();
+    watch(f1, errors);
+    await setDate(f1, '2026-12-16');
+    await f1.goto(web.url);
+    await inject(f1, d6);
+    await reopen(f1, '2026-12-16');
+    const f2 = await ctxF.newPage();
+    watch(f2, errors);
+    await setDate(f2, '2026-12-16');
+    await f2.goto(web.url);
+    await f2.waitForSelector('#page-aujourdhui');
+    await f2.locator('#weigh-input').fill('81,7');
+    await f2.locator('#weigh-input').blur();
+    has('F message dans l\'onglet resté ouvert', await toastOf(f1, 'onglet'), 'Mis à jour depuis un autre onglet');
+    ok('F l\'onglet resté ouvert a la pesée', await f1.evaluate(function () { return window.PLApp.app.doc.weighIns.some(function (w) { return w.kg === 81.7; }); }));
+    await f1.click('#start-session');
+    if (await f1.$('#late-skip')) await f1.click('#late-skip');
+    await f1.waitForSelector('#page-seance');
+    await doSession(f1);
+    await finishSession(f1);
+    doc = await stored(f1);
+    ok('F la séance faite ensuite garde la pesée de l\'autre onglet', doc.log.length === n6 + 1 && doc.weighIns.some(function (w) { return w.kg === 81.7; }));
+    await f2.waitForSelector('#done-today', { timeout: 5000 }).catch(function () {});
+    ok('F et l\'autre onglet voit la séance faite', (await f2.$('#done-today')) !== null);
+    await ctxF.close();
 
     ok('aucune erreur dans la console', errors.length === 0, errors.slice(0, 8));
   } catch (e) {

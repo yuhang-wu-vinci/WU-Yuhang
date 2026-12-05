@@ -98,14 +98,15 @@
   const ROUTES = ['aujourdhui', 'seance', 'programme', 'progression', 'historique', 'profil'];
   const app = { doc: null, today: todayISO(), route: 'aujourdhui', day: null, open: {}, tmp: {}, waiting: false, last: null, onb: null, sync: null };
 
-  function save() { if (app.doc) Store.save(app.doc); }
+  // auto : enregistrement que l'app fait d'elle-même (changement de semaine), pas une saisie de l'athlète
+  function save(auto) { if (app.doc) Store.save(app.doc, auto === true); }
   // Toute action de l'athlète : on modifie le document, on enregistre, on redessine
   function commit(fn) { const r = fn(); save(); render(); return r; }
   function tick() {
     app.today = todayISO();
     if (!app.doc) return;
     const r = C.advance(app.doc, app.today);
-    if (r.closed || r.shifted) { save(); app.open = {}; }
+    if (r.closed || r.shifted) { save(true); app.open = {}; }
   }
   // Navigation : la page change tout de suite ; l'adresse (#page) suit, pour le bouton Retour du téléphone
   let skipHash = false;
@@ -1276,14 +1277,15 @@
     }
     out.push(h('p', { class: 'sec' }, 'Données'));
     out.push(h('div', { class: 'card', id: 'data-card' },
-      h('p', { class: 'small' }, info.mode === 'cloud' ? (info.state === 'error' ? 'Enregistré sur cet appareil. La copie dans ton compte Claude n\'a pas pu être mise à jour pour l\'instant.' : 'Enregistré sur cet appareil et dans ton compte Claude : tu retrouves tout sur tes autres appareils.') : 'Enregistré sur cet appareil. Fais une sauvegarde de temps en temps.'),
+      h('p', { class: 'small' }, info.mode === 'cloud' ? (info.state === 'error' ? 'Enregistré sur cet appareil. La copie dans ton compte Claude n\'a pas pu être mise à jour pour l\'instant : elle le sera au prochain enregistrement.' : 'Enregistré sur cet appareil et dans ton compte Claude : tu retrouves tout sur tes autres appareils.')
+        : (Store.hosted() && info.error ? 'Enregistré sur cet appareil seulement : la copie dans ton compte n\'est pas disponible ici. ' : 'Enregistré sur cet appareil. ') + 'Fais une sauvegarde de temps en temps.'),
       h('div', { class: 'stack' },
         h('button', { class: 'btn block ghost', id: 'export-backup', onclick: function () { exportFile('coach-powerlifting-sauvegarde.json', { format: 'coach-powerlifting-sauvegarde', version: 1, savedAt: app.today, doc: doc }); } }, 'Exporter une sauvegarde'),
         h('button', { class: 'btn block ghost', id: 'export-journal', onclick: function () { exportFile('journal-entrainement.json', C.exportJournal(doc)); } }, 'Exporter le journal d\'entraînement'),
         h('button', { class: 'btn block ghost', id: 'import-backup', onclick: importSheet }, 'Importer une sauvegarde'),
         h('button', { class: 'btn block danger', id: 'reset-all', onclick: function () {
           confirmSheet({ title: 'Tout effacer ?', text: 'Ton programme, tes séances et tes max seront supprimés de cet appareil' + (info.mode === 'cloud' ? ' et de ton compte' : '') + '. Exporte une sauvegarde avant si tu veux les garder.', yesLabel: 'Tout effacer', noLabel: 'Annuler', danger: true,
-            yes: function () { Store.reset().then(function () { app.doc = null; app.onb = null; app.tmp = {}; app.open = {}; render(); }); } });
+            yes: function () { Store.reset().catch(function () {}); app.doc = null; app.onb = null; app.day = null; app.tmp = {}; app.open = {}; render(); } });
         } }, 'Tout effacer et recommencer'))));
     const errs = C.validate(doc).errors.length;
     out.push(h('p', { class: 'small muted center' }, 'Moteur de programmation v' + P.CONFIG_VERSION + ' · ' + (errs ? errs + ' règle(s) du plan à vérifier' : 'plan vérifié : les 12 règles de sécurité sont respectées')));
@@ -1302,11 +1304,27 @@
     app.waiting = !app.doc && Store.hosted();
     render();
     Store.onInfo(function () { if (app.route === 'profil' && !sheetEl) render(); });
-    Store.sync().then(function (r) {
+    // Le document a été remplacé par une copie plus récente : celle du compte (autre appareil) ou celle d'un autre onglet
+    Store.onReplace(function (r) {
+      const had = !!app.doc, tab = r.from === 'tab';
+      if (r.doc) {
+        const d = C.load(r.doc);
+        if (!d) return;
+        app.doc = d; app.onb = null; app.tmp = {}; app.open = {};
+        closeSheet(); tick();
+        toast(tab ? 'Mis à jour depuis un autre onglet.' : had ? 'Mis à jour depuis ton autre appareil.' : 'Données retrouvées dans ton compte.');
+      } else if (had) {
+        app.doc = null; app.onb = null; app.day = null; app.tmp = {}; app.open = {};
+        closeSheet();
+        toast(tab ? 'Données effacées depuis un autre onglet.' : 'Données effacées depuis un autre appareil.');
+      } else return;
       app.waiting = false;
-      if (r && r.doc) { const d = C.load(r.doc); if (d) { app.doc = d; tick(); toast('Données retrouvées dans ton compte.'); } }
       render();
-    }).catch(function () { app.waiting = false; render(); });
+    });
+    const shown = function () { if (app.waiting) { app.waiting = false; render(); } };
+    Store.sync().then(shown, shown);
+    // Le compte ne répond pas : on n'attend pas plus de quelques secondes pour afficher l'app
+    setTimeout(shown, 5000);
     window.addEventListener('hashchange', function () { if (skipHash) { skipHash = false; return; } closeSheet(); fromHash(); render(); });
     document.addEventListener('click', mark, true);
     document.addEventListener('change', mark, true);
@@ -1317,6 +1335,8 @@
       tick();
       if (app.today !== before || (app.doc && app.doc.w !== w)) render();
       if (app.route === 'seance') keepAwake(true);
+      // Un autre appareil, ou un autre onglet, a peut-être enregistré entre-temps
+      Store.wake().catch(function () {});
     });
     setInterval(function () { const before = app.today; if (todayISO() !== before) { tick(); if (!sheetEl) render(); } }, 60000);
     if ('serviceWorker' in navigator && !Store.hosted() && location.protocol === 'https:') {

@@ -8,7 +8,7 @@ Le cœur de l'app est un **moteur de programmation** : il génère et ajuste le 
 
 | Document | Contenu |
 |---|---|
-| [Coach Powerlifting](app/README.md) | L'app mobile (`app/`) : inscription, aujourd'hui, séance, programme, progression, historique et profil. Elle s'installe sur l'écran d'accueil et marche sans réseau. Elle fait tourner le moteur tel quel, par un orchestrateur qui enchaîne ses fonctions dans le temps réel (séance du jour, série validée, fin de semaine, fin de cycle, compétition). Avec ses tests : l'orchestrateur seul, puis l'app entière dans un navigateur au format téléphone |
+| [Coach Powerlifting](app/README.md) | L'app mobile (`app/`) : inscription, aujourd'hui, séance, programme, progression, historique et profil. Elle s'installe sur l'écran d'accueil et marche sans réseau. Elle fait tourner le moteur tel quel, par un orchestrateur qui enchaîne ses fonctions dans le temps réel (séance du jour, série validée, fin de semaine, fin de cycle, compétition). Avec ses tests : l'orchestrateur seul, la sauvegarde entre plusieurs appareils, puis l'app entière dans un navigateur au format téléphone |
 
 ## Conception du moteur
 
