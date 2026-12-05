@@ -89,7 +89,7 @@ const w = (s = '') => L.push(s);
 // ---------- En-tête
 w('# Tous les cycles, selon ta phase nutritionnelle');
 w();
-w('> Généré par [`reference/gen-cycles.js`](./reference/gen-cycles.js) avec le [moteur de référence](./reference/README.md) (spécification v0.6). Pour le mettre à jour : `node gen-cycles.js`.');
+w('> Généré par [`reference/gen-cycles.js`](./reference/gen-cycles.js) avec le [moteur de référence](./reference/README.md) (spécification v0.7). Pour le mettre à jour : `node gen-cycles.js`.');
 w('>');
 w(`> **Hypothèses** : e1RM de départ S ${E0.squat} · B ${E0.bench} · D ${E0.deadlift} kg, niveau intermédiaire, template 5 jours (ta semaine), **deadlift prioritaire**, sauts de 2,5 kg. Chaque top set est supposé validé « comme prévu » : le moteur ajoute alors seulement la progression prévue à chaque semaine de charge (+${num(100 * P.DRIFT[LEVEL].deficit, 1)} % en sèche, +${num(100 * P.DRIFT[LEVEL].maintenance, 1)} % au maintien, +${num(100 * P.DRIFT[LEVEL].surplus, 2)} % en surplus). En vrai, les charges suivent tes validations, séance après séance (§10, §11).`);
 w();
@@ -331,6 +331,23 @@ PHASES.forEach((ph) => {
   w(`**Tentatives prévues** (calculées en direct le jour J, §13.3) : ${P.LIFTS.map((l) => `${LIFT[l]} ${num(att[l].opener)} / ${num(att[l].second)} / ${num(att[l].third)}`).join(' · ')} · total visé ${num(P.LIFTS.reduce((a, l) => a + att[l].third, 0))} kg.${ph === 'deficit' ? ' En sèche, pas de bonus d\'affûtage : ouverture à 90 % de l\'e1RM.' : ' Hors sèche, le moteur compte +1 % d\'affûtage : ouverture à 91 %.'}`);
   w();
 });
+// Après la compétition (§13.6, v0.7) : semaine de transition, puis le cycle off-season
+{
+  w('### Après la compétition');
+  w();
+  w('Le cycle off-season qui suit une compétition, ou un test de max, commence par une **semaine de transition** au format deload (§13.6 de la spécification, v0.7) : 2 séries par créneau, sans top set, à 80 % de l\'e1RM au plus, avec le renforcement d\'un deload. L\'accumulation reprend la semaine d\'après.');
+  w();
+  w('| Phase | Cycle après la compétition | Samedi de la transition |');
+  w('|---|---|---|');
+  PHASES.forEach((ph) => {
+    const next = P.buildPlan({ goal: 'offseason', phase: ph, level: LEVEL, afterMeet: true });
+    const sam = P.weekSessions({ plan: next, w: 0, tpl: TPL, phase: ph, E: E0, mods: MODS, opt: OPT }).find((s) => s.day === 'Sam');
+    w(`| ${PH[ph]} | T · ${shape(next.slice(1))} (${next.length} sem.) | ${sam.items.map((it) => `${P.EXERCISES[it.exId].name} ${cell(it)}`).join(' ; ')} |`);
+  });
+  w();
+  w('T : semaine de transition. Les charges sont calculées ici sur les e1RM de départ ; dans l\'app, elles partent des e1RM recalés par le résultat de la compétition.');
+  w();
+}
 w('---');
 w();
 sec++;

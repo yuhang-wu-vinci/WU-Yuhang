@@ -1,6 +1,6 @@
 # Blocs et templates prêts à l'emploi (exemple : S 170 / B 115 / D 175)
 
-> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.6), sans retouche à la main. Les mêmes blocs, assemblés en cycles complets avec ton lift prioritaire, sont dans [cycles.md](./cycles.md).
+> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.7), sans retouche à la main. Les mêmes blocs, assemblés en cycles complets avec ton lift prioritaire, sont dans [cycles.md](./cycles.md).
 >
 > **Hypothèses** : e1RM squat 170, bench 115, deadlift 175 · phase **maintien** (les différences en déficit et en surplus sont au §6) · niveau intermédiaire · disques de 1,25 kg, donc sauts de 2,5 kg · e1RM supposés constants pour la lisibilité (en vrai, ils bougent à chaque validation, §8).
 
@@ -346,7 +346,7 @@ La phase **module** le programme, elle ne le restructure pas : mêmes templates,
 
 ### Ce que fait l'athlète
 
-Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète tape **✓** quand c'est fait. Sur le top set, quatre boutons, sans choix présélectionné : **comme prévu**, **plus facile**, **plus dur**, **raté**. C'est un seul geste, et c'est lui qui permet au moteur de suivre et d'apprendre ta progression. Après « plus facile » ou « plus dur », l'app propose **« de combien ? »** (facultatif, v0.5) : 1, 2, 3 reps ou plus en réserve de plus, ou 1 de moins / à la limite. Sans réponse, l'écart compte pour 1. Plus l'écart est grand, plus l'e1RM se recale vite : c'est le levier principal quand c'est trop simple. On ne demande pas de RPE chiffré : estimer ses répétitions en réserve est plus fiable près de l'échec et sur les charges lourdes, donc sur le top set, pas sur les back-offs. Après 6 top sets de suite « comme prévu » sur un lift, l'app rappelle à quoi servent les autres boutons.
+L'app s'ouvre sur la séance du jour. Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète coche **✓** quand elle est faite : la coche vaut « faite au RPE prévu » et lance le chrono du repos prescrit (v0.7). Sur le top set, la coche veut dire **comme prévu** ; trois autres boutons, à un geste eux aussi, disent **plus facile**, **plus dur** ou **raté**. C'est ce retour qui permet au moteur de suivre et d'apprendre ta progression : la coche n'est juste que si la série était vraiment au RPE prévu. Après « plus facile » ou « plus dur », l'app propose **« de combien ? »** (facultatif, v0.5) : 1, 2, 3 reps ou plus en réserve de plus, ou 1 de moins / à la limite. Sans réponse, l'écart compte pour 1. Plus l'écart est grand, plus l'e1RM se recale vite : c'est le levier principal quand c'est trop simple. On ne demande pas de RPE chiffré : estimer ses répétitions en réserve est plus fiable près de l'échec et sur les charges lourdes, donc sur le top set, pas sur les back-offs. Après 6 top sets de suite « comme prévu » sur un lift, l'app rappelle à quoi servent les autres boutons.
 
 **Exemple** : squat du samedi, accumulation S1, top set 5 @ 7 à **132,5 kg**, puis 3 back-offs prévues à 125 kg.
 
@@ -366,12 +366,13 @@ Chaque série s'affiche avec sa charge, ses reps et son RPE prévu. L'athlète t
 |---|---|
 | Inscription | e1RM déduits de séries récentes (charge × reps @ RPE) ; template choisi selon les jours disponibles ; 2 semaines en mode calibration |
 | Chaque dimanche | e1RM prédit pour la semaine, puis génération : bloc, RPE, séries, charges |
-| Avant la séance | Échauffements générés, dont la série témoin (le palier à 90 %) ; check-in facultatif, une note de forme de 1 à 5 (« normal » par défaut) |
+| Avant la séance | Échauffements générés, dont la série témoin (le palier à 90 %) ; durée de la séance annoncée (v0.7) ; check-in facultatif, une note de forme de 1 à 5 (« normal » par défaut) |
+| Après chaque série | Chrono du repos prescrit : 5 min après un top set à RPE 8,5 au squat, 2 min en deload, 1 à 2 min en renforcement (v0.7) |
 | Après le top set | Back-offs recalculées depuis le top set validé |
-| Fin de séance | e1RM mis à jour, avec sa fourchette (v0.6) ; double progression du renforcement |
+| Fin de séance | e1RM mis à jour, avec sa fourchette (v0.6) ; double progression du renforcement ; rythme de l'athlète appris sur la durée réelle (v0.7) |
 | Fin de semaine | Signaux de fatigue analysés : RPE allégé, séries retirées ou deload réactif ; poids moyen et statut de la sèche (normale ou agressive) |
 | Fin de bloc | Deload repoussé d'une semaine si tout va bien (une fois par cycle, v0.5), ou avancé si la fatigue monte |
 | Fin de cycle | Bilan d'un single de contrôle au suivant : vitesse de progression apprise (pas au premier bilan), volume adaptatif (±1 série), rotation des variantes, point sur le poids. La phase (sèche, maintien, surplus) reste la décision de l'athlète : le moteur ne propose ni diet break ni changement de phase (v0.6) |
-| Compétition | Plan à rebours, mock meet, ouvertures vérifiées, 2e et 3e essais recalculés en direct, échauffement du jour J |
+| Compétition | Plan à rebours, mock meet, ouvertures vérifiées, 2e et 3e essais recalculés en direct, échauffement du jour J ; semaine de transition au format deload avant le cycle suivant (v0.7) |
 
 **Progression prévue.** Chaque semaine de charge, l'app prévoit une petite progression : **+0,2 % au maintien** pour un intermédiaire (+0,25 % en surplus, +0,1 % en sèche, 0 en déficit agressif). Les boutons « plus facile », « plus dur » et « raté » corrigent cette prévision chaque semaine, et le bilan de cycle apprend ta vraie vitesse, lift par lift (facteur de 0 à 2) : si tu progresses vite, tes charges montent plus vite. Vitesses réalistes, projections et simulations : [progression.md](./progression.md).

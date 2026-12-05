@@ -1,4 +1,4 @@
-# Moteur de programmation powerlifting — Spécification v0.6
+# Moteur de programmation powerlifting — Spécification v0.7
 
 > **Statut** : conception. Ce document décrit *la logique* du moteur : règles, formules, tables, algorithmes et invariants. Il est volontairement indépendant du langage et du framework. Depuis la v0.6, toutes ses règles de calcul sont codées dans le moteur de référence, et vérifiées par ses tests et son audit (ci-dessous).
 >
@@ -12,9 +12,19 @@
 > - [`exemple-competition.md`](./exemple-competition.md) : une préparation de compétition sur 16 semaines (même base) ;
 > - [`progression.md`](./progression.md) : vitesses de progression réalistes, projections, simulations et audit du moteur ;
 > - [`audit-v05.md`](./audit-v05.md) : audit complet du moteur v0.5, ce qui a été corrigé et ce qui reste ;
-> - [`audit-v06.md`](./audit-v06.md) : ce que la v0.6 a réglé, les résultats des simulations (règles adoptées ou laissées en option) et les limites restantes.
+> - [`audit-v06.md`](./audit-v06.md) : ce que la v0.6 a réglé, les résultats des simulations (règles adoptées ou laissées en option) et les limites restantes ;
+> - [`audit-v07.md`](./audit-v07.md) : audit de coach du programme et audit d'ergonomie de l'app, ce que la v0.7 a réglé (repos, durées, échauffements, après-compétition, séance en une coche par série) et les recommandations laissées à ta décision.
 >
 > **Moteur de référence** : [`reference/engine.js`](./reference/engine.js) implémente en JavaScript les règles de prescription, de planification, de progression et de validation (fonctions pures, sans dépendance). [`reference/test.js`](./reference/test.js) vérifie les tableaux publiés et les cas de test du §16 ; [`reference/audit.js`](./reference/audit.js) vérifie les invariants sur toutes les combinaisons de plans ; [`reference/simulate.js`](./reference/simulate.js) simule des athlètes virtuels ; [`reference/gen-catalog.js`](./reference/gen-catalog.js), [`reference/gen-cycles.js`](./reference/gen-cycles.js) et [`reference/gen-progression.js`](./reference/gen-progression.js) régénèrent le catalogue des blocs, les cycles et le document de progression ; [`reference/gen-percentiles.js`](./reference/gen-percentiles.js) régénère la table des percentiles (§6.4) ; [`reference/calibrate.js`](./reference/calibrate.js) rejoue un journal d'entraînement (§15.1), par exemple [`reference/exemple-journal.json`](./reference/exemple-journal.json).
+>
+> **Nouveautés de la v0.7** : le moteur prescrit aussi le temps, plus seulement la charge ([audit v0.7](./audit-v07.md)).
+>
+> - **Repos prescrits** série par série, selon le type de série, son RPE et le lift, avec un réglage courts, normaux ou longs (§9.8).
+> - **Durée d'une séance** calculée sur son déroulé réel (exécution, repos, échauffements générés), et rythme de l'athlète appris séance après séance ; « manque de temps » coupe sur cette durée (§14).
+> - **Rampe d'échauffement courte** pour les séries qui ne sont pas un top set : Technique, deload, % de l'ouverture (§9.6).
+> - **Semaine de transition** après une compétition ou un test de max (§13.6).
+> - **Une coche par série** : la coche vaut « comme prévu » et lance le repos ; le renforcement se coche série par série (§9.7, §10.5).
+> - **Tests** T100 à T105 (§16) ; décisions de la v0.7 (§18.6).
 >
 > **Nouveautés de la v0.6** : tout ce que la spécification décrit est codé et testé dans le moteur de référence, et chaque angle mort de la v0.5 a reçu une règle ([audit v0.6](./audit-v06.md)).
 >
@@ -63,7 +73,7 @@
 
 ## 0. Le moteur en 10 décisions
 
-1. **Autorégulation par RPE.** Chaque série de travail d'un mouvement principal s'écrit `reps @ RPE`. La charge affichée est une *suggestion* calculée depuis l'e1RM et la table RPE. Elle est recalculée en direct après le top set. **L'athlète n'a qu'à valider ses séries** : le ressenti du top set se donne en un geste, tout le reste est automatique (§3, §10.5).
+1. **Autorégulation par RPE.** Chaque série de travail d'un mouvement principal s'écrit `reps @ RPE`. La charge affichée est une *suggestion* calculée depuis l'e1RM et la table RPE. Elle est recalculée en direct après le top set. **L'athlète n'a qu'à valider ses séries** : une coche par série faite comme prévu, un geste de plus seulement quand le top set s'écarte du RPE prévu ; tout le reste est automatique, repos compris (§3, §9.8, §10.5).
 2. **Structure de séance fixe et bornée.** Mouvements principaux : top set + back-offs, **4 séries de travail maximum, top set compris**. Renforcement : **3 séries maximum**. Ces deux règles sont des invariants durs, vérifiés à chaque génération.
 3. **Périodisation par blocs.** Accumulation → Transmutation → Intensification → Réalisation → Affûtage. Les deloads sont planifiés mais flexibles : avancés si la fatigue l'exige, repoussés d'une semaine si tout va bien. **Pas de semaine de test hors compétition** : l'e1RM est mesuré à chaque top set.
 4. **Ondulation dans la semaine** grâce aux *rôles de séance* : Lourd, Volume, Modéré, Technique. Chaque créneau du template porte un rôle. Le volume hebdomadaire vient de la fréquence (S 3×, B 4×, D 2×), pas du nombre de séries par séance.
@@ -104,6 +114,9 @@ Ces choix reprennent ce qui marche chez les meilleurs programmes et coachs (RTS,
 | **J-x** | Nombre de jours avant la compétition (J = jour de compétition). |
 | **PM** | Performance projetée le jour J (sert au choix des tentatives). |
 | **Phase nutritionnelle** | Déficit, maintien ou surplus, avec une vitesse cible en % du poids de corps par semaine. |
+| **Repos prescrit** | Temps de repos après une série, donné par le moteur selon le type de série, son RPE et le lift (§9.8, v0.7). |
+| **Rythme** (`pace`) | Rapport entre la durée réelle des séances de l'athlète et leur durée estimée, appris séance après séance (§14, v0.7). |
+| **Semaine de transition** | Semaine au format deload qui ouvre le cycle après une compétition ou un test de max (§13.6, v0.7). |
 
 ---
 
@@ -187,23 +200,23 @@ flowchart LR
 |---|---|---|
 | Inscription | e1RM tirés de séries récentes (§4.2) ; template choisi selon les jours disponibles (§6.5) ; plan construit (§7.5, §7.6) ; 2 semaines en mode calibration (§10.5) | `buildMacroPlan` |
 | Début de semaine | Revue de la semaine écoulée : signaux, score, puis RPE −0,5, −1 série ou deload réactif, sur un lift ou sur tous (§12.2, §12.6) ; e1RM prédit, avec son incertitude (§11.3, §11.9) ; génération des séances ; en option, pente reps-% réestimée toutes les 4 semaines (§11.5) | `weeklyReview` (référence : `fatigueSignals`, `weeklyDecision`, `fitRpeCurve`), `predictE1rm` (référence : `weekKF`), `generateWeek` |
-| Avant la séance | Échauffements générés, le palier à 90 % servant de série témoin (§9.6) ; check-in facultatif en un geste, série témoin, douleur en cours (§10.1, §10.2, §12.4) | `adjustForReadiness` (référence : `sessionToday`, `sessionWarmups`) |
-| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5), e1RM et fourchette mis à jour (§11.9) ; après un « plus dur » ou un raté, « où ça a coincé ? » facultatif (§10.7). Back-off : règles d'arrêt (§10.4), ressenti facultatif pour le buffer (§9.3). Série droite : ressenti facultatif pour le ratio de la variante (§11.4). Autres séries : simple enregistrement | `onSetValidated` (référence : `applyTopSetKF`, `backoffCheck`, `applyStraightSet`) |
+| Avant la séance | Échauffements générés, le palier à 90 % servant de série témoin (§9.6) ; check-in facultatif en un geste, série témoin, douleur en cours (§10.1, §10.2, §12.4) ; durée de la séance estimée sur son déroulé, au rythme de l'athlète (§14, v0.7) | `adjustForReadiness` (référence : `sessionToday`, `sessionWarmups`, `sessionSteps`, `sessionMinutes`) |
+| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5), e1RM et fourchette mis à jour (§11.9) ; après un « plus dur » ou un raté, « où ça a coincé ? » facultatif (§10.7). Back-off : règles d'arrêt (§10.4), ressenti facultatif pour le buffer (§9.3). Série droite : ressenti facultatif pour le ratio de la variante (§11.4). Autres séries : simple enregistrement. Après chaque série, le repos prescrit, calculé sur le RPE réel quand l'athlète l'a donné (§9.8, v0.7) | `onSetValidated` (référence : `applyTopSetKF`, `backoffCheck`, `applyStraightSet`, `restFor`) |
 | Douleur signalée | Arrêt de l'exercice, substitution, −1 série et RPE ≤ 7 sur le pattern, retour par paliers (§12.4) | `painUpdate`, `painCaps` |
-| Fin de séance | e1RM mis à jour (§11.3) ; buffer de fatigue appris (§9.3) ; double progression du renforcement (§9.7) | `updateState` (référence : `applyBackoffs`, `accessoryNext`) |
+| Fin de séance | e1RM mis à jour (§11.3) ; buffer de fatigue appris (§9.3) ; double progression du renforcement (§9.7) ; rythme de l'athlète appris sur la durée réelle d'une séance faite en entier (§14, v0.7) | `updateState` (référence : `applyBackoffs`, `accessoryNext`, `learnPace`) |
 | Fin de bloc | Volume adaptatif (§12.3) ; deload repoussé ou avancé (§7.7) | `weeklyReview` |
 | Pesée | Moyenne sur 7 jours, vitesse sur 2 semaines, déficit agressif mesuré, F4, notes (§8.2, §8.3) | `weightTrend`, `nutritionStatus` |
 | Fin de cycle | Bilan : apprentissage de la vitesse, volume adaptatif, point sur le poids (§7.6, §11.3, §12.3, §8.5) ; lift prioritaire proposé (§6.4) ; points faibles tirés des points de blocage (§10.7) ; rotation des variantes, RPE −0,5 sur le premier bloc des nouvelles (§5.6) | `cycleReview` (référence : `cycleReview`, `detectPriority`, `weakPoints`, `rotateVariants`, `markNewVariants`) |
 | Changement de phase (par l'athlète) | Effet le lundi suivant, vague du bloc figée, lissage réactif 2 semaines après une sèche (§8.5) | `setPhase`, `freezeWave` |
 | Calendrier (examens, voyage, vacances) | Deload déplacé, semaine allégée ou semaine sans salle insérée (§7.10) | `placeDeloads` |
 | Séance manquée | Le Lourd de la séance est reporté plus tard dans la semaine, ou perdu ; le reste est abandonné (§14) | `missedSession` |
-| Peu de temps aujourd'hui | Séance coupée dans l'ordre du §14 pour tenir dans le temps donné ; jamais le top set d'un Lourd | `trimSession` |
+| Peu de temps aujourd'hui | Séance coupée dans l'ordre du §14 pour tenir dans le temps donné, sur sa durée réelle (v0.7) ; jamais le top set d'un Lourd | `trimSession` |
 | Semaine perdue, absence | Deload avancé ou semaine insérée, semaine de reprise, e1RM × 0,97 ou × 0,95, bloc relancé après 2 semaines ou plus (§14) | `lostWeek`, `absence`, `repriseE1rm` |
 | Compétition annoncée, déplacée ou annulée | Suite du plan re-planifiée, historique gardé ; peak express à 3 semaines ou moins (§14) | `replanComp` |
-| Compétition | Tentatives (§13.3) ; mock meet à J-21, e1RM recalé (§13.2) ; ouverture contrôlée à J-7 et J-10 (§13.3) ; échauffement du jour J à rebours (§13.4) ; 2e et 3e essais recalculés en direct ; après la compétition, e1RM recalé et, en option, réponse à l'affûtage apprise (§13.3) | `selectAttempts`, `nextAttempt` (référence : `attempts`, `mockMeet`, `checkOpener`, `meetWarmup`, `nextAttempt`, `meetResult`, `learnTaper`) |
+| Compétition | Tentatives (§13.3) ; mock meet à J-21, e1RM recalé (§13.2) ; ouverture contrôlée à J-7 et J-10 (§13.3) ; échauffement du jour J à rebours (§13.4) ; 2e et 3e essais recalculés en direct ; après la compétition, e1RM recalé et, en option, réponse à l'affûtage apprise (§13.3) ; le cycle suivant s'ouvre par une semaine de transition (§13.6, v0.7) | `selectAttempts`, `nextAttempt` (référence : `attempts`, `mockMeet`, `checkOpener`, `meetWarmup`, `nextAttempt`, `meetResult`, `learnTaper`, `buildPlan` avec `afterMeet`) |
 | Compétition d'entraînement, test de max demandé | Mini-affûtage d'une semaine ; mini-peak de 2 ou 3 semaines après un INT (§13.5) | `trainingMeet`, `planHomeTest` |
 
-L'athlète n'intervient que pour valider ses séries. Il *peut* en faire plus (saisir le détail d'une série, répondre au check-in, changer ses jours ou sa phase nutritionnelle), mais rien de tout cela n'est obligatoire.
+L'athlète n'intervient que pour valider ses séries : l'app s'ouvre sur la séance du jour, chaque série se coche d'un geste et la coche lance le repos prescrit (§10.5, v0.7). Il *peut* en faire plus (saisir le détail d'une série, répondre au check-in, changer ses jours, ses repos ou sa phase nutritionnelle), mais rien de tout cela n'est obligatoire.
 
 ---
 
@@ -222,6 +235,7 @@ L'athlète n'intervient que pour valider ses séries. Il *peut* en faire plus (s
 | `incrément minimal` | 2 × le plus petit disque : 2,5 kg avec des disques de 1,25 kg. Un incrément par lift est possible (v0.6), par exemple 1 kg au bench avec des micro-disques | Arrondis (§9.5) |
 | `tractions` | lestées (défaut) · sans lest (ton profil) | Double progression : lest de +1,25 kg, ou plage puis variante qui montent (§9.7, v0.6) |
 | `VBT` | non (défaut) · oui | Vitesse du top set et des back-offs, interprétée après calibration (§11.6) |
+| `repos` | courts · normaux (défaut) · longs | Repos prescrits × 0,8 ou × 1,2, dans les bornes de chaque famille de séries (§9.8, v0.7) ; la durée estimée des séances suit (§14) |
 | `catégorie visée` | ex. −83 kg | Projection de poids et alertes (§8.4), même sans compétition ; catégorie des percentiles quand le poids n'est pas connu (§6.4) |
 | `matériel` | barre et disques (avec rack et banc) par défaut ; SSB, blocs, sécurités réglables (pins) | Variantes des pools (§5.3, §5.6) et substituts en cas de douleur (§12.4). La bibliothèque n'a pas de variante à élastiques ni à chaînes |
 | `utilise le RPE` | oui · non | Si non : échelle guidée. La validation en un geste ne demande pas de connaître le RPE (§10.5) |
@@ -681,6 +695,8 @@ Les meilleurs programmes procèdent de la même façon : RTS et Barbell Medicine
 
 **Si la phase change**, le cycle en cours continue avec les nouveaux modulateurs de séries, et le cycle suivant prend la forme de la nouvelle phase.
 
+**Après une compétition ou un test de max (v0.7)**, le premier cycle s'ouvre par une semaine de transition au format deload, puis vient l'ACC (§13.6).
+
 ### 7.7 Deload planifié (et flexible)
 
 - **Principaux** : pas de top set. `2 × max(2 ; reps du bloc − 2)` à **90 % de la charge prévue la dernière semaine de charge**, c'est-à-dire reps du bloc @ RPE prévu, recalculée avec l'e1RM lissé à jour. On part de la charge prévue, pas du top set réalisé, pour qu'un top set exceptionnel ou raté ne fausse pas le deload. Cela donne −40 à −70 % de volume (séries × reps des principaux) et −10 % d'intensité. La baisse est plus forte après une accumulation, où les reps sont hautes, qu'après une intensification :
@@ -904,31 +920,46 @@ charge_BO  = arrondi( e1RM_jour × %(reps_BO, RPE_BO) × (1 − b) )   avec char
 
 ### 9.6 Échauffement (généré, hors plafonds)
 
-Généré pour chaque exercice principal (`warmup`, `sessionWarmups`), par rapport à la 1re charge de travail W :
+Généré pour chaque exercice principal (`warmup`, `sessionWarmups`), par rapport à la 1re charge de travail W. Il y a deux rampes, selon ce qui suit.
+
+**Rampe complète**, avant un top set, un single, un essai de mock ou une ouverture :
 
 | Palier | Barre | 40 % | 55 % | 70 % | 80 % | 90 % | 95 % |
 |---|---|---|---|---|---|---|---|
 | Reps | 8–10 | 5 | 3 | 2 | 1 | 1 : série témoin | 1, seulement avant un single lourd |
 
+**Rampe courte (v0.7)**, avant des séries droites (Technique), un deload ou des séries à un % de l'ouverture :
+
+| Palier | Barre | 40 % | 60 % | 80 % | 90 % |
+|---|---|---|---|---|---|
+| Reps | 8–10 | 5 | 3 | 2 | 1, seulement si W atteint 85 % de l'e1RM de l'exercice |
+
+Ces séries ne sont ni un top set ni une mesure : elles se font à RPE 6 à 7, ou à 90 % de la charge de la semaine d'avant. La v0.6 leur donnait pourtant la rampe complète, avec des singles à 80 et 90 % d'une charge déjà légère : environ 12 min d'échauffement avant deux séries faciles. La rampe courte en prend 7 min 30 (5 min 30 au deadlift, qui n'a pas de barre à vide), et garde ce qui sert : la barre, puis trois paliers qui montent. Le palier à 90 % revient quand la charge est lourde dans l'absolu : les doublés et triplés à 85 % de l'e1RM ou plus de la Réalisation et de l'affûtage (§13.1).
+
 - **Single lourd** : un single à 90 % de l'e1RM ou plus, un essai du mock meet ou une ouverture. En sèche, les ouvertures tombent à 89 ou 90 % de l'e1RM (squat : 152,5 kg pour 170, soit 89,7 %) : sans cette règle, certaines n'auraient pas eu leur palier à 95 %.
 - **Deadlift** : pas de barre à vide ; 1er palier à 40 % de W et au moins 60 kg (la barre avec deux disques de 20 kg, à la bonne hauteur).
-- **Lift déjà échauffé dans la séance** (le même lift parent, plus tôt) : on démarre à 55 %, sans barre à vide.
+- **Lift déjà échauffé dans la séance** (le même lift parent, plus tôt) : on démarre à 55 %, sans barre à vide ; avec la rampe courte, il reste les paliers à 60 et 80 %.
 - **Arrondis** : chaque palier est arrondi à l'incrément du lift (§9.5) et reste sous W d'au moins un incrément (INV-03).
 - **Fusion**, du palier le plus léger au plus lourd : un palier à moins de 5 kg du dernier palier gardé disparaît. La série témoin, elle, prend la place du palier précédent (le 1er palier reste).
-- **Série témoin** : le palier à 90 % d'un top set, d'un single, d'un mock ou d'une ouverture (§10.2). Les séries droites (Technique, deload) n'en ont pas.
+- **Série témoin** : le palier à 90 % d'un top set, d'un single, d'un mock ou d'une ouverture (§10.2). Les séries droites (Technique, deload, % de l'ouverture) n'en ont pas : le palier à 90 % d'une rampe courte est un simple palier.
+- **Repos entre les paliers** : 1 min, puis 1 min 30 à partir de 65 % de W, et 2 à 3 min avant la première série de travail (§9.8).
 
-Exemples (T68), ACC S1 en sèche :
+Exemples (T68, T103), ACC S1 en sèche sauf mention :
 
 | Exercice | 1re charge de travail | Échauffement |
 |---|---|---|
 | Squat, top set | 135 kg | barre × 8–10 · 55 × 5 · 75 × 3 · 95 × 2 · 107,5 × 1 · **122,5 × 1** (témoin) |
 | Deadlift, top set | 140 kg | 60 × 5 · 77,5 × 3 · 97,5 × 2 · 112,5 × 1 · **125 × 1** (témoin) |
-| DL pausé, séries droites | 115 kg | 60 × 5 · 80 × 2 · 92,5 × 1 · 102,5 × 1 : le palier à 55 % (62,5 kg) est fusionné avec 60 kg |
+| DL pausé, séries droites | 115 kg | 60 × 5 · 70 × 3 · 92,5 × 2 : rampe courte ; le palier à 40 % (45 kg) monte à 60 kg |
+| Bench 2ct, séries droites | 85 kg | barre × 8–10 · 35 × 5 · 50 × 3 · 67,5 × 2 : rampe courte |
+| Squat pausé, séries droites, après le deadlift | 115 kg | barre × 8–10 · 45 × 5 · 70 × 3 · 92,5 × 2 : le squat n'est pas encore échauffé, il repart de la barre |
+| Squat, deload (S4) | 125 kg | barre × 8–10 · 50 × 5 · 75 × 3 · 100 × 2 |
+| Deadlift, 2 × 3 à 86 % de l'e1RM (prépa, S13) | 150 kg | 60 × 5 · 90 × 3 · 120 × 2 · 135 × 1 : rampe courte, avec son palier à 90 % |
 | Squat, single de contrôle | 157,5 kg | barre × 8–10 · 62,5 × 5 · 87,5 × 3 · 110 × 2 · 125 × 1 · **142,5 × 1** (témoin) · 150 × 1 |
 | Le même, squat déjà fait dans la séance | 157,5 kg | 87,5 × 3 · 110 × 2 · 125 × 1 · **142,5 × 1** (témoin) · 150 × 1 |
 | Bench, top set léger | 50 kg | barre × 8–10 · 27,5 × 3 · 35 × 2 · 40 × 1 · **45 × 1** (témoin) : le palier à 40 % tombe sur la barre |
 
-L'audit génère les échauffements de tous les exercices de tous les plans, avec tous les profils et incréments, dont un incrément par lift (contrôle `ECHAUFFEMENTS`, 91 040 exercices) : paliers sous la 1re charge de travail, croissants d'au moins 5 kg, multiples de l'incrément du lift ; 1er palier à la barre (au deadlift : 60 kg au moins), ou dès 55 % pour un lift déjà échauffé ; série témoin à 90 % du top set, absente seulement quand elle tombe à moins de 5 kg du premier palier.
+L'audit génère les échauffements de tous les exercices de tous les plans, avec tous les profils et incréments, dont un incrément par lift (contrôle `ECHAUFFEMENTS`, 91 040 exercices) : paliers sous la 1re charge de travail, croissants d'au moins 5 kg, multiples de l'incrément du lift ; 1er palier à la barre (au deadlift : 60 kg au moins), ou dès 55 % pour un lift déjà échauffé ; série témoin à 90 % du top set, absente seulement quand elle tombe à moins de 5 kg du premier palier ; rampe courte : 3 paliers après la barre, à 80 % de W au plus, ou 4 paliers jusqu'à 90 % quand W atteint 85 % de l'e1RM.
 
 ### 9.7 Renforcement : double progression
 
@@ -944,6 +975,7 @@ Dans le moteur de référence : `accessoryNext` (v0.6), qui tient pour chaque ex
 
 - **Toutes les séries au haut de la plage, au RIR visé** → séance suivante : +1 pas de charge, et les reps visées repartent du bas de la plage. Pas : haltères +2 kg, machine et poulie +1 cran, barre +2,5 kg (l'incrément de l'athlète), lest +1,25 kg.
 - **Sinon, les reps montent** : +1 rep visée à la séance suivante, jusqu'au haut de la plage. Le geste ✓ vaut « toutes les séries aux reps visées, au RIR visé » ; le détail donne les reps de chaque série.
+- **Une coche par série (v0.7).** L'app coche les séries une à une (`{ sets: n }`). Toutes cochées : c'est le geste ✓. S'il en manque une : rien ne change, l'exercice ne progresse que sur une séance complète. Le détail des reps, quand il est saisi, l'emporte sur les coches (T105).
 - **Une série sous le bas de la plage** → −5 %, au moins un pas, et retour en bas de plage.
 - **Changement de bloc** : la charge reste, et les reps visées sont ramenées dans la nouvelle plage. **Deload et affûtage** : rien ne change, quelle que soit la validation.
 - Exemple (T73) : rowing haltères à 24 kg en ACC (10–12), validé ✓ : 10, 11 puis 12 reps, ensuite 26 kg et 10 reps. 12 et 9 reps saisies → 22 kg et 10 reps. Triceps à la poulie au cran 8, 15 reps ✓ → cran 9 et 12 reps.
@@ -959,9 +991,66 @@ Dans le moteur de référence : `accessoryNext` (v0.6), qui tient pour chaque ex
 - **Exercices au nom générique** (ex. « Triceps », à la poulie ou autrement) : la précision de l'exercice importe peu, seule la double progression compte.
 - Le nombre de séries suit la table 8.1, avec 3 au maximum (INV-02).
 
-### 9.8 Repos indicatifs
+### 9.8 Repos prescrits (v0.7)
 
-Top set et singles 3–5 min · back-offs 2–4 min · Technique 2–3 min · renforcement 1–2 min.
+Jusqu'en v0.6, les repos étaient indicatifs : une ligne de plages, que rien n'appliquait. Ils sont maintenant **prescrits série par série** (`restFor`), pour deux raisons.
+
+- **Le RPE d'une série dépend du repos qui la précède.** Le moteur lit le ressenti des top sets pour suivre l'e1RM (§11). Un top set fait après 2 min un jour et après 6 min un autre ne mesure pas la même chose : un repos tenu rend le ressenti comparable d'une séance à l'autre.
+- **Le repos long sert la force.** Entre 50 et 90 % du 1RM, 3 à 5 min de repos permettent plus de reps sur plusieurs séries, et de plus grands gains de force, qu'un repos court (de Salles et al., 2009). Chez des pratiquants entraînés, il faut plus de 2 min pour maximiser la force (Grgic et al., 2018) ; en 8 semaines, 3 min ont donné plus de force et de masse que 1 min (Schoenfeld et al., 2016). Pour l'hypertrophie, donc pour le renforcement, l'effet du repos s'efface au-delà de 60 à 90 s (Singer et al., 2024).
+
+Repos après une série, au réglage normal :
+
+| Série | Squat, deadlift | Bench |
+|---|---|---|
+| Top set ou single, RPE 8,5 ou plus | 5 min | 4 min |
+| Top set ou single, RPE 7,5 ou 8 | 4 min | 3 min 30 |
+| Top set ou single, RPE 7 ou moins | 3 min 30 | 3 min |
+| Back-off, RPE 7,5 ou plus | 3 min 30 | 3 min |
+| Back-off, RPE 7 ou moins, ou sans RPE (charge à −10 %) | 3 min | 2 min 30 |
+| Série droite (Technique), RPE 7 ou plus | 3 min | 2 min 30 |
+| Série droite (Technique), RPE 6,5 ou moins | 2 min 30 | 2 min |
+| Deload, série à un % de l'ouverture | 2 min | 2 min |
+| Ouverture (J-7, J-10) | 4 min | 3 min 30 |
+| Essai d'un mock meet | 10 min | 10 min |
+
+| Renforcement | Repos |
+|---|---|
+| Composé (rowing, tirage) et poids du corps (tractions) | 2 min |
+| Isolation (curl, triceps, leg curl) | 1 min 30 |
+| Isolation légère (élévations latérales, oiseau) | 1 min |
+
+| Échauffement et enchaînements | Repos |
+|---|---|
+| Palier sous 65 % de la 1re charge de travail | 1 min |
+| Palier à 65 % ou plus | 1 min 30 |
+| Dernier palier avant un top set (la série témoin) | 2 min 30 |
+| Dernier palier avant un single lourd, un essai de mock ou une ouverture | 3 min |
+| Dernier palier avant des séries droites, un deload ou des % de l'ouverture | 2 min |
+| Dernière série d'un exercice : le temps de changer de barre | 2 min (1 min entre deux exercices de renforcement) |
+
+- **Le bench repose moins** que le squat et le deadlift : moins de masse musculaire en jeu, charges plus légères, fatigue générale plus faible.
+- **Les essais d'un mock meet** reposent comme en compétition, où il faut compter 8 à 12 min entre deux passages (§13.2) : c'est une répétition du jour J, pas une séance à boucler vite.
+- **Le RPE réel remplace le RPE prévu** dès que l'athlète l'a donné. Un top set prévu à 8,5 et noté « plus facile » (RPE 7,5) : 4 min au lieu de 5 au squat. Noté « plus dur » : 5 min, le maximum de la table.
+- **Réglage de l'athlète** (`opt.rest`) : courts (× 0,8), normaux, longs (× 1,2). Le résultat est arrondi à 15 s et reste dans les bornes de sa famille, quel que soit le réglage :
+
+  | Famille | Bornes | Exemple au squat : courts · normaux · longs |
+  |---|---|---|
+  | Top set, single | 3 à 6 min | @ 8,5 ou plus : 4 min · 5 min · 6 min ; @ 8 : 3 min 15 · 4 min · 4 min 45 |
+  | Back-off | 2 à 4 min | @ 7,5 ou plus : 2 min 45 · 3 min 30 · 4 min |
+  | Série droite | 2 à 3 min 30 | @ 7 ou plus : 2 min 30 · 3 min · 3 min 30 |
+  | Deload, % de l'ouverture | 1 min 30 à 2 min 30 | 1 min 30 · 2 min · 2 min 30 |
+  | Ouverture | 3 à 5 min | 3 min 15 · 4 min · 4 min 45 |
+  | Essai d'un mock meet | 8 à 12 min | 8 min · 10 min · 12 min, la plage du §13.2 |
+  | Renforcement | 45 s à 2 min 30 | composé : 1 min 30 · 2 min · 2 min 30 |
+  | Échauffement | 45 s à 3 min 30 | |
+  | Changement d'exercice | 1 min à 2 min 30 | |
+
+- **Rien après la dernière série** de la séance.
+- **C'est une cible, pas une contrainte.** L'app lance le compte à rebours à chaque série cochée (§10.5) et signale la fin. Repartir 15 s plus tôt ou plus tard ne change rien ; ce qui compte pour le suivi, c'est que les repos se ressemblent d'une semaine à l'autre.
+
+Exemple (T100), samedi d'ACC S3 en sèche : squat 1 × 5 @ 8,5 → 5 min, puis 2 × 5 @ 7,5 → 3 min 30, et 2 min pour passer au bench ; bench 1 × 5 @ 8,5 → 4 min, puis 3 min ; deadlift pausé 2 × 4 @ 6,5 → 2 min 30.
+
+L'audit calcule le repos de chaque série de chaque plan, échauffements et renforcement compris, avec les trois réglages (contrôle `REPOS`, 53 274 séries) : multiples de 15 s, dans les bornes de leur famille, courts ≤ normaux ≤ longs, dans les plages du tableau au réglage normal, un top set jamais moins reposé que ses back-offs.
 
 ---
 
@@ -1023,11 +1112,14 @@ Avec la validation en un geste : « plus dur » déclenche la règle 2, ou la r�
 
 L'app est conçue pour que l'athlète **n'ait rien d'autre à faire que valider ses séries**. Chaque série s'affiche avec sa charge, ses reps et son RPE prévu.
 
+**Une coche par série (v0.7).** La demande de l'athlète : ouvrir l'app, tomber sur sa séance, cocher chaque série faite au RPE prévu, et voir le chrono de repos partir. La coche ✓ est donc le geste de toutes les séries, top sets compris. Elle veut dire « faite comme prévu, au RPE prévu », et elle lance le repos prescrit (§9.8). Quand un top set ne s'est pas passé comme prévu, un autre bouton le dit, en un geste lui aussi.
+
 | Série | Geste | Ce que le moteur en déduit |
 |---|---|---|
-| Échauffement, renforcement | **✓ Fait**, ou ✗ si la série n'a pas été faite | Enregistrement ; double progression du renforcement (§9.7) |
-| Back-off, série droite | **✓ Fait** (ou ✗). Facultatif (v0.6) : « plus facile », « plus dur » ou « à la limite » | ✓ vaut le RPE prévu. Un ressenti donné sert aux règles d'arrêt (§10.4), au buffer des back-offs (§9.3) et au ratio d'une variante en séries droites (§11.4) |
-| Top set ou single | **Comme prévu** | RPE réalisé = RPE prévu : l'e1RM prédit est confirmé (§11.3) |
+| Échauffement | **✓** par palier ; « passer » pour un palier ou pour tout l'échauffement | Enregistrement. La série témoin garde ses trois réponses (§10.2) |
+| Renforcement | **✓** par série ; ✗ si l'exercice n'a pas été fait | Double progression quand toutes les séries sont cochées (§9.7) |
+| Back-off, série droite | **✓** (ou ✗). Facultatif (v0.6) : « plus facile », « plus dur » ou « à la limite » | ✓ vaut le RPE prévu. Un ressenti donné sert aux règles d'arrêt (§10.4), au buffer des back-offs (§9.3) et au ratio d'une variante en séries droites (§11.4) |
+| Top set ou single | **✓** : comme prévu | RPE réalisé = RPE prévu : l'e1RM prédit est confirmé (§11.3) |
 | | **Plus facile**, puis « de combien ? » (facultatif) : **1 rep** de plus en réserve, **2**, ou **3 ou plus** | RPE réalisé = prévu − écart (au moins 4). Sans réponse : écart de 1 |
 | | **Plus dur**, puis « de combien ? » (facultatif) : **1 rep** de moins, ou **à la limite** | RPE réalisé = prévu + 1, ou + 2 à la limite (au plus 10). Sans réponse : + 1 |
 | | **Raté**, avec le nombre de reps réussies | `reps réussies @ RPE 10` |
@@ -1035,10 +1127,15 @@ L'app est conçue pour que l'athlète **n'ait rien d'autre à faire que valider 
 | Toute série | **Détail** (optionnel) | Charge, reps et RPE saisis : ils remplacent les valeurs implicites |
 
 - **Le ressenti n'est demandé que sur les top sets et les singles.** Estimer ses répétitions en réserve est plus précis près de l'échec et sur les séries courtes et lourdes (Halperin et al., 2022) : c'est là que l'information a de la valeur. Sur les back-offs et les séries droites, le moteur suppose le RPE prévu, sauf si l'athlète en dit plus (v0.6) : rien n'y est demandé, et ✓ reste le geste par défaut.
-- **Aucun bouton présélectionné sur les top sets et les singles** : l'athlète tape l'un des quatre, c'est toujours un seul geste. Un « comme prévu » par défaut pousserait à valider par réflexe, et le moteur ne verrait plus la progression : dans les simulations, un athlète qui progresse de 16 % par an mais valide tout « comme prévu » finit l'année avec un e1RM sous-estimé de 7 % et s'entraîne 0,8 RPE sous le prévu (§11.8).
+- **La coche vaut « comme prévu », sur les top sets et les singles aussi (v0.7).** De la v0.4 à la v0.6, aucun des quatre boutons n'était mis en avant, pour ne pas pousser à valider par réflexe : dans les simulations, un athlète qui progresse de 16 % par an mais valide tout « comme prévu » finit l'année avec un e1RM sous-estimé de 7 % et s'entraîne 0,8 RPE sous le prévu (§11.8). Ce risque n'a pas disparu avec la coche. Trois garde-fous le tiennent :
+  - « plus facile », « plus dur » et « raté » restent à un geste, à côté de la coche du top set, pas au fond d'un menu ;
+  - le rappel après 6 « comme prévu » de suite (ci-dessous) ;
+  - le mode auto de l'e1RM (§11.9) : quand presque tout est validé « comme prévu », le moteur ne s'y fie pas. Il garde la règle de la v0.5, et le filtre ignore les « comme prévu » au-delà de 6 de suite.
+
+  La coche n'est juste que si la série était vraiment au RPE prévu. C'est la seule chose que l'app demande à l'athlète.
 - **Le ressenti pèse plus** dans le **mode calibration** (les 2 premières semaines de charge d'un nouvel athlète) et sur les singles de contrôle (§7.6) : α = 0,6.
 - **Rappel** : après 6 top sets de suite validés « comme prévu » sur un même lift, l'app rappelle à quoi servent « plus facile » et « plus dur ». Sans eux, le moteur ne peut pas apprendre la vitesse de l'athlète (§11.3).
-- **Les quatre boutons suffisent** pour l'écart courant. Un écart de 1 RPE vaut environ 3 % d'e1RM, et l'erreur moyenne d'estimation des répétitions en réserve est de l'ordre d'une répétition (Halperin et al., 2022). Une échelle plus fine donnerait une précision illusoire. L'athlète qui veut plus de précision saisit le détail.
+- **Les quatre réponses suffisent** (la coche et les trois boutons) pour l'écart courant. Un écart de 1 RPE vaut environ 3 % d'e1RM, et l'erreur moyenne d'estimation des répétitions en réserve est de l'ordre d'une répétition (Halperin et al., 2022). Une échelle plus fine donnerait une précision illusoire. L'athlète qui veut plus de précision saisit le détail.
 - **« De combien ? »** (v0.5) n'affine pas l'échelle : il distingue « un peu » de « beaucoup », ce que l'athlète sait dire même quand son estimation exacte est imprécise. En v0.4, « plus facile » valait toujours 1 RPE : quand les charges étaient beaucoup trop légères, chaque « plus facile » ne faisait monter l'e1RM que de 1 à 2 % (3 % observés × α de 0,4 ou 0,6). Dans les simulations, avec une force réelle 12 % au-dessus de l'e1RM de départ, le moteur est recalé en 3 semaines au lieu de 6, et les semaines trop faciles passent de 3,1 à 1,4 sur l'année (§11.8). Les puces s'affichent sous le bouton tapé, sans rien présélectionner ; ne pas répondre garde l'écart de 1. Un écart de 2 ou plus, donné ainsi, confirme aussi un écart de plus de 8 % (§11.3).
 - **Le RPE affiché doit toujours correspondre à la charge**, sinon les boutons perdent leur sens. Une charge minorée en cachette sous un RPE prévu de 8 ferait *baisser* l'e1RM chaque fois que l'athlète répond « plus facile ». C'est pourquoi la semaine d'introduction baisse le RPE cible au lieu de minorer la charge (§7.2). Le test T25 vérifie cette propriété sur tous les créneaux.
 
@@ -1542,7 +1639,7 @@ Les séries en % de l'ouverture sont arrondies vers le bas (§9.5).
 
 ### 13.2 Mock meet (J-21 ± 3)
 
-- Ordre S → B → D, commandes officielles, 8 à 12 min entre essais, équipement de compétition.
+- Ordre S → B → D, commandes officielles, 8 à 12 min entre essais, équipement de compétition. Le repos prescrit entre deux essais est de 10 min ; 8 avec des repos courts, 12 avec des repos longs (§9.8, v0.7).
 - Deux essais : l'ouverture, puis le 2e essai visé (RPE ≤ 9). Un 3e essai n'est autorisé que si le 2e était à RPE ≤ 8, et toujours plafonné à RPE 9.
 - **Cible du 2e essai au mock** = `min( 2e planifié ; arrondi(E × %(1 ; 9)) )`. À J-21, l'athlète n'est pas encore affûté : le 2e planifié (calculé avec le bonus d'affûtage) peut tomber vers RPE 9,5. On le plafonne donc à la charge d'un single @ 9.
 - Pas de back-off, pas de renforcement.
@@ -1618,6 +1715,22 @@ L'erreur moyenne du PM baisse de 9,5 %, sous le seuil de 10 % de la règle d'ado
 
 L'audit vérifie les essais planifiés et en direct (contrôle `ESSAIS`, 557 568 suites de 2 essais), place un test de max après chaque INT de chaque plan off-season (`TEST-MAX`, 225 cas) et une compétition d'entraînement à chaque semaine de chaque plan (`COMP-ENTRAINEMENT`, 1 398 cas), et contrôle l'apprentissage de l'affûtage (`AFFUTAGE`). Tous les plans restent valides.
 
+### 13.6 Après la compétition : semaine de transition (v0.7)
+
+Jusqu'en v0.6, le cycle qui suivait une compétition ou un test de max reprenait par sa première semaine d'Accumulation. Le lundi, deux jours après trois lifts poussés à RPE 9,5 ou 10, l'athlète retrouvait le volume le plus haut du cycle. Les RPE étaient bas, mais rien ne laissait le temps de récupérer d'un effort maximal, d'une pesée et d'une journée de compétition.
+
+- **Règle** : le cycle off-season qui suit une compétition ou un test de max commence par une **semaine de transition** (`buildPlan` avec `afterMeet`). Elle a le format d'un deload (§7.7) : pas de top set, 2 séries par créneau, renforcement réduit, même fréquence, mêmes exercices.
+- **Charges** : celles du deload du bloc ACC qui vient, soit 90 % de la charge prévue en dernière semaine d'ACC : 80 % de l'e1RM au plus.
+- **Ensuite**, le cycle normal : ACC, deload, INT, deload. La transition n'est pas une semaine de charge (INV-08), et elle ne décale rien d'autre.
+- **L'e1RM** est recalé par le résultat de la compétition avant la transition (`meetResult`, §13.3) : la transition et le cycle partent de la force mesurée.
+- **Pas après une compétition d'entraînement** (§13.5) : son mini-affûtage ne prend qu'une semaine, sans essai maximal, et le plan principal reprend la semaine suivante.
+
+Exemple (T104), en sèche, après la prépa de 16 semaines : **transition → ACC3 → Deload → INT3\* → Deload**, 9 semaines au lieu de 8. Samedi de la transition : squat 2 × 3 à 125 kg, bench 2 × 3 à 85 kg, deadlift pausé 2 × 2 à 102,5 kg, en 32 min ; le renforcement de la semaine est à 1 série. Volume des principaux : 53 % de moins que la 1re semaine d'ACC.
+
+**Pourquoi ce format.** C'est une pratique de coachs plus qu'un résultat de recherche : une à deux semaines légères après un pic, avant de reprendre le volume (le « repos actif » de Renaissance Periodization, par exemple). Le consensus d'experts de Bell et al. (2023) définit le deload comme une période de stress réduit, pour dissiper la fatigue et préparer le cycle suivant. Et un arrêt complet n'apporte rien de plus, tout en freinant la force du bas du corps (Coleman et al., 2024, §7.7) : la transition garde donc la fréquence et le geste.
+
+L'audit ajoute cette semaine après chaque prépa et après chaque test de max (contrôle `TRANSITION`, 324 cas) : format deload, 80 % de l'e1RM au plus, au moins 40 % de volume en moins que la 1re semaine d'ACC, séances identiques à celles du deload d'ACC, plan complet valide.
+
 ---
 
 ## 14. Cas limites et re-planification
@@ -1632,7 +1745,8 @@ L'audit vérifie les essais planifiés et en direct (contrôle `ESSAIS`, 557 568
 | **Compétition dans 3 semaines ou moins** | Mode « peak express » : RÉAL → Affûtage → Compét uniquement (Affûtage → Compét à 2 semaines). |
 | **Nouvel utilisateur** | Mode calibration sur les 2 premières semaines de charge : le ressenti des top sets pèse plus, α = 0,6 (§10.5). Aucune semaine n'est ajoutée. Échelle RPE guidée (descriptions et vidéos) si l'athlète ne connaît pas le RPE. Semaine d'introduction CALIB seulement si l'e1RM est incertain (§7.2). |
 | **Échecs répétés sur un même créneau** | 2 top sets ratés en 14 jours : indicateur technique (§10.6). L'e1RM du créneau −2,5 % est une option, désactivée : dans les simulations, elle ne change presque rien (§11.8). |
-| **Manque de temps** | La séance est coupée pour tenir dans le temps donné, dans l'ordre ci-dessous. **Jamais le top set d'un Lourd**, ni un mock, ni une ouverture (`trimSession`). |
+| **Manque de temps** | La séance est coupée pour tenir dans le temps donné, dans l'ordre ci-dessous. **Jamais le top set d'un Lourd**, ni un mock, ni une ouverture (`trimSession`). La durée est celle du déroulé réel, au rythme de l'athlète (v0.7). |
+| **Après une compétition ou un test de max** | Le cycle suivant s'ouvre par une semaine de transition au format deload (§13.6, v0.7). |
 | **Rattrapage de deux séances le même jour** | Interdit par défaut. |
 | **Envie de connaître son max** | Test de max sur demande (§13.5) : mini-peak de 2–3 semaines, traité comme une compétition à domicile. Hors déficit de préférence, refusé en déficit agressif. |
 
@@ -1648,12 +1762,28 @@ S'il n'y a pas de créneau du lift à remplacer, il s'ajoute en tête de séance
 - 3 jours, lundi manqué : squat Lourd le vendredi, à la place du squat high-bar ;
 - 5 jours, samedi manqué, ou 4 jours, jeudi manqué : perdu, la semaine est finie.
 
-**Manque de temps (v0.6, T65).** L'athlète donne le temps dont il dispose. Le moteur estime la durée de la séance, repos du §9.8 compris :
+**Durée d'une séance (v0.7, T101).** Le moteur déroule la séance série par série (`sessionSteps`) : les échauffements qu'il génère (§9.6), les séries de travail, le renforcement. Chaque série compte deux temps :
 
-- 4 min par top set ou single, 3 par back-off, 2,5 par série droite (Technique, deload, % de l'ouverture), 1,5 par série de renforcement, 15 pour un mock ;
-- 8 min d'échauffement par lift, 4 pour une variante d'un lift déjà chaud.
+- **l'exécution** : se mettre en place et faire les reps, soit 20 s + 4 s par rep pour un mouvement principal, 10 s + 3 s par rep pour le renforcement ;
+- **le repos prescrit** qui la suit (§9.8), nul après la dernière série.
 
-Il coupe ensuite dans cet ordre, en partant de la fin de la séance, jusqu'à ce qu'elle tienne :
+La durée est la somme, multipliée par le rythme de l'athlète (`sessionMinutes`). Un mock meet compte 3 essais par lift.
+
+La v0.6 comptait un forfait par série (4 min par top set, 3 par back-off, 8 min d'échauffement par lift). Sur la semaine d'ACC S1 en sèche, elle annonçait 43,5 / 27 / 37 / 25 / 49 min ; le déroulé réel donne **54,5 / 34 / 41 / 28,5 / 54 min**, soit 17 % de plus sur la semaine. Une durée annoncée trop courte fausse le « manque de temps » : la séance coupée pour tenir en 45 min en durait encore 48.
+
+Exemple, samedi d'ACC S3 en sèche (squat et bench Lourds, deadlift pausé) : 23 séries dans l'ordre, dont 15 d'échauffement ; 13 min 30 d'exécution et 43 min de repos, soit **56 min 30**. Avec des repos courts : 47 min 30. Durées moyennes dans l'audit, semaines de charge : 64 min à 3 séances par semaine (de 49 à 77), 50 min à 4 (de 29 à 68), 46 min à 5 (de 26 à 68) ; en deload : 35, 27 et 26 min ; un mock meet : 1 h 50 environ, avec ses 10 min entre les essais.
+
+**Rythme de l'athlète (v0.7, T102).** Le déroulé suppose un rythme de référence. Chaque athlète a le sien : plus ou moins de temps pour charger la barre, des repos tenus ou non. Le moteur l'apprend (`learnPace`) :
+
+```
+rythme ← rythme + 0,3 × (durée réelle / durée estimée au rythme 1 − rythme)      borné de 0,7 à 1,6
+```
+
+- Seule une séance faite en entier, telle que prévue, compte : sa durée court de la première série cochée à la dernière.
+- Une séance hors de 0,5 à 2,5 fois l'estimation ne compte pas (séance interrompue, app restée ouverte).
+- Exemple : 66 min pour 55 estimées → rythme 1,06 ; la même chose 8 séances de suite → 1,19, et les durées annoncées suivent.
+
+**Manque de temps (v0.6, T65).** L'athlète donne le temps dont il dispose. Le moteur compare ce temps à la durée de la séance, puis coupe dans cet ordre, en partant de la fin de la séance, jusqu'à ce qu'elle tienne :
 
 1. renforcement optionnel (curl marteau, élévations latérales, oiseau), exercice par exercice ;
 2. reste du renforcement, exercice par exercice ;
@@ -1665,10 +1795,10 @@ Il coupe ensuite dans cet ordre, en partant de la fin de la séance, jusqu'à ce
 
 Si la séance ne tient toujours pas, elle garde ses top sets et le moteur le signale. La v0.5 s'arrêtait à l'étape 4 : une séance de Lourds ne pouvait pas être raccourcie.
 
-Exemple en ACC S1, en sèche, deadlift prioritaire : le samedi dure 49 min.
+Exemple en ACC S1, en sèche, deadlift prioritaire : le samedi dure 54 min.
 
-- En 45 min : 1 série de deadlift pausé et 1 back-off de bench en moins.
-- En 30 min : il reste les top sets du squat et du bench (24 min).
+- En 45 min : 1 série de deadlift pausé, 1 back-off de bench et 1 de squat en moins (44 min).
+- En 30 min : il reste les top sets du squat et du bench (27 min).
 - En 20 min : ça ne tient pas.
 
 **Semaine perdue, absence, compétition (v0.6, T66, T67).** Exemples dans le cycle en sèche (ACC3 → D → INT3* → D) et la prépa de 16 semaines en sèche :
@@ -1688,7 +1818,8 @@ Exemple en ACC S1, en sèche, deadlift prioritaire : le samedi dure 49 min.
 Dans l'audit (`SEANCE-MANQUEE`, `MANQUE-TEMPS`, `ABSENCES`, 22 851 cas) :
 
 - chaque séance manquée, chaque semaine perdue, chaque absence de 2 à 4 semaines et chaque compétition annoncée de 2 à 24 semaines à l'avance, à chaque semaine de chaque plan, donnent un plan valide, sans déplacer la compétition ;
-- chaque séance coupée, de 15 à 90 min, suit l'ordre ci-dessus et ne touche jamais le top set d'un Lourd ; plus de temps ne donne jamais moins de travail.
+- chaque séance coupée, de 15 à 90 min, suit l'ordre ci-dessus et ne touche jamais le top set d'un Lourd ; plus de temps ne donne jamais moins de travail ;
+- la durée de chaque séance (contrôle `DUREES`, 2 760 séances) est la somme de son déroulé, proportionnelle au rythme, croissante avec le réglage des repos, entre 5 et 80 min (2 h pour un mock meet) ; un deload dure moins que la semaine de charge qui le précède.
 
 ---
 
@@ -1722,6 +1853,7 @@ interface AthleteProfile {
   targetWeightClassKg?: number;            // ex. 83, même sans compétition (§8.4)
   equipment?: string[];                    // 'ssb' | 'blocks' | 'pins' (variantes, §5.3, §5.6) ; 'bands' | 'dipBelt' (tractions, §9.7)
   pullups?: { weighted: boolean };         // false : tractions sans lest, 6–10 reps puis niveaux tempo (§9.7)
+  rest?: 'short' | 'normal' | 'long';      // réglage des repos prescrits (§9.8, v0.7) ; défaut : normal
   usesRpe: boolean;
   priorityLift?: Lift;                     // proposé par le moteur, validé par l'athlète
   weakPoints?: Partial<Record<Lift, WeakPoint>>;  // un par lift au plus (§5.5) ; sans réponse, déduit des points de blocage (§10.7)
@@ -1769,8 +1901,9 @@ interface PlannedWeek {
   nutrition: NutritionPhaseType;           // phase de la semaine (séries)
   cycle?: number;                          // numéro du cycle off-season (§7.6)
   tags: ('mock-meet' | 'openers' | 'diet-break' | 'reactive-deload' | 'pushed-deload' | 'partial-deload'
-       | 'control-single' | 'cycle-review' | 'reentry' | 'calibration' | 'busy' | 'no-gym' | 'training-meet')[];
-                                           // diet-break : déclaré par l'athlète, jamais proposé (§8.5) ; busy, no-gym : calendrier (§7.10)
+       | 'control-single' | 'cycle-review' | 'reentry' | 'calibration' | 'busy' | 'no-gym' | 'training-meet' | 'transition')[];
+                                           // diet-break : déclaré par l'athlète, jamais proposé (§8.5) ; busy, no-gym : calendrier (§7.10) ;
+                                           // transition : semaine au format deload après une compétition ou un test de max (§13.6)
   newVariants?: string[];                  // variantes nouvelles : RPE −0,5 pendant leur premier bloc (§5.6)
   rpeAdjust?: Partial<Record<Lift, number>>;  // décision hebdomadaire (§12.2) ; retour à la vague à +0,5 par semaine au plus (INV-09)
 }
@@ -1781,9 +1914,15 @@ interface SetPrescription {
   rpe?: number; rir?: number | [number, number];
   loadKg?: number; loadRangeKg?: [number, number];
   derivedFrom?: 'e1rm' | 'topSetActual' | 'opener' | 'lastTopSet';
+  restSec?: number;                        // repos prescrit après la série (§9.8, v0.7)
 }
 interface ExercisePrescription { exerciseId: string; role: SlotRole; sets: SetPrescription[]; rationale: string[]; }
-interface SessionPrescription { date: string; daysOut?: number; exercises: ExercisePrescription[]; rationale: string[]; }
+interface SessionPrescription { date: string; daysOut?: number; exercises: ExercisePrescription[]; rationale: string[];
+  estimatedMinutes?: number; }             // durée du déroulé, au rythme de l'athlète (§14, v0.7)
+interface SessionStep {                    // une série du déroulé, échauffements compris (§14, v0.7)
+  exerciseId: string; kind: SetKind; reps: number; loadKg?: number; rpe?: number;
+  execSec: number; restSec: number;        // exécution, puis repos prescrit (0 après la dernière série)
+}
 
 // ---------- Logs et état
 interface SetLog {
@@ -1832,6 +1971,7 @@ interface AthleteState {
   pain: Record<string, { active: boolean; exerciseId?: string; lifts: Lift[]; since?: string; resolved?: string; lowSessions: number; streak: number }>;  // §12.4
   techniqueFlags: Record<Lift, string[]>;  // dates des séries en technique dégradée (§10.6)
   accessories: Record<string, { load: number | null; target: number | null; level?: number; top?: number }>;  // double progression (§9.7)
+  pace: number;                            // rythme : durée réelle / durée estimée, appris (§14, v0.7) ; 1 au départ, de 0,7 à 1,6
   rpeReliability?: number;                 // ρ, option (§11.9)
   taperBonus?: number;                     // réponse à l'affûtage apprise, option (§13.3)
   vbt?: Record<string, { a: number; b: number; ok: boolean }>;  // calibration vitesse et RPE, option (§11.6)
@@ -1839,7 +1979,8 @@ interface AthleteState {
 }
 
 // ---------- API (fonctions pures)
-declare function buildMacroPlan(profile: AthleteProfile, phases: NutritionPhase[], comps: Competition[], start: string, cfg: Config): MacroPlan;
+declare function buildMacroPlan(profile: AthleteProfile, phases: NutritionPhase[], comps: Competition[], start: string, cfg: Config,
+  o?: { afterMeet?: boolean }): MacroPlan;  // afterMeet : le cycle s'ouvre par une semaine de transition (§13.6, v0.7)
 declare function generateWeek(plan: MacroPlan, weekIndex: number, template: TemplateDay[], state: AthleteState, cfg: Config): SessionPrescription[];
 declare function adjustForReadiness(session: SessionPrescription, readiness: ReadinessLog, state: AthleteState, cfg: Config): SessionPrescription;  // note, série témoin, douleur (§10.1, §10.2, §12.4)
 declare function warmups(ex: ExercisePrescription, state: AthleteState, cfg: Config, liftAlreadyWarm?: boolean): SetPrescription[];  // §9.6 ; le palier à 90 % est la série témoin
@@ -1869,7 +2010,7 @@ declare function placeDeloads(plan: MacroPlan, calendar: { weekIndex: number; ki
 declare function painUpdate(state: AthleteState, report: { zone: string; score: number; exerciseId?: string; date: string }):
   { state: AthleteState; stop: boolean; F6: boolean; consult: boolean };  // §12.4
 declare function accessoryNext(accessoryId: string, state: AthleteState, prescription: ExercisePrescription,
-  result: { done?: boolean; reps?: number[]; skipped?: boolean; loadKg?: number }): AthleteState;  // §9.7
+  result: { done?: boolean; sets?: number; reps?: number[]; skipped?: boolean; loadKg?: number }): AthleteState;  // §9.7 ; sets : séries cochées (v0.7)
 declare function selectAttempts(state: AthleteState, comp: Competition, cfg: Config): Record<Lift, { opener: number; second: number; third: number; pm: number; mock2: number }>;  // §13.3
 declare function mockMeet(state: AthleteState, done: Record<Lift, { loadKg: number; made: boolean; rpe?: number }[]>, cfg: Config):
   { state: AthleteState; attempts: Record<Lift, { opener: number; second: number; third: number; pm: number }> };  // §13.2 : e1RM recalé, tentatives recalculées
@@ -1880,13 +2021,20 @@ declare function nextAttempt(o: { lift: Lift; mode: 'meet' | 'test' | 'mock' | '
 declare function meetWarmup(lift: Lift, openerKg: number, at: string, state: AthleteState, cfg: Config): { time: string; loadKg: number; reps: number }[];  // §13.4, à rebours depuis l'heure de l'essai (« HH:MM »)
 declare function trainingMeet(plan: MacroPlan, weekIndex: number, cfg: Config): MacroPlan;  // §13.5 : mini-affûtage d'une semaine
 declare function planHomeTest(plan: MacroPlan, fromWeek: number, weeks: 2 | 3, cfg: Config): MacroPlan;  // §13.5 : test de max sur demande
+declare function restFor(set: SetPrescription, ctx: { lift?: Lift; accessoryId?: string; actualRpe?: number; lastOfExercise?: boolean;
+  firstWorkSet?: SetPrescription; lastWarmup?: boolean }, profile: AthleteProfile, cfg: Config): number;  // §9.8 : repos après la série, en secondes
+declare function sessionSteps(session: SessionPrescription, state: AthleteState, profile: AthleteProfile, cfg: Config): SessionStep[];  // §14 : le déroulé, série par série
+declare function sessionMinutes(session: SessionPrescription, state: AthleteState, profile: AthleteProfile, cfg: Config): number;  // §14 : durée au rythme de l'athlète
+declare function learnPace(pace: number, estimatedMinutes: number, actualMinutes: number, cfg: Config): number;  // §14
+declare function trimSession(session: SessionPrescription, minutes: number, state: AthleteState, profile: AthleteProfile, cfg: Config):
+  { session: SessionPrescription; minutes: number; before: number; fits: boolean; cuts: { step: string; id: string; sets: number }[] };  // §14 : manque de temps
 declare function validate(target: SessionPrescription | MacroPlan, cfg: Config): { id: string; message: string }[];
 ```
 
 Extrait de configuration (données, pas du code) :
 
 ```yaml
-version: 0.6.0                  # CONFIG_VERSION, enregistrée sur chaque série (§15.1)
+version: 0.7.0                  # CONFIG_VERSION, enregistrée sur chaque série (§15.1)
 caps: { mainLiftMaxWorkSets: 4, mainLiftMinWorkSets: 2, accessoryMaxSets: 3 }   # exigences produit
 templates: { 5: [MON, TUE, WED, THU, SAT], 4: [MON, TUE, THU, SAT], 3: [MON, WED, FRI] }   # §6.5
 priorityLift: { extraSet: 1, roleOrder: [heavy, volume, medium, technique], afterOtherModulators: true }   # §6.4, §7.4
@@ -1895,7 +2043,8 @@ validation:                     # §10.5
   gap: { easier: [1, 2, 3], harder: [1, 2], default: 1, explicitConfirmsOutlierFrom: 2 }   # « de combien ? », facultatif
   asPlannedWithChangedLoadIsMeasure: true   # série témoin (§10.2)
   askOn: [top, single]          # ressenti demandé seulement sur les top sets et les singles
-  defaultChoiceOn: { top: none, single: none, other: done }   # aucun bouton présélectionné sur les top sets
+  defaultChoiceOn: { top: as_planned, single: as_planned, other: done }   # v0.7 : la coche vaut « comme prévu » ; v0.4 à v0.6 : none sur les top sets
+  tickStartsRest: true          # v0.7 : chaque série cochée lance le repos prescrit (§9.8)
   nudgeAfterAsPlanned: 6        # rappel après 6 « comme prévu » de suite sur un lift
 calibration: { weeks: 2, alpha: 0.6, introWeekRpe: { heavy: 7.0, volume: 6.5, medium: 6.5, technique: 6.0 } }
 smoothing:                      # §11.3
@@ -1943,7 +2092,27 @@ fatigue:                        # §12.1, §12.2
 rounding: { fromRpe: nearest, capped: down }   # §9.5
 readiness: { optional: true, default: normal, note: { 1: red, 2: orange, 3: normal, 4: normal, 5: green_plus }, questions: optional }   # §10.1
 witness: { pct: 0.90, easierBonus: 0.025, overridesNote: true }   # §10.2
-warmup: { barReps: [8, 10], steps: [[0.40, 5], [0.55, 3], [0.70, 2], [0.80, 1], [0.90, 1]], heavySingle: [0.95, 1], deadliftMinKg: 60, alreadyWarmFrom: 0.55, mergeKg: 5 }   # §9.6
+warmup: { barReps: [8, 10], steps: [[0.40, 5], [0.55, 3], [0.70, 2], [0.80, 1], [0.90, 1]], heavySingle: [0.95, 1], deadliftMinKg: 60, alreadyWarmFrom: 0.55, mergeKg: 5,
+          light: { steps: [[0.40, 5], [0.60, 3], [0.80, 2]], heavy: [0.90, 1], heavyFromE1rmShare: 0.85, for: [straight, deload, pct] } }   # §9.6 ; light : rampe courte (v0.7)
+rest:                           # §9.8 (v0.7), en secondes : [RPE minimal, squat et deadlift, bench]
+  top:      [[8.5, 300, 240], [7.5, 240, 210], [0, 210, 180]]   # single : comme un top set
+  backoff:  [[7.5, 210, 180], [0, 180, 150]]
+  straight: [[7, 180, 150], [0, 150, 120]]
+  deload: 120
+  pct: 120
+  opener: [240, 210]
+  mock: 600                     # 10 min entre deux essais, comme en compétition (§13.2)
+  accessory: { compound: 120, bodyweight: 120, isolation: 90, light: 60 }
+  warmup: { below65pct: 60, from65pct: 90, beforeTopSet: 150, beforeHeavySingle: 180, beforeStraightSets: 120 }
+  exerciseChange: { main: 120, accessory: 60 }
+  setting: { short: 0.8, normal: 1.0, long: 1.2 }
+  roundTo: 15
+  bounds: { top: [180, 360], backoff: [120, 240], straight: [120, 210], deload: [90, 150], pct: [90, 150], opener: [180, 300], mock: [480, 720],
+            accessory: [45, 150], warmup: [45, 210], exerciseChange: [60, 150] }
+duration:                       # §14 (v0.7)
+  exec: { setupSec: 20, perRepSec: 4, accessorySetupSec: 10, accessoryPerRepSec: 3, mockAttemptsPerLift: 3 }
+  pace: { start: 1.0, alpha: 0.3, bounds: [0.7, 1.6], ignoreOutside: [0.5, 2.5], onlyCompleteSessions: true }
+transitionWeek: { after: [meet, home-test], format: deload, ofBlock: ACC }   # §13.6 (v0.7)
 weight: { minWeighIns: 4, aggressive: 0.0075, f4Weekly: 0.01, f4Single: 0.015, weighInMargin: { 2h: 0.015, 24h: 0.03 } }   # §8.2 à §8.4
 phase: { changedBy: athlete, proposals: none, reactiveAfterDeficitDays: 14 }   # §8.5
 pain: { stopAt: 4, lowBelow: 3, lowSessions: 2, rpeCap: 7, rampPerWeek: 0.5, consultAt: 7, consultAfterDays: 14 }   # §12.4
@@ -2004,7 +2173,7 @@ stickingPoint: { windowDays: 84, minAnswers: 3, share: 0.6 }   # §10.7
 
 ### 15.1 Journal d'entraînement, versionnage et calibration (v0.6)
 
-**Versionnage.** `CONFIG_VERSION` (0.6.0) est la version des règles. Elle change avec toute règle ou constante qui modifie une prescription. Chaque série enregistrée porte la version qui l'a prescrite (`configVersion`). L'analyse groupe les séries par version : quand une règle change, ses données ne se mélangent pas avec celles de l'ancienne.
+**Versionnage.** `CONFIG_VERSION` (0.7.0) est la version des règles. Elle change avec toute règle ou constante qui modifie une prescription. Chaque série enregistrée porte la version qui l'a prescrite (`configVersion`). L'analyse groupe les séries par version : quand une règle change, ses données ne se mélangent pas avec celles de l'ancienne.
 
 **Format du journal** : un fichier JSON par athlète, qui sert d'échange entre l'app et les outils d'analyse.
 
@@ -2016,9 +2185,9 @@ stickingPoint: { windowDays: 84, minAnswers: 3, share: 0.6 }   # §10.7
   "weeks": [ { "week": 1, "block": "ACC", "phase": "deficit", "loading": true } ],
   "sets": [
     { "date": "2026-09-07", "week": 1, "exId": "squat_hb", "role": "volume", "kind": "top", "reps": 7, "rpe": 7, "load": 115,
-      "status": "as_planned", "ratio": 0.92, "e1rm": 170, "configVersion": "0.6.0" },
+      "status": "as_planned", "ratio": 0.92, "e1rm": 170, "configVersion": "0.7.0" },
     { "date": "2026-09-07", "week": 1, "exId": "squat_hb", "kind": "backoff", "n": 2, "reps": 7, "rpe": 6, "load": 107.5, "rule": 1,
-      "sets": [ { "status": "as_planned" }, { "status": "as_planned" } ], "configVersion": "0.6.0" }
+      "sets": [ { "status": "as_planned" }, { "status": "as_planned" } ], "configVersion": "0.7.0" }
   ],
   "weighIns": [ { "date": "2026-09-07", "kg": 82.5 } ],
   "checkins": [ { "date": "2026-09-07", "note": 5 } ]
@@ -2067,7 +2236,7 @@ stickingPoint: { windowDays: 84, minAnswers: 3, share: 0.6 }   # §10.7
 
 ## 16. Cas de test de référence
 
-Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T35 et T37 à T99 ; son [audit](./reference/audit.js) vérifie T36.
+Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T35 et T37 à T105 ; son [audit](./reference/audit.js) vérifie T36.
 
 | # | Entrée | Attendu |
 |---|---|---|
@@ -2135,10 +2304,10 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T62 | En sèche, ACC S2 : 2 top sets de squat ratés, squat −4,5 % sur 14 j (F1, F2 et F5 au squat, score 4) | **Deload partiel du squat** en S3 : tous ses créneaux en deload, samedi 2 × 3 à **122,5 kg** ; bench et deadlift inchangés ; plan valide. F2 au bench seul (score 1) : RPE −0,5 sur le bench seulement ; avec F3 en plus, sur les 3 lifts |
 | T63 | Deux semaines de suite à score 1 ; douleur à l'épaule (F6) | RPE **−0,5** en S2, **−1** en S3 ; F6 : substitution signalée et RPE −0,5 sur le bench. Aucune sortie ne parle de phase ni de diet break |
 | T64 | Séance manquée, ACC S1 en sèche | 5 jours, mercredi : deadlift Lourd **le jeudi** (pas le samedi : squat Lourd, INV-07) ; 3 jours, lundi : squat Lourd le vendredi, à la place du squat high-bar ; 4 jours, jeudi, et 5 jours, samedi : **perdu**. Plan valide |
-| T65 | Manque de temps, ACC S1 en sèche, deadlift prioritaire : séances de 43,5 / 27 / 37 / 25 / 49 min | Samedi en 45 min : 1 série de DL pausé et 1 back-off de bench en moins (**43,5 min**) ; en 30 min : top sets du squat et du bench seuls (**24 min**) ; en 20 min : ne tient pas. Lundi en 35 min : leg curl, rowing, puis une back-off de bench. Mardi en 20 min : oiseau, élévations latérales, curl marteau (**18 min**) |
+| T65 | Manque de temps, ACC S1 en sèche, deadlift prioritaire : séances de 54,5 / 34 / 41,3 / 28,5 / 54 min (v0.7 : durée du déroulé réel ; 43,5 / 27 / 37 / 25 / 49 avec le forfait de la v0.6) | Samedi en 45 min : 1 série de DL pausé, 1 back-off de bench et 1 de squat en moins (**44,1 min**) ; en 30 min : top sets du squat et du bench seuls (**27 min**) ; en 20 min : ne tient pas. Lundi en 40 min : leg curl, rowing, puis une back-off de bench. Mardi en 20 min : oiseau, élévations latérales, curl marteau, puis triceps (**16,3 min**) |
 | T66 | Semaine perdue, absence | ACC S2 perdue → semaine insérée, puis reprise ; ACC S3 → deload avancé ; INT S3 → single de contrôle gardé, après la reprise ; squat 170 × 0,97 = **164,9**. 2 semaines d'absence en INT S2 → INT relancée à sa S1, bilan traité comme un premier, e1RM × 0,95. Prépa de 16 semaines : 3 semaines d'absence en TRANS S2 → re-planifiée, toujours 16 semaines ; 2 semaines en RÉAL S2 → **peak express** |
 | T67 | Compétition annoncée en ACC S3 d'un cycle en sèche, dans 3, 6 ou 12 semaines | **RÉAL1 → Affût. → Compét** (peak express) ; **INT2 → RÉAL2 → Affût. → Compét** ; **Deload → TRANS3 → Deload → INT3 → RÉAL2 → Affût. → Compét** (deload d'abord : INV-08). Plans valides |
-| T68 | Échauffements, ACC S1 en sèche (§9.6) | Squat 135 kg : barre × 8, 55 × 5, 75 × 3, 95 × 2, 107,5 × 1, **122,5 × 1** (témoin). Deadlift 140 kg : **60** × 5, 77,5 × 3, 97,5 × 2, 112,5 × 1, 125 × 1. DL pausé 115 kg : 60 × 5, 80 × 2, 92,5 × 1, 102,5 × 1. Single de contrôle 157,5 kg : … 142,5 × 1 (témoin), **150 × 1** (95 %) ; squat déjà échauffé : dès **87,5 × 3**. Bench 50 kg : barre, 27,5, 35, 40, 45. Mock : …, 137,5 (témoin), 145. Plans valides (INV-03) |
+| T68 | Échauffements, ACC S1 en sèche (§9.6) | Squat 135 kg : barre × 8, 55 × 5, 75 × 3, 95 × 2, 107,5 × 1, **122,5 × 1** (témoin). Deadlift 140 kg : **60** × 5, 77,5 × 3, 97,5 × 2, 112,5 × 1, 125 × 1. DL pausé 115 kg, en séries droites : **60 × 5, 70 × 3, 92,5 × 2** (rampe courte, v0.7). Single de contrôle 157,5 kg : … 142,5 × 1 (témoin), **150 × 1** (95 %) ; squat déjà échauffé : dès **87,5 × 3**. Bench 50 kg : barre, 27,5, 35, 40, 45. Mock : …, 137,5 (témoin), 145. Plans valides (INV-03) |
 | T69 | Incrément de 1 kg au bench, 2,5 kg ailleurs (§9.5) | Bench du samedi **92 puis 87 kg** ; 2ct du jeudi **86 kg** ; ouverture **102,5 kg** (essais au multiple de 2,5 kg, §13.3) ; squat inchangé (135, 127,5) ; échauffement du bench 20, 37, 51, 64, 74, 83 kg ; plans valides. Un incrément par lift demandé sans lift : erreur |
 | T70 | Back-offs 2 × 5 @ 6,5 à 127,5 kg, squat du samedi (§9.3) | « Plus dur » à chaque séance : buffer **3, 4, 5, 6, 6 %** ; « à la limite » : **4 %** ; ✓ : 2 % ; back-off à −10 % fixe (règle 3) : 2 % ; « plus facile » deux fois depuis 1 % : **0** ; back-offs **127,5 / 125 / 122,5 kg** à 2, 4 et 6 % ; bench inchangé (92,5 puis 87,5) |
 | T71 | Squat pausé 2 × 4 @ 6 à 115 kg, « plus facile », squat mesuré 4 jours plus tôt (§11.4) | Écart 0,6 kg : ratio 0,87 → **0,8736**, E squat **170** ; sans squat récent : rien ; 2e « plus facile » : α 0,6, ratio **0,8778**, créneau à **117,5 kg** à la même semaine du bloc ; partage (option) : E squat 170,35, ratio 0,8709 ; « comme prévu » : rien |
@@ -2168,8 +2337,14 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T95 | Mode auto (§11.9) | 1er top set « plus facile » → règle v0.5, **171,97**, filtre recalé ; 3 semaines de 7 top sets (57 % de « comme prévu ») → le filtre prend la main au 21e ; semaine 4 : **170,32 ± 1,3**, « plus facile » → 170,75 (gain 0,09) ; 25 « comme prévu » → trop régulier, v0.5 (171,97) ; mode forcé → filtre |
 | T96 | Semaine suivante (§11.9) | Mode v0.5, m = 1,5 au squat → 170 × 1,003 = **170,51**, bench 115,23, filtre recalé ; mode filtre → sa vitesse (0,2 %) ; passage en sèche → vitesse 0,099 % (0,199 − 0,1) ; semaine sans charge → inchangé ; absence (169,98 × 0,95 = 161,48) → reprise par le filtre, **161,80 ± 4,85** (3 %) la semaine suivante |
 | T97 | Projection à 10 semaines de charge (§11.9) | 170 × 1,002¹⁰ = **173,4 kg**, de **165,9 à 181,0** (80 %) |
-| T98 | Versionnage (§15.1) | `CONFIG_VERSION` = **0.6.0** ; chaque série du journal porte sa version ; journal mêlé (10 séries en 0.5.0, 134 en 0.6.0) → erreurs de RPE groupées par version |
+| T98 | Versionnage (§15.1) | `CONFIG_VERSION` = **0.7.0** ; chaque série du journal porte sa version ; journal mêlé (10 séries en 0.5.0, 134 en 0.7.0) → erreurs de RPE groupées par version |
 | T99 | Journal d'exemple et `calibrate.js` (§15.1) | Journal à jour (`simulate.js --journal`) ; rejeu exact de l'e1RM de la simulation ; **72 top sets**, biais de RPE **+0,11**, moyenne absolue **0,40** ; ρ = **0,76** ; filtre aux commandes ; squat **170,3 ± 1,9 kg** ; poids moyen **76,2 kg** |
+| T100 | Repos prescrits (§9.8). Samedi d'ACC S3 en sèche : squat 1 × 5 @ 8,5 + 2 × 5 @ 7,5, bench idem, DL pausé 2 × 4 @ 6,5 | Top set : **5 min** au squat, **4 min** au bench ; back-offs **3 min 30** et **3 min** ; Technique **2 min 30** ; dernière série d'un exercice **2 min**. Top set noté « plus dur » (RPE 9,5 réel) : 5 min ; « plus facile » (RPE 7) : 3 min 30. Deload et % de l'ouverture **2 min** ; ouverture 4 min (3 min 30 au bench), sa back-off sans RPE 3 min ; essai d'un mock **10 min** (8 à 12 selon le réglage). Renforcement : tractions et rowing 2 min, triceps 1 min 30, élévations 1 min, 1 min pour changer d'exercice. Échauffement du squat : 1 min × 3, 1 min 30 × 2, puis **2 min 30** après la série témoin ; 2 min avant des séries droites ; **3 min** après le palier à 95 % d'un single lourd. Réglages courts et longs : × 0,8 et × 1,2, arrondis à 15 s, dans les bornes de la famille (top set @ 9 : 4 min · 5 min · 6 min) |
+| T101 | Déroulé et durée (§14), même samedi | **23 séries** dans l'ordre, dont 15 d'échauffement ; 812 s d'exécution et 2 580 s de repos : **56,5 min** ; rien après la dernière série ; rythme 1,2 : 67,8 min ; repos courts : 47,5 min. Semaine d'ACC S3 : 53 / 35 / 39 / 28 / 57 min ; deload : 28 / 19 / 24 / 18 / 32 ; mock meet : **108 min** ; semaine de compétition : 23 / repos / 28 / 10 min |
+| T102 | Rythme appris (§14) | 66 min pour 55 estimées : 1 → **1,06** ; 8 fois de suite : **1,19** ; une séance de 20 min ou de 3 h ne compte pas ; bornes **0,7** et **1,6** |
+| T103 | Rampe d'échauffement courte (§9.6), ACC S1 en sèche | Bench 2ct Technique 85 kg : **barre × 8, 35 × 5, 50 × 3, 67,5 × 2** ; squat pausé 115 kg : barre, 45, 70, 92,5 ; le même déjà échauffé : 70 × 3, 92,5 × 2 ; squat en deload 125 kg : barre, 50, 75, 100 ; 2 × 2 à 80 % de l'ouverture (120 kg) : barre, 47,5, 72,5, 95. Deadlift 2 × 3 à 150 kg en prépa (86 % de l'e1RM) : 60, 90, 120, puis **135 × 1**. Top set du mardi inchangé, avec sa série témoin |
+| T104 | Semaine de transition (§13.6), cycle en sèche demandé après une compétition | **Transition → ACC3 → Deload → INT3\* → Deload**, 9 semaines (8 sans `afterMeet`) ; samedi de la transition : squat **2 × 3 à 125 kg**, bench 2 × 3 à 85 kg, DL pausé 2 × 2 à 102,5 kg, comme le deload d'ACC ; renforcement à 1 série ; prépa de 16 semaines suivie de ce cycle : plan valide |
+| T105 | Renforcement, une coche par série (§9.7) : rowing 3 × 10 à 24 kg | 3 séries cochées : comme ✓, **11 reps** visées ; 2 cochées : rien ne change ; aucune : rien ; reps saisies (12, 12, 12) : elles l'emportent, **26 kg** |
 
 ---
 
@@ -2211,6 +2386,8 @@ Le moteur combine des pratiques de coaching établies et des résultats de reche
 - **Filtre de Kalman** : Kalman, 1960 (*Journal of Basic Engineering*). Ici à deux états par lift, l'e1RM et la vitesse de progression (§11.9).
 - **Volume et fréquence** : volume et fréquence ont des relations dose-réponse distinctes avec la force et l'hypertrophie, et la relation volume-force n'est pas celle du volume-hypertrophie (Pelland et al., 2024, prépublication SportRxiv). Durée et intensité sont les facteurs qui pèsent le plus sur les gains (Swinton, Schoenfeld et Murphy, 2024, *Sports Medicine*).
 - **VBT** : prédiction du 1RM par la vitesse (Greig et al., 2023, *Sports Medicine*) ; validité des apps smartphone (Trowell et al., 2024, *PeerJ* ; validation sur des powerlifteurs, *PLOS ONE*, 2024).
+- **Repos entre les séries** : entre 50 et 90 % du 1RM, 3 à 5 min de repos permettent plus de reps sur plusieurs séries et de plus grands gains de force absolue (revue de de Salles et al., 2009, *Sports Medicine*). Chez des pratiquants entraînés, il faut plus de 2 min pour maximiser les gains de force (revue systématique de Grgic et al., 2018, *Sports Medicine*). Chez 21 hommes entraînés, 8 semaines à 3 min de repos ont donné plus de force et d'épaisseur musculaire qu'à 1 min (Schoenfeld et al., 2016, *JSCR*). Pour l'hypertrophie, un petit avantage au-delà de 60 s, et plus de différence nette au-delà de 90 s (méta-analyse bayésienne de Singer et al., 2024, *Frontiers in Sports and Active Living*). D'où les repos prescrits (§9.8) : longs sur les séries lourdes, courts sur le renforcement.
+- **Deload, définition** : une période de stress d'entraînement réduit, pour dissiper la fatigue, récupérer et préparer la suite (consensus Delphi de coachs experts, Bell et al., 2023, *Sports Medicine – Open*). D'où le format de la semaine de transition après une compétition (§13.6), qui reste une pratique de coachs plus qu'un résultat de recherche.
 
 ---
 
@@ -2277,7 +2454,19 @@ La semaine TEST est supprimée (§7.6). Elle est remplacée par le single de con
 | 8 | Disques de 0,5 kg (ancienne question 6) | Pas de micro-disques (décision 3) : sauts de 2,5 kg partout. Le moteur accepte un incrément par lift le jour où il y en a | §9.5 |
 | 9 | Règles nouvelles qui touchent l'e1RM | Adoptées seulement si la simulation le justifie : erreur de suivi en baisse d'au moins 10 %, aucun scénario dégradé de plus de 5 %, validateurs paresseux compris. **Adoptée** : le filtre de Kalman en mode auto (−15,3 %, aucun scénario dégradé). **Laissées en option** : courbe reps-% personnelle (−1,4 %), séries droites qui font bouger l'e1RM (−3,8 %), échecs répétés (−0,01 %), fiabilité du RPE (+0,9 %), réponse à l'affûtage apprise (−9,5 % sur l'erreur du PM, mais +3,5 % pour le cas par défaut) | §11.8, §11.9, §13.3 |
 
-### 18.6 Questions restantes (non bloquantes)
+### 18.6 Décisions de la v0.7
+
+| # | Demande ou constat | Décision | Où |
+|---|---|---|---|
+| 1 | « J'ouvre l'app, je tombe direct sur ma séance, je dois juste cocher mes séries si c'est le RPE auquel ça doit être, et ça lance un chrono pour le temps de pause » | Une coche par série, top sets compris : elle vaut « comme prévu » et lance le repos prescrit. « Plus facile », « plus dur » et « raté » restent à un geste. Cela remplace la décision 4 de la v0.4 (aucun bouton mis en avant) ; son rappel après 6 « comme prévu » de suite est gardé, et le mode auto de l'e1RM ne se fie pas à des validations toutes identiques | §10.5, §11.9, [app](../../app/README.md) |
+| 2 | Audit de coach : les repos étaient une ligne indicative, alors que le RPE lu par le moteur en dépend | Repos prescrits série par série, selon le type de série, le RPE et le lift ; réglage courts, normaux ou longs, dans des bornes | §9.8 |
+| 3 | Audit : la durée annoncée des séances était sous-estimée de 17 % sur la semaine | Durée calculée sur le déroulé réel (exécution, repos, échauffements générés) ; rythme de l'athlète appris ; « manque de temps » coupe sur cette durée | §14 |
+| 4 | Audit : 12 min d'échauffement avant deux séries Technique à RPE 6, ou avant un deload | Rampe courte pour les séries qui ne sont pas un top set ; rampe complète et série témoin inchangées avant un top set | §9.6 |
+| 5 | Audit : après une compétition ou un test de max, l'Accumulation reprenait le lundi | Semaine de transition au format deload en tête du cycle suivant | §13.6 |
+| 6 | Renforcement coché série par série | L'exercice ne progresse que si toutes ses séries sont cochées ; le détail des reps l'emporte | §9.7 |
+| 7 | Recommandations de l'audit qui reviendraient sur un de tes choix, ou que rien ne mesure encore | Non appliquées sans ton accord : elles sont listées, avec leurs raisons, dans l'[audit v0.7](./audit-v07.md#5-recommandations-non-appliquées-sans-ton-accord) | [audit v0.7](./audit-v07.md) |
+
+### 18.7 Questions restantes (non bloquantes)
 
 1. **Données réelles** : les règles sont calibrées sur des athlètes virtuels. Quelques mois de ton journal (§15.1), rejoués par `calibrate.js`, diront si le bruit du RPE, la pente de la courbe reps-% et les buffers supposés tiennent. Les options laissées désactivées seront jugées à nouveau sur ces données.
 2. **Date de compétition** : aucune pour l'instant. Le jour où tu en fixes une, le planificateur construit la prépa à rebours et vérifie la pesée (§7.5, §8.4, §13).

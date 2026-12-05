@@ -2,7 +2,7 @@
 
 > Tu n'as pas de date de compétition pour l'instant : ton programme en cours est dans [`programme-actuel.md`](./programme-actuel.md). Ce document montre ce que ferait le moteur avec une compétition, ici hypothétique.
 >
-> Programme produit par les règles de la [spécification](./specification.md) (v0.6 : charges des 16 semaines vérifiées avec le moteur de référence, identiques à la v0.5). Chaque charge est calculée avec ses formules (table RPE, back-offs, arrondis). Toutes les charges sont **indicatives** : dans l'app, elles sont recalculées chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3).
+> Programme produit par les règles de la [spécification](./specification.md) (v0.7 : charges des 16 semaines vérifiées avec le moteur de référence, identiques à la v0.5 ; la v0.7 y ajoute les repos prescrits, la durée des séances et la semaine de transition après la compétition). Chaque charge est calculée avec ses formules (table RPE, back-offs, arrondis). Toutes les charges sont **indicatives** : dans l'app, elles sont recalculées chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3).
 
 ---
 
@@ -283,6 +283,8 @@ Les back-offs sont recalculées d'après ton top set **réel**. 3 séries au tot
 
 > Mercredi, le deadlift passe en modéré (pas de single) parce que le mock meet du samedi contient le deadlift lourd.
 >
+> **Repos (v0.7)** : 10 min entre deux essais d'un même lift, comme en compétition (§9.8, §13.2) ; 8 min avec des repos courts, 12 avec des repos longs. Avec les échauffements, la séance dure environ 1 h 50.
+>
 > **Après le mock meet**, le meilleur essai réussi de chaque lift recale son e1RM comme un single de contrôle (α = 0,6), puis les tentatives sont recalculées (§13.2). Par exemple, au squat, 155 kg @ 7 puis 162,5 kg @ 8,5 : e1RM 170 → 171,8, ouverture 157,5, 2e 167,5, 3e 172,5. Un 2e à RPE 8 ou moins ouvre un 3e (167,5 kg) ; au-delà, on s'arrête là.
 
 #### S14 — Réalisation 3 · Maintien · semaine du 08/03/2027
@@ -386,6 +388,7 @@ Avec les e1RM actuels et un bonus d'affûtage de +1 % (PM = e1RM × 1,01) :
   | Deadlift (160) | 09:32 65 × 5 · 09:36 87,5 × 3 · 09:40 112,5 × 2 · 09:44 127,5 × 1 · 09:48 145 × 1 · 09:52 152,5 × 1 |
 
 - **Si tu progresses pendant la prépa** (par exemple e1RM 175 / 117,5 / 180 en fin de Réalisation), le moteur recalcule tout : ouvertures 160 / 107,5 / 165, 2es 170 / 115 / 175, 3es planifiés 177,5 / 117,5 / 182,5.
+- **Après la compétition** (§13.6, v0.7) : tes résultats recalent les e1RM, puis le cycle suivant s'ouvre par une **semaine de transition** au format deload, avant de reprendre le volume. Avec ces e1RM, en déficit : 5 séances de 18 à 32 min, 2 séries par créneau, 80 % de l'e1RM au plus. Le samedi : squat 2 × 3 à 125 kg, bench 2 × 3 à 85 kg, deadlift pausé 2 × 2 à 102,5 kg. Viennent ensuite ACC3 → Deload → INT3 → Deload, soit 9 semaines au lieu de 8.
 
 ---
 

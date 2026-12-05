@@ -1286,7 +1286,7 @@ function runAudit() {
     const dfail = (msg) => { df++; if (!dex) dex = msg; more('DUREES', msg); };
     const FAMILY = { top: 'top', single: 'top', backoff: 'backoff', straight: 'straight', deload: 'deload', pct: 'pct', opener: 'opener', mock: 'mock', accessory: 'accessory', warmup: 'warmup' };
     // Plages du §9.8 au réglage normal, en secondes
-    const NORMAL = { top: [180, 300], backoff: [150, 210], straight: [120, 180], deload: [120, 120], pct: [120, 120], opener: [210, 240], mock: [360, 360], accessory: [60, 120], warmup: [60, 180] };
+    const NORMAL = { top: [180, 300], backoff: [150, 210], straight: [120, 180], deload: [120, 120], pct: [120, 120], opener: [210, 240], mock: [600, 600], accessory: [60, 120], warmup: [60, 180] };
     const E = PROFILES[0].E, stats = {};
     GOALS.forEach((goal) => PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => {
       const plan = P.buildPlan({ goal, phase, level });
@@ -1331,7 +1331,7 @@ function runAudit() {
           const ms = P.sessionMinutes(s, { E, opt: { rest: 'short' } }), ml = P.sessionMinutes(s, { E, opt: { rest: 'long' } });
           if (!(ms < m && m < ml)) dfail(`${where} : ${ms} / ${m} / ${ml} min (courts, normaux, longs)`);
           const isMock = s.items.some((it) => it.role === 'mock');
-          if (m < 5 || m > (isMock ? 95 : 80)) dfail(`${where} : ${m.toFixed(1)} min`);
+          if (m < 5 || m > (isMock ? 120 : 80)) dfail(`${where} : ${m.toFixed(1)} min`);
           const t = P.trimSession(s, m - 5, { E });
           if (t.fits && !(t.minutes <= m - 5 + 1e-9)) dfail(`${where} : coupe à ${t.minutes} min pour ${m - 5}`);
           if (Math.abs(t.minutes - P.sessionMinutes(t.session, { E })) > 1e-9) dfail(`${where} : durée de la séance coupée incohérente`);
@@ -1347,7 +1347,7 @@ function runAudit() {
     out.durations = {};
     Object.keys(stats).sort().forEach((k) => { const a = stats[k]; out.durations[k] = { n: a.length, mean: a.reduce((x, y) => x + y, 0) / a.length, min: Math.min.apply(null, a), max: Math.max.apply(null, a) }; });
     check('REPOS', 'Repos prescrits de toutes les séries de tous les plans, échauffements et renforcement compris, avec les trois réglages : multiples de 15 s, dans les bornes de leur famille, courts ≤ normaux ≤ longs, plages du §9.8 au réglage normal, rien après la dernière série, changement d\'exercice à 2 min (1 min en renforcement)', n, f, ex);
-    check('DUREES', 'Durée de toutes les séances : égale à la somme du déroulé, proportionnelle au rythme de l\'athlète, croissante avec le réglage des repos, de 5 à 80 min (95 pour un mock meet) ; un deload dure moins que la semaine de charge d\'avant ; « manque de temps » cohérent avec la durée', dn, df, dex);
+    check('DUREES', 'Durée de toutes les séances : égale à la somme du déroulé, proportionnelle au rythme de l\'athlète, croissante avec le réglage des repos, de 5 à 80 min (2 h pour un mock meet) ; un deload dure moins que la semaine de charge d\'avant ; « manque de temps » cohérent avec la durée', dn, df, dex);
   }
   {
     // b. Semaine de transition : le cycle qui suit une compétition ou un test de max

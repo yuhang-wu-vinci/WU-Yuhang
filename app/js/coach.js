@@ -851,7 +851,7 @@
         hasMock = true;
         V.mock.state = stopped ? 'stopped' : open ? 'todo' : 'done';
         total++; if (!open || stopped) resolved++;
-        // Essais : 6 min entre deux essais du même lift (§9.8)
+        // Essais : 10 min entre deux essais du même lift, comme en compétition (§9.8, §13.2)
         reg(V.mock, { id: 'x' + i + '-mock', ex: i, warm: warmLeft, same: function () { return open && done.length > 0; },
           rest: function (last) { return P.restFor(first, { lift: lift, last: last, opt: p.opt }); },
           step: function () { return base({ kind: 'mock', load: V.mock.next.load, reps: 1, rpe: null, pos: done.length + 1, of: 3 }); } });

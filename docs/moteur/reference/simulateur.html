@@ -301,7 +301,7 @@ details.warm li.wit { font-weight: 600; }
 
 <div class="page">
   <header class="masthead">
-    <p class="eyebrow">Moteur de programmation powerlifting · v0.6</p>
+    <p class="eyebrow">Moteur de programmation powerlifting · v0.7</p>
     <h1>Simulateur de blocs</h1>
     <p class="lede">Chaque charge sort de l'e1RM et des règles du moteur, arrondie à 2,5 kg. Notez votre forme du jour, faites la série témoin de l'échauffement, puis validez les top sets et les back-offs comme dans l'app : la séance, l'e1RM et sa fourchette, le buffer des back-offs et les semaines suivantes en tiennent compte. Le poids moyen de la semaine classe la sèche, et chaque fin de semaine décide de la suite : rien, un RPE plus bas, une série en moins ou un deload réactif.</p>
   </header>
@@ -426,8 +426,8 @@ details.warm li.wit { font-weight: 600; }
   </section>
 
   <footer>
-    <p>Règles de la spécification v0.6 : table RPE de type RTS ; progression prévue par semaine de charge (<span id="g-values"></span>), nulle en déficit agressif ; « plus facile » de 1, 2 ou 3 reps et « plus dur » de 1 rep ou « à la limite », 1 sans réponse. e1RM en mode auto : la règle de la v0.5 (lissage α = 0,4, porté à 0,6 en calibration, sur les singles et quand deux validations de suite vont dans le même sens ; un écart de plus de 8 % à confirmer ; une variante donne la moitié de son écart au lift et un quart à son ratio), puis le filtre de Kalman dès 20 top sets jugés, s'il n'y en a pas plus de 95 % « comme prévu » ; fourchette à ± 1 écart type. Check-in en une note de 1 à 5 ; série témoin à 90 % du top set, qui prime sur la note (plus facile : +2,5 % sur le top set). Back-offs à RPE prévu − 1 avec un buffer de fatigue de 2 %, appris par exercice ; arrêt à RPE prévu + 1,5 ou sur un échec. Échauffements générés : barre, puis 40, 55, 70, 80 et 90 % du top set. Déficit agressif quand la perte dépasse 0,75 % par semaine sur 2 semaines, F4 au-delà de 1 % deux semaines de suite ou de 1,5 % en une semaine ; le moteur ne propose jamais de changer de phase. Fin de semaine : score de fatigue (F1 et F4 double en sèche), puis RPE −0,5, une série de moins ou deload réactif, partiel si un seul lift fatigue. Lift prioritaire par les ratios et les percentiles OpenPowerlifting de la catégorie ; deload repoussé d'une semaine si tout le bloc s'est bien passé ; tractions au poids du corps, 6 à 10 reps ; bilan de cycle du départ au single de contrôle, sans apprentissage de la vitesse au premier bilan.</p>
-    <p>Simplifications du simulateur : un top set non validé compte comme « comme prévu », alors que dans l'app aucun bouton n'est présélectionné. Un seul ressenti vaut pour toutes les back-offs d'un créneau. Les pesées du matin sont simulées chaque jour, sans bruit, à la vitesse choisie, depuis 3 semaines avant le début du plan ; en surplus, la cible est de +0,25 % par semaine. Pas de douleur, de séance manquée, de calendrier ni de validation des séries droites ici. Le simulateur montre un seul cycle : la vitesse apprise et la décision de volume du bilan s'appliqueraient au cycle suivant. Disques par côté calculés pour une barre de 20 kg, sans colliers.</p>
+    <p>Règles de la spécification v0.7 : table RPE de type RTS ; progression prévue par semaine de charge (<span id="g-values"></span>), nulle en déficit agressif ; « plus facile » de 1, 2 ou 3 reps et « plus dur » de 1 rep ou « à la limite », 1 sans réponse. e1RM en mode auto : la règle de la v0.5 (lissage α = 0,4, porté à 0,6 en calibration, sur les singles et quand deux validations de suite vont dans le même sens ; un écart de plus de 8 % à confirmer ; une variante donne la moitié de son écart au lift et un quart à son ratio), puis le filtre de Kalman dès 20 top sets jugés, s'il n'y en a pas plus de 95 % « comme prévu » ; fourchette à ± 1 écart type. Check-in en une note de 1 à 5 ; série témoin à 90 % du top set, qui prime sur la note (plus facile : +2,5 % sur le top set). Back-offs à RPE prévu − 1 avec un buffer de fatigue de 2 %, appris par exercice ; arrêt à RPE prévu + 1,5 ou sur un échec. Échauffements générés : barre, puis 40, 55, 70, 80 et 90 % du top set. Déficit agressif quand la perte dépasse 0,75 % par semaine sur 2 semaines, F4 au-delà de 1 % deux semaines de suite ou de 1,5 % en une semaine ; le moteur ne propose jamais de changer de phase. Fin de semaine : score de fatigue (F1 et F4 double en sèche), puis RPE −0,5, une série de moins ou deload réactif, partiel si un seul lift fatigue. Lift prioritaire par les ratios et les percentiles OpenPowerlifting de la catégorie ; deload repoussé d'une semaine si tout le bloc s'est bien passé ; tractions au poids du corps, 6 à 10 reps ; bilan de cycle du départ au single de contrôle, sans apprentissage de la vitesse au premier bilan.</p>
+    <p>Simplifications du simulateur : un top set non validé compte comme « comme prévu » ; dans l'app, c'est ce que vaut la coche (v0.7). Les repos prescrits et la durée des séances ne sont pas affichés ici : ils sont dans l'app. Un seul ressenti vaut pour toutes les back-offs d'un créneau. Les pesées du matin sont simulées chaque jour, sans bruit, à la vitesse choisie, depuis 3 semaines avant le début du plan ; en surplus, la cible est de +0,25 % par semaine. Pas de douleur, de séance manquée, de calendrier ni de validation des séries droites ici. Le simulateur montre un seul cycle : la vitesse apprise et la décision de volume du bilan s'appliqueraient au cycle suivant. Disques par côté calculés pour une barre de 20 kg, sans colliers.</p>
   </footer>
 </div>
 
@@ -623,7 +623,7 @@ details.warm li.wit { font-weight: 600; }
           it.feel = S.witness[it.key] || null;
           var t = it.lines[0];
           if (!(t.kind === 'top' || t.kind === 'single')) return;
-          // Aucun bouton présélectionné dans l'app (§10.5) ; ici, un top set non validé compte comme « comme prévu »
+          // Dans l'app, la coche vaut « comme prévu » (§10.5, v0.7) ; ici, un top set non validé compte de même
           var v = S.validations[it.key] || null, status = v ? v.status : 'as_planned';
           var kind = wk.calib ? 'calib' : t.kind === 'single' ? 'control' : 'standard';
           // Série témoin plus facile : le top set monte de 2,5 %, et « comme prévu » sur cette charge est une mesure (§10.2)
@@ -1018,7 +1018,7 @@ details.warm li.wit { font-weight: 600; }
       var d = u.after - u.before;
       return 'e1RM du jour ' + fmt1(it.obs.e1rm) + ' → ' + LIFT_NAME[it.lift] + ' ' + fmt1(u.before) + ' → ' + fmt1(u.after) + ' <span class="' + (d >= 0 ? 'up' : 'down') + '">' + signed(d) + '</span>' + how + band;
     };
-    if (!st) effect = 'Pas encore validé. Dans l\'app, aucun bouton n\'est présélectionné : il faut en toucher un. Ici, le top set compte comme « comme prévu ».';
+    if (!st) effect = 'Pas encore validé. Dans l\'app, la coche vaut « comme prévu » ; ici, un top set non validé compte de même.';
     else if (st === 'as_planned') effect = it.loadChanged
       ? 'Comme prévu, sur une charge montée par la série témoin : c\'est une mesure. ' + moved()
       : 'RPE ' + fmt(t.rpe) + ' confirmé : la prédiction de l\'e1RM tient, rien ne bouge' + (u.sd1 < u.sd0 - 0.05 ? ' ; la fourchette se resserre (± ' + fmt1(u.sd0) + ' → ± ' + fmt1(u.sd1) + ' kg).' : '.');

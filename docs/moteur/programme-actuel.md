@@ -1,8 +1,10 @@
 # Programme en cours : sèche, sans compétition
 
-> Calculé avec le [moteur de référence](./reference/README.md) (spécification v0.6) et tes réponses. Les charges sont **indicatives** : l'app les recalcule chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3). Celles de ce document supposent que tu valides chaque top set « comme prévu » : le moteur prévoit alors une progression de +0,1 % de ton e1RM par semaine de charge, même en sèche (§11.3). Le cycle 1 est détaillé semaine par semaine. Le cycle 2 reprend la même structure, avec une variante changée.
+> Calculé avec le [moteur de référence](./reference/README.md) (spécification v0.7) et tes réponses. Les charges sont **indicatives** : l'app les recalcule chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3). Celles de ce document supposent que tu valides chaque top set « comme prévu » : le moteur prévoit alors une progression de +0,1 % de ton e1RM par semaine de charge, même en sèche (§11.3). Le cycle 1 est détaillé semaine par semaine. Le cycle 2 reprend la même structure, avec une variante changée.
 >
-> **Ce qui change avec la v0.6** : les échauffements et la série témoin sont affichés (§5) ; le check-in tient en une note facultative (§9) ; les tractions restent au poids du corps (§4) ; l'e1RM est donné avec sa fourchette (§9) ; et la sèche ne s'arrête que quand tu le décides, donc plus de diet break proposé en S4 et S16 (§3). Les charges des mouvements principaux sont les mêmes qu'en v0.4 et v0.5.
+> **Ce qui change avec la v0.7** : chaque série se valide d'une coche, qui lance le chrono du repos prescrit (§5, §9) ; la durée de chaque séance est annoncée (§5) ; l'échauffement des créneaux Technique et des deloads est plus court (§5). Aucune charge ne change. Le détail est dans l'[audit v0.7](./audit-v07.md).
+>
+> **Depuis la v0.6** : les échauffements et la série témoin sont affichés (§5) ; le check-in tient en une note facultative (§9) ; les tractions restent au poids du corps (§4) ; l'e1RM est donné avec sa fourchette (§9) ; et la sèche ne s'arrête que quand tu le décides, donc plus de diet break proposé en S4 et S16 (§3). Les charges des mouvements principaux sont les mêmes qu'en v0.4 et v0.5.
 
 ---
 
@@ -112,11 +114,13 @@ Ce qui la remplace :
 
 **Échauffements** (§9.6) : l'app les affiche avant chaque mouvement. Ils ne comptent pas dans les séries.
 
-- Barre × 8–10, puis 40, 55, 70, 80 et 90 % de la première charge de travail, et 95 % avant un single lourd.
+- **Avant un top set ou un single** : barre × 8–10, puis 40, 55, 70, 80 et 90 % de la première charge de travail, et 95 % avant un single lourd.
+- **Avant un créneau Technique ou en deload** (v0.7) : une rampe courte, barre × 8–10, puis 40, 60 et 80 %. Ces séries sont à RPE 6 ou 6,5 : six paliers avant elles, c'était 12 min pour rien. La rampe courte en prend 7 min 30.
 - Le deadlift part de 60 kg (la barre avec deux disques de 20 kg).
 - Un lift déjà échauffé dans la séance démarre à 55 %.
 - Deux paliers à moins de 5 kg d'écart sont fusionnés.
 - Le palier à 90 % est la **série témoin** : 1 rep, que tu notes « plus facile », « comme prévu » ou « plus dur ». « Plus facile » ajoute 2,5 % au top set ; « plus dur » l'allège (exemples au §9). Les créneaux Technique, en séries droites, n'en ont pas.
+- Entre deux paliers : 1 min, puis 1 min 30 à partir de 65 % de la charge de travail, et 2 min 30 après la série témoin.
 
 Échauffements de S1 :
 
@@ -126,13 +130,46 @@ Ce qui la remplace :
 | Lun | Bench compétition (85 kg) | barre × 8–10 · 35 × 5 · 47,5 × 3 · 60 × 2 · 67,5 × 1 · **77,5 × 1 (témoin)** |
 | Mar | Bench 2ct (82,5 kg) | barre × 8–10 · 32,5 × 5 · 45 × 3 · 57,5 × 2 · 65 × 1 · **75 × 1 (témoin)** |
 | Mer | Deadlift compétition (140 kg) | 60 × 5 · 77,5 × 3 · 97,5 × 2 · 112,5 × 1 · **125 × 1 (témoin)** |
-| Mer | Squat pausé 2 s (115 kg) | barre × 8–10 · 45 × 5 · 62,5 × 3 · 80 × 2 · 92,5 × 1 · 102,5 × 1 |
-| Jeu | Bench 2ct (85 kg) | barre × 8–10 · 35 × 5 · 47,5 × 3 · 60 × 2 · 67,5 × 1 · 77,5 × 1 |
+| Mer | Squat pausé 2 s (115 kg) | barre × 8–10 · 45 × 5 · 70 × 3 · 92,5 × 2 |
+| Jeu | Bench 2ct (85 kg) | barre × 8–10 · 35 × 5 · 50 × 3 · 67,5 × 2 |
 | Sam | Squat compétition (135 kg) | barre × 8–10 · 55 × 5 · 75 × 3 · 95 × 2 · 107,5 × 1 · **122,5 × 1 (témoin)** |
 | Sam | Bench compétition (92,5 kg) | barre × 8–10 · 37,5 × 5 · 50 × 3 · 65 × 2 · 75 × 1 · **82,5 × 1 (témoin)** |
-| Sam | Deadlift pausé (115 kg) | 60 × 5 · 80 × 2 · 92,5 × 1 · 102,5 × 1 |
+| Sam | Deadlift pausé (115 kg) | 60 × 5 · 70 × 3 · 92,5 × 2 |
 
 Le mercredi, le squat pausé vient après le deadlift : le squat n'est pas encore échauffé, il repart de la barre.
+
+**Repos** (§9.8) : chaque série cochée lance le chrono de son repos. Il dépend de la série, de son RPE et du lift.
+
+| Série | Squat, deadlift | Bench |
+|---|---|---|
+| Top set ou single @ 8,5 (S3) | 5 min | 4 min |
+| Top set ou single @ 7,5 ou 8 | 4 min | 3 min 30 |
+| Top set @ 7 (lundi et mardi de S1) | 3 min 30 | 3 min |
+| Back-off @ 7,5 | 3 min 30 | 3 min |
+| Back-off @ 7 ou moins | 3 min | 2 min 30 |
+| Technique @ 7 (S7) | 3 min | 2 min 30 |
+| Technique @ 6 ou 6,5 | 2 min 30 | 2 min |
+| Deload | 2 min | 2 min |
+
+- **Renforcement** : rowing et tractions 2 min ; leg curl, curl marteau et triceps 1 min 30 ; élévations latérales et oiseau 1 min.
+- **Changement d'exercice** : 2 min, 1 min entre deux exercices de renforcement.
+- Si tu notes un top set « plus facile » ou « plus dur », le repos suit le RPE réel.
+- Tu peux choisir des repos courts (× 0,8) ou longs (× 1,2) dans ton profil. Ce sont des cibles : le chrono signale la fin, à toi de repartir.
+
+**Durée des séances** (§14), échauffements et repos compris, en minutes :
+
+| Semaine | Lun | Mar | Mer | Jeu | Sam |
+|---|---|---|---|---|---|
+| S1 (ACC) | 55 | 34 | 41 | 28 | 54 |
+| S2 | 56 | 35 | 41 | 28 | 54 |
+| S3 | 56 | 35 | 43 | 28 | 57 |
+| S4 (deload) | 28 | 19 | 24 | 18 | 32 |
+| S5 (INT) | 46 | 32 | 40 | 27 | 53 |
+| S6 | 47 | 33 | 41 | 28 | 54 |
+| S7 (singles de contrôle) | 47 | 33 | 44 | 28 | 59 |
+| S8 (deload) | 28 | 19 | 24 | 18 | 34 |
+
+Ce sont des estimations à un rythme de référence : 3 h 30 par semaine de charge, 2 h en deload. L'app apprend ton rythme réel au fil des séances et corrige ces durées. Avec des repos courts, la semaine de S1 passe de 3 h 32 à 3 h 05 ; avec des repos longs, à 4 h 06.
 
 ### Bloc 1 · Accumulation (S1–S3)
 
@@ -365,6 +402,14 @@ Projection à −0,5 %/sem., toutes les semaines en déficit :
 ---
 
 ## 9. Ce que l'app fera en pratique
+
+**La séance, en trois gestes** (v0.7)
+
+- **Tu ouvres l'app : elle est sur la séance du jour.** Pas de bouton « commencer » : la séance démarre à ta première série cochée.
+- **En bas de l'écran, la prochaine série** : exercice, charge, reps, RPE prévu et disques par côté, avec une grande coche. Tu coches quand la série est faite au RPE prévu.
+- **La coche lance le chrono du repos** prescrit, puis affiche la série suivante. À la fin du repos, le téléphone sonne, et vibre s'il le peut.
+
+« Autre RPE », à côté de la coche, sert quand un top set était plus facile, plus dur ou raté : c'est ce retour qui fait bouger tes charges (exemples plus bas). Après 6 top sets « comme prévu » de suite sur un lift, l'app te le rappelle.
 
 **Check-in et série témoin**
 

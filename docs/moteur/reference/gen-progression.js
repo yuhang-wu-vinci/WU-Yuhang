@@ -74,7 +74,7 @@ const w = (s = '') => L.push(s);
 
 w('# Progression : à quelle vitesse, et comment le moteur te fait progresser');
 w();
-w('> Généré par [`reference/gen-progression.js`](./reference/gen-progression.js) avec le [moteur de référence](./reference/README.md) (spécification v0.6). Chaque chiffre sort du moteur, de son [audit](./reference/audit.js) ou de ses [simulations](./reference/simulate.js). Pour le mettre à jour : `node gen-progression.js`.');
+w('> Généré par [`reference/gen-progression.js`](./reference/gen-progression.js) avec le [moteur de référence](./reference/README.md) (spécification v0.7). Chaque chiffre sort du moteur, de son [audit](./reference/audit.js) ou de ses [simulations](./reference/simulate.js). Pour le mettre à jour : `node gen-progression.js`.');
 w();
 w('---');
 w();
@@ -346,7 +346,7 @@ w('## 9. Mon avis de coach pour toi');
 w();
 w('1. **Ne cherche pas à aller plus vite pendant la sèche.** Plus de séries ou plus de RPE en déficit, c\'est surtout plus de fatigue. Le moteur garde le volume qui entretient ta force et prévoit une petite progression.');
 w(`2. **Tu es déjà sous la limite de la −83.** Continuer la sèche sert à perdre du gras, pas à faire la catégorie. Décide au bilan de S8 (fin janvier) : finis la sèche au plus tard au bilan de S16, puis passe au maintien vers 82–83 kg. Ta vitesse attendue passe alors de ${pc(perYear.deficit, 0)} à ${pc(perYear.maintenance)} par an, et le moteur passe à des cycles de ${shape.maintenance.weeks} semaines, avec plus de volume et des RPE jusqu'à 9.`);
-w(`3. **Valide honnêtement chaque top set, et dis de combien quand c'est nettement plus facile.** C'est ce qui permet au moteur de suivre et d'apprendre ta progression. Avec « de combien ? », un e1RM de départ trop bas de 12 % est rattrapé en ${simBy.T2.v05.convergedMedian} semaines au lieu de ${simBy.T2.v04.convergedMedian}.`);
+w(`3. **Valide honnêtement chaque top set, et dis de combien quand c'est nettement plus facile.** C'est ce qui permet au moteur de suivre et d'apprendre ta progression. Depuis la v0.7, une coche suffit quand la série était au RPE prévu ; elle n'est juste que dans ce cas. Avec « de combien ? », un e1RM de départ trop bas de 12 % est rattrapé en ${simBy.T2.v05.convergedMedian} semaines au lieu de ${simBy.T2.v04.convergedMedian}.`);
 w(`4. **Le deadlift est ton lift prioritaire** : deadlift / squat = ${num(E.deadlift / E.squat, 2)}, sous la plage habituelle (1,05 à 1,25), donc le moteur le propose de lui-même ([spécification §6.4](./specification.md#64-lift-prioritaire)). En sèche, il a 4 séries le mercredi ; au maintien et en surplus, où le Lourd est déjà à 4, la série en plus va sur le deadlift pausé du samedi. Le leg curl passe à 3 séries. Coût en fatigue faible.`);
 w('5. **Pour voir ta vraie progression**, fais une compétition ou un test de max après un mini-pic, de préférence hors sèche. Le moteur suit ta force du moment, fatigue comprise ; affûtée, elle est un peu plus haute.');
 w('6. **Quand c\'est trop simple**, les leviers sont dans l\'ordre : « plus facile » avec « de combien ? », la tendance (2 validations de suite dans le même sens), la vitesse apprise au bilan, le volume ou le RPE ajoutés au bilan, et le deload repoussé quand tout va bien. Le détail et les limites sont dans l\'[audit v0.5](./audit-v05.md).');

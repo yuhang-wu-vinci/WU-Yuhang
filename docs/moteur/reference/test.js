@@ -1029,32 +1029,32 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
     [rest(sq, 0), rest(bp, 0), rest(sq, 1), rest(bp, 1), rest(dp, 0), rest(sq, 1, { last: true }), rest(sq, 0, { rpe: 9.5 }), rest(sq, 0, { rpe: 7 })],
     [300, 240, 210, 180, 150, 120, 300, 210]);
   const dl = day(cut, 3, 'Mer').items[0], op = day(comp, 14, 'Sam').items[0], mk = day(comp, 12, 'Sam').items[0], pc = day(comp, 15, 'Lun').items[0];
-  eq('T100 deload et % de l\'ouverture → 2 min ; ouverture → 4 min (3 min 30 au bench), sa back-off sans RPE → 3 min ; essais d\'un mock → 6 min ; renforcement : tractions et rowing 2 min, triceps 1 min 30, élévations 1 min, 1 min pour changer d\'exercice',
+  eq('T100 deload et % de l\'ouverture → 2 min ; ouverture → 4 min (3 min 30 au bench), sa back-off sans RPE → 3 min ; essais d\'un mock → 10 min, comme en compétition (§13.2) ; renforcement : tractions et rowing 2 min, triceps 1 min 30, élévations 1 min, 1 min pour changer d\'exercice',
     [rest(dl, 0), rest(pc, 0), rest(op, 0), P.restFor(op.lines[0], { lift: 'bench' }), rest(op, 1), rest(mk, 0),
       ['pullup', 'row', 'triceps', 'lateral'].map((a) => P.restFor({ kind: 'accessory' }, { accId: a })), P.restFor({ kind: 'accessory' }, { accId: 'row', last: true })],
-    [120, 120, 240, 210, 180, 360, [120, 120, 90, 60], 60]);
+    [120, 120, 240, 210, 180, 600, [120, 120, 90, 60], 60]);
   const stp = P.sessionSteps(sam, o), wr = (i) => stp.filter((x) => x.item === i && x.kind === 'warmup').map((x) => x.rest);
   const ctrl = { day: 'Sam', items: [{ exId: 'squat', lift: 'squat', role: 'heavy', lines: P.loadingSlot('squat', 'heavy', { block: 'INT', k: 3, L: 3, control: true }, 'deficit', E175, opt) }], acc: [] };
   eq('T100 échauffement : 1 min sous 65 % de la 1re charge, 1 min 30 au-delà, 2 min 30 après la série témoin ; 2 min avant des séries droites ; 3 min après le palier à 95 % d\'un single lourd',
     [wr(0), wr(2), P.sessionSteps(ctrl, o).filter((x) => x.kind === 'warmup').map((x) => x.rest)],
     [[60, 60, 60, 90, 90, 150], [60, 60, 120], [60, 60, 60, 90, 90, 90, 180]]);
   const all = (k) => ['top', 'backoff', 'straight', 'deload', 'opener', 'mock'].map((kind) => [9, 8, 7, 6].map((rpe) => P.restFor({ kind, rpe }, { lift: 'squat', opt: { rest: k } })));
-  eq('T100 réglage des repos : courts (× 0,8) et longs (× 1,2), arrondis à 15 s, dans les bornes de la famille (top set 3 à 6 min, back-off 2 à 4, série droite 2 à 3 min 30, deload 1 min 30 à 2 min 30)',
+  eq('T100 réglage des repos : courts (× 0,8) et longs (× 1,2), arrondis à 15 s, dans les bornes de la famille (top set 3 à 6 min, back-off 2 à 4, série droite 2 à 3 min 30, deload 1 min 30 à 2 min 30, essais d\'un mock 8 à 12 min)',
     [all('short'), all('normal'), all('long')],
-    [[[240, 195, 180, 180], [165, 165, 150, 150], [150, 150, 150, 120], [90, 90, 90, 90], [195, 195, 195, 195], [300, 300, 300, 300]],
-      [[300, 240, 210, 210], [210, 210, 180, 180], [180, 180, 180, 150], [120, 120, 120, 120], [240, 240, 240, 240], [360, 360, 360, 360]],
-      [[360, 285, 255, 255], [240, 240, 210, 210], [210, 210, 210, 180], [150, 150, 150, 150], [285, 285, 285, 285], [435, 435, 435, 435]]]);
+    [[[240, 195, 180, 180], [165, 165, 150, 150], [150, 150, 150, 120], [90, 90, 90, 90], [195, 195, 195, 195], [480, 480, 480, 480]],
+      [[300, 240, 210, 210], [210, 210, 180, 180], [180, 180, 180, 150], [120, 120, 120, 120], [240, 240, 240, 240], [600, 600, 600, 600]],
+      [[360, 285, 255, 255], [240, 240, 210, 210], [210, 210, 210, 180], [150, 150, 150, 150], [285, 285, 285, 285], [720, 720, 720, 720]]]);
 
   // T101 : déroulé et durée d'une séance
   const sum = (k) => stp.reduce((a, x) => a + x[k], 0);
-  eq('T101 samedi d\'ACC S3 : 23 séries dans l\'ordre, dont 15 d\'échauffement ; 13 min 30 d\'exécution et 40 min 30 de repos, soit 56 min 30 ; rien après la dernière série ; avec un rythme de 1,2 : 67,8 min ; repos courts : 47,5 min',
+  eq('T101 samedi d\'ACC S3 : 23 séries dans l\'ordre, dont 15 d\'échauffement ; 13 min 30 d\'exécution et 43 min de repos, soit 56 min 30 ; rien après la dernière série ; avec un rythme de 1,2 : 67,8 min ; repos courts : 47,5 min',
     [stp.length, stp.filter((x) => x.kind === 'warmup').length, sum('exec'), sum('rest'), r1(P.sessionMinutes(sam, o)), stp[stp.length - 1].rest,
       stp.slice(6, 9).map((x) => [x.kind, x.load, x.reps, x.rpe, x.exec, x.rest]), r1(P.sessionMinutes(sam, { E: E175, opt, pace: 1.2 })), r1(P.sessionMinutes(sam, { E: E175, opt: Object.assign({ rest: 'short' }, opt) }))],
     [23, 15, 812, 2580, 56.5, 0, [['top', 140, 5, 8.5, 40, 300], ['backoff', 132.5, 5, 7.5, 40, 210], ['backoff', 132.5, 5, 7.5, 40, 120]], 67.8, 47.5]);
-  eq('T101 durées : semaine d\'ACC S3 en sèche ; deload ; mock meet (1 h 24) ; semaine de compétition',
+  eq('T101 durées : semaine d\'ACC S3 en sèche ; deload ; mock meet (1 h 48, avec 10 min entre les essais) ; semaine de compétition',
     [week(cut, 2).map((s) => Math.round(P.sessionMinutes(s, o))), week(cut, 3).map((s) => Math.round(P.sessionMinutes(s, o))), Math.round(P.sessionMinutes(day(comp, 12, 'Sam'), o)),
       week(comp, 15).map((s) => (s.special ? s.special : Math.round(P.sessionMinutes(s, o))))],
-    [[53, 35, 39, 28, 57], [28, 19, 24, 18, 32], 84, [23, 'rest', 28, 10, 'meet']]);
+    [[53, 35, 39, 28, 57], [28, 19, 24, 18, 32], 108, [23, 'rest', 28, 10, 'meet']]);
 
   // T102 : rythme appris
   let pace = 1;

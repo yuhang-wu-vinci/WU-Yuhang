@@ -2267,7 +2267,9 @@
   //   top set, single     RPE ≥ 8,5 : 5 min / 4 min · RPE 7,5 à 8 : 4 min / 3 min 30 · en dessous : 3 min 30 / 3 min
   //   back-off            RPE ≥ 7,5 : 3 min 30 / 3 min · en dessous, ou sans RPE : 3 min / 2 min 30
   //   série droite        RPE ≥ 7 : 3 min / 2 min 30 · en dessous : 2 min 30 / 2 min
-  //   deload, % de l'ouverture : 2 min · ouverture : 4 min / 3 min 30 · essais d'un mock : 6 min
+  //   deload, % de l'ouverture : 2 min · ouverture : 4 min / 3 min 30
+  //   essais d'un mock    10 min, comme entre deux essais en compétition (§13.2 : 8 à 12 min, soit les réglages courts,
+  //                       normaux et longs)
   //   renforcement        composé et poids du corps 2 min · isolation 1 min 30 · isolation légère 1 min
   //   échauffement        palier sous 65 % de la 1re charge de travail : 1 min · au-delà : 1 min 30 ; dernier palier :
   //                       2 min 30 avant un top set (3 min avant un single lourd, un essai, une ouverture), 2 min sinon
@@ -2278,12 +2280,12 @@
     top: [[8.5, 300, 240], [7.5, 240, 210], [0, 210, 180]],
     backoff: [[7.5, 210, 180], [0, 180, 150]],
     straight: [[7, 180, 150], [0, 150, 120]],
-    deload: [[0, 120, 120]], pct: [[0, 120, 120]], opener: [[0, 240, 210]], mock: [[0, 360, 360]],
+    deload: [[0, 120, 120]], pct: [[0, 120, 120]], opener: [[0, 240, 210]], mock: [[0, 600, 600]],
     accessory: { compound: 120, bodyweight: 120, isolation: 90, light: 60 },
     warmup: [[0.65, 90], [0, 60]], beforeWork: { heavy: 180, top: 150, straight: 120 },
     transition: 120, transitionAcc: 60,
     scale: { short: 0.8, normal: 1, long: 1.2 }, step: 15,
-    range: { top: [180, 360], backoff: [120, 240], straight: [120, 210], deload: [90, 150], pct: [90, 150], opener: [180, 300], mock: [300, 480],
+    range: { top: [180, 360], backoff: [120, 240], straight: [120, 210], deload: [90, 150], pct: [90, 150], opener: [180, 300], mock: [480, 720],
       accessory: [45, 150], warmup: [45, 210], transition: [60, 150] },
   };
   function restRound(sec, family, opt) {

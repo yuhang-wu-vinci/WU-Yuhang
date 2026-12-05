@@ -687,7 +687,7 @@ async function finishSession(page) {
     let after = C.sessionCalc(await stored(pb), C.dayName(d2, day)).view.items[mi.i].mock;
     ok('B1 premier essai enregistré', after.done.length === 1 && !!after.next, after);
     has('B1 repos entre deux essais : long, comme en compétition', await flat(pb, '#rest'), 'Repos ' + clock(after.rest));
-    ok('B1 six minutes aux réglages de départ', after.rest === 360, after.rest);
+    ok('B1 dix minutes aux réglages de départ', after.rest === 600, after.rest);
     has('B1 deuxième essai calculé', await text(pb, '#mock-' + mi.i + '-next'), fr(after.next.load));
     await pb.click('#mock-' + mi.i + '-made');
     await pb.click('[id="mock-' + mi.i + '-rpe-9"]');

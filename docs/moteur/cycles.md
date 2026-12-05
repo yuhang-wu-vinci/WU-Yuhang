@@ -1,6 +1,6 @@
 # Tous les cycles, selon ta phase nutritionnelle
 
-> Généré par [`reference/gen-cycles.js`](./reference/gen-cycles.js) avec le [moteur de référence](./reference/README.md) (spécification v0.6). Pour le mettre à jour : `node gen-cycles.js`.
+> Généré par [`reference/gen-cycles.js`](./reference/gen-cycles.js) avec le [moteur de référence](./reference/README.md) (spécification v0.7). Pour le mettre à jour : `node gen-cycles.js`.
 >
 > **Hypothèses** : e1RM de départ S 170 · B 115 · D 175 kg, niveau intermédiaire, template 5 jours (ta semaine), **deadlift prioritaire**, sauts de 2,5 kg. Chaque top set est supposé validé « comme prévu » : le moteur ajoute alors seulement la progression prévue à chaque semaine de charge (+0,1 % en sèche, +0,2 % au maintien, +0,25 % en surplus). En vrai, les charges suivent tes validations, séance après séance (§10, §11).
 
@@ -366,6 +366,18 @@ Avec une date de compétition, la préparation remplace les cycles off-season. C
 | S16 | Compétition | Lun : 2×2 · 125 | Lun : 2×2 · 90 | Mer : 1×2 · 112,5 |
 
 **Tentatives prévues** (calculées en direct le jour J, §13.3) : Squat 157,5 / 167,5 / 175 · Bench 107,5 / 115 / 120 · Deadlift 162,5 / 172,5 / 180 · total visé 475 kg. Hors sèche, le moteur compte +1 % d'affûtage : ouverture à 91 %.
+
+### Après la compétition
+
+Le cycle off-season qui suit une compétition, ou un test de max, commence par une **semaine de transition** au format deload (§13.6 de la spécification, v0.7) : 2 séries par créneau, sans top set, à 80 % de l'e1RM au plus, avec le renforcement d'un deload. L'accumulation reprend la semaine d'après.
+
+| Phase | Cycle après la compétition | Samedi de la transition |
+|---|---|---|
+| Sèche (déficit) | T · ACC3 · D · INT3 · D (9 sem.) | Squat compétition 2×3 · 125 ; Bench compétition 2×3 · 85 ; Deadlift pausé (sous les genoux) 2×2 · 102,5 |
+| Maintien | T · ACC5 · D · INT4 · D (12 sem.) | Squat compétition 2×3 · 125 ; Bench compétition 2×3 · 85 ; Deadlift pausé (sous les genoux) 2×2 · 102,5 |
+| Surplus | T · ACC6 · D · INT4 · D (13 sem.) | Squat compétition 2×3 · 127,5 ; Bench compétition 2×3 · 87,5 ; Deadlift pausé (sous les genoux) 2×2 · 102,5 |
+
+T : semaine de transition. Les charges sont calculées ici sur les e1RM de départ ; dans l'app, elles partent des e1RM recalés par le résultat de la compétition.
 
 ---
 
