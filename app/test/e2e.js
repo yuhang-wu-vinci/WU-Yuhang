@@ -1,0 +1,653 @@
+// Test de bout en bout : l'app dans un navigateur au format téléphone (Chromium piloté par Playwright).
+//   node app/test/e2e.js [dossier où enregistrer des captures d'écran]
+// L'athlète de référence s'inscrit, fait ses séances, valide ses séries ; les semaines passent (l'horloge du navigateur est
+// pilotée par le test). On vérifie ce que l'app affiche et enregistre, qu'aucune page ne déborde de l'écran, et qu'aucune
+// erreur n'apparaît dans la console. Les vues rares (mock meet, ouvertures, jour J) sont ouvertes sur un document préparé
+// par le coach, hors navigateur.
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const P = require('../js/engine.js');
+const C = require('../js/coach.js');
+let chromium;
+try { chromium = require('playwright').chromium; } catch (e) { console.log('Ce test a besoin de Playwright : npm install playwright'); process.exit(1); }
+
+const ROOT = path.join(__dirname, '..');
+const SHOTS = process.argv[2] || null;
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
+const KEY = 'coach-pl:v1';
+
+let passed = 0, failed = 0;
+function ok(label, cond, detail) {
+  if (cond) { passed++; return true; }
+  failed++;
+  console.log('ÉCHEC  ' + label + (detail !== undefined ? '\n       ' + (typeof detail === 'string' ? detail : JSON.stringify(detail)) : ''));
+  return false;
+}
+function has(label, text, part) { return ok(label, String(text).toLowerCase().indexOf(String(part).toLowerCase()) >= 0, 'attendu « ' + part + ' » dans : ' + String(text).replace(/\s+/g, ' ').slice(0, 400)); }
+function fr(x) { return String(Math.round(x * 100) / 100).replace('.', ','); }
+
+function serve() {
+  return new Promise(function (resolve) {
+    const srv = http.createServer(function (req, res) {
+      let p = decodeURIComponent(req.url.split('?')[0]);
+      if (p.charAt(p.length - 1) === '/') p += 'index.html';
+      const file = path.join(ROOT, path.normalize(p));
+      if (file.indexOf(ROOT) !== 0 || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end('absent'); return; }
+      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+      fs.createReadStream(file).pipe(res);
+    });
+    srv.listen(0, '127.0.0.1', function () { resolve({ srv: srv, url: 'http://127.0.0.1:' + srv.address().port + '/' }); });
+  });
+}
+
+// ---------- Le coach, hors navigateur : pour préparer un document à une date donnée (séances « comme prévu »)
+function profile(over) {
+  return Object.assign({ E: { squat: 170, bench: 115, deadlift: 175 }, sex: 'M', level: 'intermediate', phase: 'deficit', tpl: 5, inc: 2.5,
+    equipment: [], pullupsWeighted: false, priority: 'auto', bodyweight: 82.3, classLimit: 83, start: '2026-12-07', certainty: 'known' }, over || {});
+}
+function playSession(doc, day, date) {
+  if (!C.startSession(doc, day, date, 0)) return;
+  for (let guard = 0; guard < 400; guard++) {
+    const v = C.sessionCalc(doc, day).view;
+    if (v.special === 'meet') {
+      const m = v.meet.filter(function (x) { return x.next; })[0];
+      if (!m) break;
+      C.input(doc, day, { t: 'meet', lift: m.lift, attempts: m.done.concat([{ load: m.next.load, made: true, rpe: [8, 9, 9.5][m.done.length] }]) });
+      continue;
+    }
+    if (v.special) break;
+    let acted = false;
+    for (const it of v.items) {
+      if (it.stopped) continue;
+      if (it.top && it.top.state === 'todo') { C.input(doc, day, { t: 'top', key: it.key, status: 'as_planned' }); acted = true; break; }
+      if (it.bo && !it.bo.locked) {
+        const r = it.bo.rows.filter(function (x) { return x.state === 'todo'; })[0];
+        if (r) { C.input(doc, day, { t: 'bo', key: it.key, k: r.k, s: 'ok' }); acted = true; break; }
+      }
+      let hit = null;
+      it.groups.forEach(function (g) { const r = g.rows.filter(function (x) { return x.state === 'todo'; })[0]; if (r && !hit) hit = { g: g, r: r }; });
+      if (hit) { C.input(doc, day, { t: 'set', key: it.key, li: hit.g.li, k: hit.r.k, s: 'ok' }); acted = true; break; }
+      if (it.opener && it.opener.state === 'todo') { C.input(doc, day, { t: 'opener', key: it.key, made: true, rpe: 7.5 }); acted = true; break; }
+      if (it.mock && it.mock.next && !(doc.week.sessions[day].items[it.key] || {}).mockEnd) {
+        C.input(doc, day, { t: 'mock', key: it.key, attempts: it.mock.done.concat([{ load: it.mock.next.load, made: true, rpe: it.mock.done.length ? 9 : 8 }]) }); acted = true; break;
+      }
+    }
+    if (acted) continue;
+    const a = v.acc.filter(function (x) { return x.state === 'todo'; })[0];
+    if (!a) break;
+    C.input(doc, day, { t: 'acc', accId: a.accId, res: 'done' });
+  }
+  C.finishSession(doc, day, 0);
+}
+// Joue toutes les séances, jour après jour, jusqu'à la veille de `until` ; s'arrête avant si `stop(séance du jour)` dit oui
+function playUntil(doc, from, until, stop) {
+  for (let d = from; d < until; d = C.addDays(d, 1)) {
+    C.advance(doc, d);
+    const s = C.overview(doc, d).sessions.filter(function (x) { return x.today && x.state === 'todo'; })[0];
+    if (!s) continue;
+    if (stop && stop(s, d)) return d;
+    playSession(doc, s.day, d);
+  }
+  return until;
+}
+
+// ---------- Outils de page
+function watch(page, errors) {
+  page.on('pageerror', function (e) { errors.push('exception : ' + e.message); });
+  page.on('console', function (m) { if (m.type() === 'error' && !/fonts\.(googleapis|gstatic)/.test(m.text() + ' ' + (m.location().url || ''))) errors.push('console : ' + m.text()); });
+}
+async function setDate(page, iso, hhmm) { await page.clock.setFixedTime(new Date(iso + 'T' + (hhmm || '18:00') + ':00+01:00')); }
+async function reopen(page, iso) { await setDate(page, iso); await page.reload(); await page.waitForSelector('#app > *'); }
+async function stored(page) { return page.evaluate(function (k) { const x = JSON.parse(localStorage.getItem(k) || 'null'); return x ? x.doc : null; }, KEY); }
+async function inject(page, doc) { await page.evaluate(function (a) { localStorage.setItem(a[0], JSON.stringify({ rev: 1, savedAt: 0, doc: a[1] })); }, [KEY, doc]); }
+async function tab(page, name) { await page.click('#tab-' + name); await page.waitForSelector('#page-' + name); }
+async function text(page, sel) { return (await page.innerText(sel)).replace(/ /g, ' '); }
+let shot = 0;
+async function snap(page, name) {
+  if (!SHOTS) return;
+  fs.mkdirSync(SHOTS, { recursive: true });
+  shot++;
+  await page.screenshot({ path: path.join(SHOTS, (shot < 10 ? '0' : '') + shot + '-' + name + '.png'), fullPage: false });
+}
+// Mise en page : rien ne dépasse de l'écran, pas de texte technique à l'affichage, cibles tactiles assez grandes
+async function layout(page, name) {
+  const r = await page.evaluate(function () {
+    const de = document.documentElement, vw = de.clientWidth, wide = [], small = [];
+    document.querySelectorAll('#app *, .sheet *').forEach(function (el) {
+      const b = el.getBoundingClientRect();
+      if (!b.width || !b.height || el.closest('svg')) return;
+      if (b.right > vw + 0.5 || b.left < -0.5) wide.push((el.id || el.className || el.tagName) + ' [' + Math.round(b.left) + ' ; ' + Math.round(b.right) + ']');
+      if (/^(BUTTON|A|SELECT)$/.test(el.tagName) || (el.tagName === 'INPUT' && el.type !== 'checkbox')) { if (b.height < 36 || b.width < 36) small.push((el.id || el.className) + ' ' + Math.round(b.width) + '×' + Math.round(b.height)); }
+    });
+    const ids = {}, dup = [];
+    document.querySelectorAll('[id]').forEach(function (el) { if (ids[el.id]) dup.push(el.id); ids[el.id] = true; });
+    return { sw: de.scrollWidth, vw: vw, wide: wide.slice(0, 6), small: small.slice(0, 6), dup: dup.slice(0, 6), text: document.body.innerText };
+  });
+  ok(name + ' : pas de défilement horizontal', r.sw <= r.vw, r.sw + ' > ' + r.vw);
+  ok(name + ' : rien ne dépasse de l\'écran', !r.wide.length, r.wide);
+  ok(name + ' : cibles tactiles d\'au moins 36 px', !r.small.length, r.small);
+  ok(name + ' : identifiants uniques', !r.dup.length, r.dup);
+  const bad = /undefined|NaN|\[object|\bnull\b|Infinity/.exec(r.text);
+  ok(name + ' : aucun texte technique affiché', !bad, bad && r.text.slice(Math.max(0, bad.index - 80), bad.index + 40));
+  await snap(page, name.replace(/[^a-z0-9]+/gi, '-').toLowerCase());
+  return r.text;
+}
+// Fait la séance ouverte : valide tout « comme prévu » (top sets, back-offs, séries, renforcement)
+async function doSession(page) {
+  for (let guard = 0; guard < 300; guard++) {
+    const id = await page.evaluate(function () {
+      const vis = function (el) { return !!el && el.offsetParent !== null; };
+      const pick = function (sel) { return Array.prototype.filter.call(document.querySelectorAll(sel), vis)[0]; };
+      let el = pick('.ex:not(.closed) .set.todo .ok');
+      if (!el) { const t = Array.prototype.filter.call(document.querySelectorAll('.ex:not(.closed) .topset'), function (x) { return vis(x) && !x.querySelector('.result') && x.querySelector('.valid'); })[0]; el = t && t.querySelector('.v-as_planned'); }
+      if (!el) el = pick('#acc-card button[id$="-ok"]');
+      return el ? el.id : null;
+    });
+    if (!id) break;
+    await page.click('[id="' + id + '"]');
+  }
+}
+async function openCard(page, i) { if (await page.$('#card-' + i + '.closed')) await page.click('#ex-' + i); }
+async function finishSession(page) {
+  await page.click('#finish-session');
+  if (await page.$('#sheet-yes')) await page.click('#sheet-yes');
+  await page.waitForSelector('#summary-ok');
+  const t = await text(page, '.sheet');
+  await page.click('#summary-ok');
+  return t;
+}
+
+(async function main() {
+  const web = await serve();
+  const browser = await chromium.launch();
+  const errors = [];
+  const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true, locale: 'fr-FR', timezoneId: 'Europe/Paris', acceptDownloads: true };
+  const fonts = function (ctx) { return ctx.route(/fonts\.(googleapis|gstatic)\.com/, function (route) { route.fulfill({ status: 200, contentType: 'text/css', body: '' }); }); };
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'coach-pl-'));
+  try {
+    // =================================================================================================
+    // A. Un athlète s'inscrit et s'entraîne
+    // =================================================================================================
+    const ctx = await browser.newContext(phone);
+    await fonts(ctx);
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await setDate(page, '2026-12-07');
+    await page.goto(web.url);
+    await page.waitForSelector('#onboarding');
+
+    // ---- A1. Inscription en 4 étapes
+    ok('A1 Continuer est inactif sans les trois max', await page.isDisabled('#onb-next'));
+    await page.fill('#onb-squat', '170');
+    await page.fill('#onb-bench', '115');
+    ok('A1 toujours inactif avec deux max', await page.isDisabled('#onb-next'));
+    await page.click('#onb-est-deadlift');
+    await page.fill('#est-load', '150');
+    await page.click('#est-reps-5');
+    await page.click('#est-rpe-8');
+    has('A1 estimation depuis une série', await text(page, '#est-out'), 'Max estimé : ' + fr(Math.round(C.estimate(150, 5, 8) * 10) / 10));
+    await layout(page, 'A1 feuille estimation');
+    await page.click('#est-use');
+    ok('A1 l\'estimation remplit le champ', (await page.inputValue('#onb-deadlift')) === fr(Math.round(C.estimate(150, 5, 8) * 2) / 2), await page.inputValue('#onb-deadlift'));
+    await page.fill('#onb-deadlift', '175');
+    ok('A1 Continuer devient actif', !(await page.isDisabled('#onb-next')));
+    await layout(page, 'A1 inscription max');
+    await page.click('#onb-next');
+    await page.click('#onb-sex-M');
+    ok('A1 étape 2 : poids obligatoire', await page.isDisabled('#onb-next'));
+    await page.fill('#onb-bw', '82,3');
+    await page.click('#onb-level-intermediate');
+    await layout(page, 'A1 inscription athlete');
+    await page.click('#onb-next');
+    await page.click('#onb-tpl-5');
+    await page.click('#onb-phase-deficit');
+    await page.click('#onb-inc-2_5');
+    await layout(page, 'A1 inscription entrainement');
+    await page.click('#onb-next');
+    await page.click('#onb-start-this');
+    await layout(page, 'A1 inscription depart');
+    await page.click('#onb-next');
+    await page.waitForSelector('#page-aujourdhui');
+    let doc = await stored(page);
+    ok('A1 document créé et enregistré', !!doc && doc.start === '2026-12-07' && doc.profile.tpl === 5 && doc.profile.classLimit === 83 && doc.E0.squat === 170, doc && [doc.start, doc.profile]);
+    ok('A1 pesée du jour enregistrée', doc.weighIns.length === 1 && doc.weighIns[0].kg === 82.3);
+
+    // Référence : le même athlète créé par le coach hors navigateur
+    const ref = C.create(profile());
+    C.logWeight(ref, '2026-12-07', 82.3);
+    C.advance(ref, '2026-12-07');
+    C.startSession(ref, 'Lun', '2026-12-07', 0);
+    const refV = C.sessionCalc(ref, 'Lun').view;
+
+    // ---- A2. Aujourd'hui : la séance du jour
+    let t = await layout(page, 'A2 aujourdhui');
+    has('A2 séance du jour affichée', await text(page, '#focus-session'), 'SÉANCE DU JOUR');
+    has('A2 premier exercice et sa charge', await text(page, '#focus-session'), refV.items[0].name);
+    has('A2 charge du premier top set', await text(page, '#focus-session'), fr(refV.items[0].top.line.load) + ' kg');
+    has('A2 semaine affichée', t.toLowerCase(), 'accumulation · semaine 1 sur 3');
+    has('A2 max estimés', await text(page, '#e1rm-card'), '170,0');
+
+    // ---- A3. Séance du lundi : tout « comme prévu »
+    await page.click('#start-session');
+    await page.waitForSelector('#page-seance');
+    has('A3 charge du top set', await text(page, '#x0-topset'), fr(refV.items[0].top.line.load));
+    ok('A3 aucune réponse présélectionnée', (await page.$$('#x0-topset .valid button[aria-pressed="true"]')).length === 0);
+    ok('A3 back-offs verrouillées avant le top set', (await page.$$('#card-0 .set.locked')).length === refV.items[0].bo.rows.length);
+    has('A3 échauffement affiché', await text(page, '#card-0 .warm'), 'barre × 8');
+    await layout(page, 'A3 seance debut');
+    await page.click('#checkin-3');
+    await page.click('#x0-warm-0');
+    await page.click('#x0-top-as_planned');
+    has('A3 e1RM confirmé', await text(page, '#x0-result'), 'confirmé : 170,0 kg');
+    ok('A3 back-offs débloquées', (await page.$$('#card-0 .set.todo')).length === refV.items[0].bo.rows.length);
+    has('A3 minuteur de repos lancé', await text(page, '#rest-timer'), 'Repos 0:0');
+    await layout(page, 'A3 top set valide');
+    await doSession(page);
+    const total = refV.total;
+    has('A3 toutes les séries validées', await text(page, '#session-count'), total + ' / ' + total);
+    await layout(page, 'A3 seance complete');
+    let sum = await finishSession(page);
+    has('A3 résumé de fin de séance', sum, 'BIEN JOUÉ');
+    doc = await stored(page);
+    ok('A3 séance au journal', doc.log.length === 1 && doc.log[0].day === 'Lun' && doc.log[0].work > 0, doc.log.length);
+    ok('A3 le journal a toutes les séries', doc.log[0].sets.length >= refV.items.length);
+
+    // ---- A4. Après la séance
+    await page.waitForSelector('#done-today');
+    t = await layout(page, 'A4 aujourdhui apres seance');
+    has('A4 séance du jour faite', t, 'Séance du jour faite');
+    ok('A4 lundi coché dans la semaine', await page.$('#strip-Lun.done') !== null);
+    has('A4 prochaine séance proposée', await text(page, '#focus-session'), 'PROCHAINE SÉANCE · MARDI');
+    await page.click('#strip-Lun');
+    has('A4 détail de la séance faite', await text(page, '.sheet'), 'comme prévu');
+    await layout(page, 'A4 feuille seance faite');
+    await page.click('#sheet-close');
+
+    // ---- A5. Les autres pages
+    await tab(page, 'programme');
+    t = await layout(page, 'A5 programme');
+    has('A5 semaine en cours ouverte', await text(page, '#wk-0'), 'cette semaine');
+    has('A5 la séance faite y figure', await text(page, '#wk-0'), 'Lundi · faite');
+    await page.click('#wk-btn-1');
+    has('A5 semaine suivante : charges indicatives', await text(page, '#wk-1'), 'Charges indicatives');
+    await layout(page, 'A5 programme semaine suivante');
+    await page.click('#wk-btn-2');
+    await page.click('#cal-busy-2');
+    doc = await stored(page);
+    ok('A5 semaine chargée notée au calendrier', doc.calendar.length === 1 && doc.calendar[0].kind === 'busy', doc.calendar);
+    ok('A5 plan toujours valide après le calendrier', C.validate(doc).errors.length === 0, C.validate(doc).errors);
+    await tab(page, 'progression');
+    t = await layout(page, 'A5 progression');
+    has('A5 total estimé', t, '460,0');
+    has('A5 catégorie visée', t, '−83 kg');
+    await tab(page, 'historique');
+    await layout(page, 'A5 historique');
+    await page.click('#hist-btn-0');
+    has('A5 détail d\'une séance', await text(page, '#hist-0'), 'back-offs');
+    await page.click('#hist-tab-events');
+    await layout(page, 'A5 historique bilans');
+    await tab(page, 'profil');
+    t = await layout(page, 'A5 profil');
+    has('A5 plan vérifié', t, 'plan vérifié');
+
+    // ---- A6. Rechargement : tout est gardé
+    await reopen(page, '2026-12-07');
+    ok('A6 la page ouverte est gardée', await page.$('#page-profil') !== null);
+    await tab(page, 'aujourdhui');
+    await page.waitForSelector('#done-today');
+    ok('A6 état gardé après rechargement', (await stored(page)).log.length === 1);
+
+    // ---- A7. Mardi : une séance avec des écarts
+    await reopen(page, '2026-12-08');
+    has('A7 séance du mardi proposée', await text(page, '#focus-session'), 'SÉANCE DU JOUR');
+    await page.click('#start-session');
+    await page.waitForSelector('#page-seance');
+    await page.click('#checkin-2');
+    await layout(page, 'A7 forme basse');
+    await page.click('#checkin-2');                                   // retire la note
+    await page.click('#trim-open');
+    await layout(page, 'A7 feuille manque de temps');
+    await page.click('.sheet .chip');
+    await page.waitForSelector('#trim-banner');
+    await layout(page, 'A7 seance raccourcie');
+    await page.click('#trim-off');
+    await page.click('#x0-load-edit');
+    await page.click('#x0-load-minus');
+    has('A7 charge changée à la main', await text(page, '#x0-topset'), 'Charge choisie par toi');
+    await page.click('#x0-load-reset');
+    await page.click('#x0-top-easier');
+    await page.click('#x0-gap-2');
+    has('A7 top set plus facile : e1RM en hausse', await text(page, '#x0-result'), '→');
+    ok('A7 hausse affichée en vert', await page.$('#x0-result .delta.up') !== null);
+    has('A7 back-offs recalculées', await text(page, '#card-0'), 'recalculées plus lourdes');
+    await layout(page, 'A7 top set plus facile');
+    await page.click('#x0-bo-0-more');
+    await layout(page, 'A7 feuille autre reponse');
+    await page.click('#more-harder');
+    has('A7 back-off notée plus dure', await text(page, '#x0-bo-0'), 'dure');
+    await page.click('#x0-bo-0-undo');
+    ok('A7 back-off annulée', await page.$('#x0-bo-0.todo') !== null);
+    await page.click('#x0-top-undo');
+    ok('A7 validation annulée', (await page.$$('#x0-topset .valid button[aria-pressed="true"]')).length === 0);
+    await page.click('#x0-top-failed');
+    await page.click('#x0-reps-3');
+    const tueLift = C.sessionCalc(await stored(page), 'Mar').view.items[0].lift;
+    await page.click('#x0-stick-' + Object.keys(P.WEAK_POINTS[tueLift])[0]);
+    has('A7 top set raté : back-off facultative', await text(page, '#card-0'), 'facultative');
+    await page.click('#x0-bo-stop');
+    await layout(page, 'A7 top set rate');
+    // Douleur pendant l'exercice
+    await page.click('#x0-pain');
+    await page.click('#pain-score-5');
+    await layout(page, 'A7 feuille douleur');
+    await page.click('#pain-ok');
+    has('A7 exercice arrêté pour douleur', await text(page, '#card-0'), 'Douleur 5/10');
+    // Renforcement : reps détaillées
+    const accId = await page.evaluate(function () { const b = document.querySelector('#acc-card button[id$="-detail"]'); return b ? b.id.replace(/-detail$/, '') : null; });
+    if (ok('A7 renforcement présent', !!accId)) {
+      await page.click('[id="' + accId + '-detail"]');
+      await page.click('[id="' + accId + '-r0-minus"]');
+      await layout(page, 'A7 renforcement reps');
+      await page.click('[id="' + accId + '-detail-ok"]');
+      has('A7 renforcement validé avec ses reps', await text(page, '[id="' + accId + '"]'), 'Fait :');
+    }
+    await doSession(page);
+    sum = await finishSession(page);
+    has('A7 résumé : douleur signalée', sum, 'le coach allège');
+    doc = await stored(page);
+    ok('A7 e1RM corrigé à la baisse après l\'échec', doc.log[1].dE[P.LIFTS.indexOf(tueLift)] < 0, doc.log[1].dE);
+    ok('A7 douleur suivie', Object.keys(doc.pain).some(function (z) { return doc.pain[z].active; }), doc.pain);
+
+    // ---- A8. Lundi suivant : la semaine se ferme toute seule
+    await reopen(page, '2026-12-14');
+    t = await layout(page, 'A8 bilan de semaine');
+    has('A8 bilan de la semaine 1', t, 'Bilan de la semaine 1');
+    has('A8 semaine 2 en cours', t, 'semaine 2 sur');
+    doc = await stored(page);
+    ok('A8 la semaine a avancé', doc.w === 1 && doc.eHist.length >= 1, doc.w);
+    const evId = doc.events.filter(function (e) { return e.type === 'week'; })[0].id;
+    await page.click('#event-close-' + evId);
+    ok('A8 bilan fermé', await page.$('#event-' + evId) === null);
+
+    // ---- A9. Mercredi : deux séances en retard, l'athlète passe à celle du jour
+    await reopen(page, '2026-12-16');
+    await page.click('#start-session');
+    await page.waitForSelector('#late-skip');
+    has('A9 séances en retard signalées', await text(page, '.sheet'), 'lundi et mardi');
+    await layout(page, 'A9 feuille seances en retard');
+    await page.click('#late-skip');
+    await page.waitForSelector('#page-seance');
+    await layout(page, 'A9 seance avec douleur suivie');
+    ok('A9 douleur suivie redemandée', await page.$('#pain-card') !== null);
+    await page.click('#pain-card .chip');                              // 0 sur 10
+    doc = await stored(page);
+    ok('A9 lundi et mardi passés', doc.week.sessions.Lun.state === 'skipped' && doc.week.sessions.Mar.state === 'skipped');
+    // Une back-off à la limite : on arrête les back-offs, ou on continue plus léger
+    const wi = C.sessionCalc(doc, 'Mer').view.items.filter(function (it) { return it.bo && it.bo.rows.length >= 2 && !it.stopped; })[0].i;
+    await openCard(page, wi);
+    await page.click('#x' + wi + '-top-as_planned');
+    await page.click('#x' + wi + '-bo-0-more');
+    await page.click('#more-limit');
+    await page.waitForSelector('#x' + wi + '-bo-stopped');
+    has('A9 back-offs arrêtées après une série à la limite', await text(page, '#x' + wi + '-bo-stopped'), 'On arrête les back-offs ici');
+    await layout(page, 'A9 back-offs arretees');
+    await page.click('#x' + wi + '-bo-lighter');
+    ok('A9 on peut continuer à −5 %', await page.$('#x' + wi + '-bo-1.todo') !== null && await page.$('#x' + wi + '-bo-stopped') === null);
+    await doSession(page);
+    await finishSession(page);
+    await page.click('#strip-Lun');
+    has('A9 une séance passée peut être remise', await text(page, '.sheet'), 'Remettre la séance');
+    await page.click('#sheet-close');
+
+    // ---- A10. Trois semaines plus tard : semaine close, puis absence
+    await reopen(page, '2027-01-04');
+    t = await layout(page, 'A10 retour apres absence');
+    has('A10 absence signalée', t, 'Absence de 2 semaines');
+    doc = await stored(page);
+    ok('A10 plan valide au retour', C.validate(doc).errors.length === 0, C.validate(doc).errors);
+    ok('A10 e1RM de reprise abaissés', doc.st.E.squat < 170 * 0.96, doc.st.E);
+    await tab(page, 'historique');
+    await page.click('#hist-tab-events');
+    await layout(page, 'A10 bilans');
+
+    // ---- A11. Profil : phase, compétition, max corrigé
+    await tab(page, 'profil');
+    await page.click('#phase-maintenance');
+    doc = await stored(page);
+    ok('A11 changement de phase enregistré pour lundi', C.nextPhase(doc) === 'maintenance', doc.timeline);
+    has('A11 changement annoncé', await text(page, '#phase-card'), 'Maintien à partir de lundi');
+    await page.fill('#comp-date', '2027-04-10');
+    await page.dispatchEvent('#comp-date', 'change');
+    doc = await stored(page);
+    ok('A11 compétition enregistrée', !!doc.comp && doc.comp.date === '2027-04-10', doc.comp);
+    ok('A11 plan refait jusqu\'au jour J', doc.plan[doc.plan.length - 1].block === 'COMP' && C.weekIndex(doc, '2027-04-10') === doc.plan.length - 1, doc.plan.map(C.weekShort).join(' '));
+    ok('A11 plan valide', C.validate(doc).errors.length === 0, C.validate(doc).errors);
+    await layout(page, 'A11 profil competition');
+    await tab(page, 'programme');
+    t = await layout(page, 'A11 programme preparation');
+    has('A11 préparation affichée', t, 'Compétition le samedi 10 avril');
+    await tab(page, 'profil');
+    await page.fill('#e1rm-squat', '172,5');
+    await page.dispatchEvent('#e1rm-squat', 'change');
+    doc = await stored(page);
+    ok('A11 max corrigé à la main', Math.abs(doc.st.E.squat - 172.5) < 1e-9, doc.st.E);
+    await page.click('#comp-cancel');
+    await layout(page, 'A11 feuille annuler competition');
+    await page.click('#sheet-yes');
+    doc = await stored(page);
+    ok('A11 compétition annulée', doc.comp === null && C.validate(doc).errors.length === 0);
+
+    // ---- A12. Fichiers : journal, sauvegarde, tout effacer, importer
+    let dl = (await Promise.all([page.waitForEvent('download'), page.click('#export-journal')]))[0];
+    const jFile = path.join(tmp, 'journal.json');
+    await dl.saveAs(jFile);
+    const journal = JSON.parse(fs.readFileSync(jFile, 'utf8'));
+    ok('A12 journal exporté', dl.suggestedFilename() === 'journal-entrainement.json' && journal.format === 'journal-moteur' && journal.sets.length >= 6 && !!journal.sets[0].date && journal.sets[0].week === 1,
+      [dl.suggestedFilename(), journal.format, journal.sets.length, journal.sets[0]]);
+    dl = (await Promise.all([page.waitForEvent('download'), page.click('#export-backup')]))[0];
+    const bFile = path.join(tmp, 'sauvegarde.json');
+    await dl.saveAs(bFile);
+    const before = await stored(page);
+    await page.click('#reset-all');
+    await layout(page, 'A12 feuille tout effacer');
+    await page.click('#sheet-yes');
+    await page.waitForSelector('#onboarding');
+    ok('A12 tout est effacé', (await stored(page)) === null);
+    await page.click('#onb-import');
+    await page.setInputFiles('#import-file', bFile);
+    await page.waitForSelector('#page-aujourdhui');
+    doc = await stored(page);
+    ok('A12 sauvegarde importée à l\'identique', JSON.stringify(doc) === JSON.stringify(before));
+
+    // ---- A13. Thème sombre
+    await page.emulateMedia({ colorScheme: 'dark' });
+    ok('A13 thème sombre', (await page.evaluate(function () { return getComputedStyle(document.body).backgroundColor; })) === 'rgb(17, 19, 21)');
+    await layout(page, 'A13 aujourdhui sombre');
+    await tab(page, 'progression');
+    await layout(page, 'A13 progression sombre');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await ctx.close();
+
+    // =================================================================================================
+    // B. Préparation d'une compétition : mock meet, ouvertures, jour J (document préparé par le coach)
+    // =================================================================================================
+    const ctxB = await browser.newContext(phone);
+    await fonts(ctxB);
+    const pb = await ctxB.newPage();
+    watch(pb, errors);
+    const comp = '2027-02-27';                                        // samedi de la 12e semaine
+    const d2 = C.create(profile({ comp: comp }));
+    const isMock = function (s) { return s.items.some(function (it) { return it.lines[0].kind === 'mock'; }); };
+    const isOpener = function (s) { return s.items.some(function (it) { return it.lines[0].kind === 'opener'; }); };
+    let day = playUntil(d2, '2026-12-07', comp, function (s) { return isMock(s); });
+    ok('B0 le coach arrive au mock meet', day < comp, day);
+    await setDate(pb, day);
+    await pb.goto(web.url);
+    await inject(pb, d2);
+    await reopen(pb, day);
+
+    // ---- B1. Mock meet
+    has('B1 mock meet proposé', await text(pb, '#focus-session'), 'Mock');
+    await pb.click('#start-session');
+    await pb.waitForSelector('#page-seance');
+    await layout(pb, 'B1 mock meet');
+    const mv = C.sessionCalc(await stored(pb), C.dayName(d2, day)).view;
+    const mi = mv.items.filter(function (it) { return it.mock; })[0];
+    has('B1 ouverture prévue', await text(pb, '#mock-' + mi.i + '-next'), fr(mi.mock.next.load));
+    await pb.click('#mock-' + mi.i + '-made');
+    await layout(pb, 'B1 mock rpe');
+    await pb.click('[id="mock-' + mi.i + '-rpe-8"]');
+    let after = C.sessionCalc(await stored(pb), C.dayName(d2, day)).view.items[mi.i].mock;
+    ok('B1 premier essai enregistré', after.done.length === 1 && !!after.next, after);
+    has('B1 deuxième essai calculé', await text(pb, '#mock-' + mi.i + '-next'), fr(after.next.load));
+    await pb.click('#mock-' + mi.i + '-made');
+    await pb.click('[id="mock-' + mi.i + '-rpe-9"]');
+    await layout(pb, 'B1 mock deux essais');
+    await pb.click('#mock-' + mi.i + '-undo');
+    ok('B1 dernier essai annulé', C.sessionCalc(await stored(pb), C.dayName(d2, day)).view.items[mi.i].mock.done.length === 1);
+    await pb.click('#mock-' + mi.i + '-end');
+    has('B1 lift arrêté', await text(pb, '#card-' + mi.i), 'Lift arrêté ici');
+
+    // ---- B2. Ouvertures (semaine d'affûtage)
+    playSession(d2, C.dayName(d2, day), day);
+    day = playUntil(d2, C.addDays(day, 1), comp, function (s) { return isOpener(s); });
+    ok('B2 le coach arrive aux ouvertures', day < comp, day);
+    await inject(pb, d2);
+    await reopen(pb, day);
+    await pb.click('#start-session');
+    await pb.waitForSelector('#page-seance');
+    const ov = C.sessionCalc(await stored(pb), C.dayName(d2, day)).view;
+    const oi = ov.items.filter(function (it) { return it.opener; })[0];
+    await openCard(pb, oi.i);
+    await layout(pb, 'B2 ouverture');
+    await pb.click('#x' + oi.i + '-opener-made');
+    await pb.click('[id="x' + oi.i + '-opener-rpe-7_5"]');
+    has('B2 ouverture confirmée', await text(pb, '#x' + oi.i + '-opener'), 'Ouverture confirmée');
+    await pb.click('[id="x' + oi.i + '-opener-rpe-9"]');
+    has('B2 ouverture abaissée si trop dure', await text(pb, '#x' + oi.i + '-opener'), 'Ouverture abaissée');
+    await layout(pb, 'B2 ouverture abaissee');
+    await pb.click('[id="x' + oi.i + '-opener-rpe-7_5"]');
+
+    // ---- B3. Jour J
+    playSession(d2, C.dayName(d2, day), day);
+    playUntil(d2, C.addDays(day, 1), comp);
+    C.advance(d2, comp);
+    await inject(pb, d2);
+    await reopen(pb, comp);
+    t = await layout(pb, 'B3 aujourdhui jour J');
+    has('B3 jour de compétition annoncé', t, 'Jour de compétition');
+    await pb.click('#start-session');
+    await pb.waitForSelector('#meet-card-squat');
+    await pb.fill('#meet-time-squat', '10:00');
+    await pb.dispatchEvent('#meet-time-squat', 'change');
+    has('B3 échauffement minuté', await text(pb, '#meet-card-squat'), 'min');
+    await layout(pb, 'B3 jour J echauffement');
+    for (const l of P.LIFTS) {
+      for (let k = 0; k < 3; k++) {
+        if (!(await pb.$('#meet-' + l + '-made'))) break;
+        await pb.click('#meet-' + l + '-made');
+        await pb.click('[id="meet-' + l + '-rpe-' + ['8', '9', '9_5'][k] + '"]');
+      }
+    }
+    t = await layout(pb, 'B3 jour J total');
+    const md = C.sessionCalc(await stored(pb), 'Sam').view;
+    ok('B3 neuf essais enregistrés', md.resolved === 9 && md.meetTotal > 0, md.resolved);
+    has('B3 total affiché', await text(pb, '#meet-total'), fr(md.meetTotal));
+    await pb.click('#finish-session');
+    await pb.waitForSelector('#summary-ok');
+    await pb.click('#summary-ok');
+    const d3 = await stored(pb);
+    ok('B3 résultat au journal', d3.log[d3.log.length - 1].special === 'meet' && d3.log[d3.log.length - 1].meetTotal === md.meetTotal);
+    // Le lundi suivant : retour aux cycles
+    await reopen(pb, C.addDays(comp, 2));
+    t = await layout(pb, 'B3 apres la competition');
+    const d4 = await stored(pb);
+    ok('B3 après la compétition : nouveau cycle, plan valide', d4.comp === null && C.validate(d4).errors.length === 0 && d4.plan[d4.w].block !== 'COMP', d4.plan.slice(d4.w, d4.w + 4).map(C.weekShort));
+    await ctxB.close();
+
+    // =================================================================================================
+    // C. Une année d'entraînement préparée par le coach : les pages tiennent la longueur
+    // =================================================================================================
+    const ctxC = await browser.newContext(phone);
+    await fonts(ctxC);
+    const pc = await ctxC.newPage();
+    watch(pc, errors);
+    const d5 = C.create(profile({ phase: 'maintenance' }));
+    for (let i = 0; i < 300; i += 2) C.logWeight(d5, C.addDays('2026-12-07', i), 82.3 - i * 0.004);
+    playUntil(d5, '2026-12-07', '2027-10-04');
+    C.advance(d5, '2027-10-04');
+    await setDate(pc, '2027-10-04');
+    await pc.goto(web.url);
+    await inject(pc, d5);
+    await reopen(pc, '2027-10-04');
+    t = await layout(pc, 'C aujourdhui apres 10 mois');
+    await tab(pc, 'programme');
+    await layout(pc, 'C programme');
+    await pc.click('#plan-past');
+    await layout(pc, 'C programme semaines passees');
+    await tab(pc, 'progression');
+    t = await layout(pc, 'C progression');
+    has('C le coach a appris quelque chose', t, 'Ce que le coach a appris');
+    ok('C courbe de progression tracée', (await pc.$$('#page-progression .chart polyline')).length >= 4);
+    await tab(pc, 'historique');
+    await layout(pc, 'C historique');
+    await pc.click('#hist-more');
+    await pc.click('#hist-tab-events');
+    t = await layout(pc, 'C bilans');
+    has('C bilans de cycle', t, 'Bilan du cycle');
+    await tab(pc, 'profil');
+    await layout(pc, 'C profil');
+    // Écran étroit (320 px) et écran large (tablette)
+    await pc.setViewportSize({ width: 320, height: 640 });
+    await tab(pc, 'aujourdhui');
+    await layout(pc, 'C aujourdhui 320');
+    await pc.click('#start-session').catch(function () {});
+    if (await pc.$('#late-skip')) await pc.click('#late-skip');
+    if (ok('C séance ouverte sur écran étroit', await pc.$('#page-seance') !== null)) { await layout(pc, 'C seance 320'); await pc.click('#session-back'); }
+    await tab(pc, 'programme');
+    await layout(pc, 'C programme 320');
+    await tab(pc, 'progression');
+    await layout(pc, 'C progression 320');
+    await tab(pc, 'profil');
+    await layout(pc, 'C profil 320');
+    await pc.setViewportSize({ width: 820, height: 1180 });
+    await tab(pc, 'aujourdhui');
+    await layout(pc, 'C aujourdhui tablette');
+    await ctxC.close();
+
+    // =================================================================================================
+    // D. Version installable : manifeste, et ouverture sans réseau grâce au service worker
+    // =================================================================================================
+    const ctxD = await browser.newContext(phone);
+    await fonts(ctxD);
+    const pd = await ctxD.newPage();
+    const errD = [];
+    watch(pd, errD);
+    await pd.goto(web.url);
+    const man = await pd.evaluate(function () { return fetch(document.querySelector('link[rel="manifest"]').href).then(function (r) { return r.json(); }); });
+    ok('D manifeste lisible', man.name === 'Coach Powerlifting' && man.display === 'standalone' && man.icons.length >= 3, man.name);
+    for (const ic of man.icons) ok('D icône ' + ic.src, fs.existsSync(path.join(ROOT, ic.src)));
+    await pd.evaluate(function () { return navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; }); });
+    await pd.waitForFunction(function () { return !!navigator.serviceWorker.controller; });
+    await ctxD.setOffline(true);
+    await pd.reload();
+    await pd.waitForSelector('#onboarding');
+    ok('D l\'app s\'ouvre sans réseau', (await pd.$('#onb-squat')) !== null);
+    ok('D aucune erreur hors ligne', errD.length === 0, errD);
+    await ctxD.close();
+
+    ok('aucune erreur dans la console', errors.length === 0, errors.slice(0, 8));
+  } catch (e) {
+    failed++;
+    console.log('ÉCHEC  exception pendant le test\n       ' + (e && e.stack ? e.stack.split('\n').slice(0, 6).join('\n       ') : e));
+    if (errors.length) console.log('       console : ' + errors.slice(0, 5).join(' | '));
+  }
+  await browser.close();
+  web.srv.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(failed ? failed + ' ÉCHEC(S), ' + passed + ' vérifications réussies' : passed + ' vérifications réussies');
+  process.exit(failed ? 1 : 0);
+})();
