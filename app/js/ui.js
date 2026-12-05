@@ -347,7 +347,7 @@
     };
     return h('main', { class: 'onb', id: 'onboarding' },
       h('p', { class: 'eyebrow' }, 'Coach Powerlifting · ' + (o.step + 1) + ' / 4'), steps, body,
-      h('div', { class: 'row', style: 'margin-top:8px' },
+      h('div', { class: 'row foot' },
         o.step > 0 ? h('button', { class: 'btn ghost', type: 'button', id: 'onb-back', onclick: function () { o.step--; render(); } }, 'Retour') : null,
         h('button', { class: 'btn grow', type: 'button', id: 'onb-next', disabled: !ok, onclick: next }, o.step < 3 ? 'Continuer' : 'Créer mon programme')));
   }
@@ -557,13 +557,6 @@
       out.push(h('div', null, h('p', { class: 'eyebrow', style: 'margin-bottom:8px' }, 'Semaine ' + (ov.w + 1) + ' · ' + ov.done + ' / ' + ov.count + ' séances'), weekStrip(ov)));
     }
 
-    // Bilans et messages non lus (en tête de séance, ils tiennent sur une ligne ; ici, en entier)
-    doc.events.filter(function (e) { return !e.seen; }).slice(-4).reverse().forEach(function (ev) {
-      out.push(h('div', { class: 'card event', id: 'event-' + ev.id },
-        h('div', { class: 'row' }, h('span', { class: 'eyebrow grow' }, 'Automatique'), h('button', { class: 'x', type: 'button', 'aria-label': 'Fermer ce message', id: 'event-close-' + ev.id, onclick: function () { commit(function () { C.seen(app.doc, ev.id); }); } }, '×')),
-        eventBody(ev)));
-    });
-
     // Poids du matin
     const sum = C.summary(doc, app.today);
     out.push(h('div', { class: 'card', id: 'weigh-card' },
@@ -576,6 +569,16 @@
     out.push(h('a', { class: 'card', id: 'e1rm-card', href: '#progression' },
       h('p', { class: 'eyebrow' }, 'Tes max estimés (e1RM)'),
       h('div', { class: 'lifts3' }, LIFTS.map(function (l) { return h('div', null, h('span', { class: 'eyebrow' }, LIFT[l]), h('b', null, nf(sum.lifts[l].E, 1)), h('span', { class: 'small muted num' }, '± ' + nf(sum.lifts[l].sd, 1))); }))));
+
+    // Bilans non lus, après ce qui se fait : le plus récent en entier, les autres derrière une ligne
+    const unseen = doc.events.filter(function (e) { return !e.seen; }).reverse();
+    if (unseen.length) {
+      const ev = unseen[0];
+      out.push(h('div', { class: 'card event', id: 'event-' + ev.id },
+        h('div', { class: 'row' }, h('span', { class: 'eyebrow grow' }, 'Automatique'), h('button', { class: 'x', type: 'button', 'aria-label': 'Fermer ce message', id: 'event-close-' + ev.id, onclick: function () { commit(function () { C.seen(app.doc, ev.id); }); } }, '×')),
+        eventBody(ev)));
+      if (unseen.length > 1) out.push(noticeRow('events-more', (unseen.length - 1) + (unseen.length > 2 ? ' autres bilans à lire' : ' autre bilan à lire'), 'Voir', function () { eventsSheet(unseen.slice(1)); }));
+    }
     return out;
   }
   function weighLine(w) {
@@ -1389,7 +1392,11 @@
         if (s.special === 'off') return;
         const mark = s.special === 'meet' ? ' · compétition' : s.special === 'rest' ? ' · repos' : s.special === 'missed' ? ' · passée' : row.current ? ({ done: ' · faite', skipped: ' · passée', active: ' · en cours' }[s.state] || '') : '';
         const rec = row.current && s.state === 'done' ? doc.log.filter(function (r) { return r.w === row.w && r.day === s.day; }).slice(-1)[0] : null;
-        out.push(h('div', null, h('p', { class: 'day-h' }, s.dayLong + mark), rec ? recordBody(rec) : s.special ? null : planList(s, true)));
+        const canOpen = row.current && (s.state === 'todo' || s.state === 'active') && (!s.special || s.special === 'meet');
+        out.push(h('div', null,
+          canOpen ? h('div', { class: 'row day-row' }, h('p', { class: 'day-h grow' }, s.dayLong + mark + (s.today && s.state === 'todo' ? ' · aujourd\'hui' : '')),
+            h('button', { class: 'link accent', type: 'button', id: 'plan-open-' + s.day, onclick: function () { openDay(s.day); } }, s.state === 'active' ? 'Reprendre ›' : 'Ouvrir ›')) : h('p', { class: 'day-h' }, s.dayLong + mark),
+          rec ? recordBody(rec) : s.special ? null : planList(s, true)));
       });
     }
     if (row.control) out.push(h('p', { class: 'small' }, 'Single de contrôle : 1 rep à RPE 8 sur chaque mouvement, pour mesurer ta force sans test de max.'));
@@ -1529,7 +1536,7 @@
         out.push(h('div', { class: 'wk', id: 'hist-' + i },
           h('button', { type: 'button', id: 'hist-btn-' + i, 'aria-expanded': String(isOpen), onclick: function () { app.tmp.histOpen = isOpen ? null : i; render(); } },
             h('span', { class: 'color ' + C.blockClass({ block: r.block, peak: r.peak }) }), h('span', { class: 'n' }, 'S' + (r.w + 1), h('small', null, dShort(r.date))),
-            h('span', { class: 'name' }, C.DAY_LONG[r.day], h('small', null, tops.length ? tops.map(function (x) { return (LIFT[P.EXERCISES[x.exId].lift] || '').charAt(0) + ' ' + kg(x.load); }).join(' · ') : r.special === 'meet' ? 'compétition' : r.work + ' séries')),
+            h('span', { class: 'name' }, C.DAY_LONG[r.day], h('small', null, (tops.length ? tops.map(function (x) { return (LIFT[P.EXERCISES[x.exId].lift] || '').charAt(0) + ' ' + kg(x.load); }).join(' · ') : r.special === 'meet' ? 'compétition' : r.work + ' séries') + (r.minutes >= 10 ? ' · ' + r.minutes + ' min' : ''))),
             h('span', { class: 'delta num' }, r.dE.some(function (d) { return Math.abs(d) >= 0.05; }) ? signed(r.dE.reduce(function (a, b) { return a + b; }, 0), 1) : '')),
           isOpen ? h('div', { class: 'body' }, recordBody(r), eDelta(r.dE),
             r.checkin || r.minutes >= 10 ? h('p', { class: 'small muted' }, [r.checkin ? 'Forme ' + r.checkin + '/5' : null, r.minutes >= 10 ? 'durée ' + r.minutes + ' min' : null].filter(Boolean).join(' · ') + '.') : null) : null));

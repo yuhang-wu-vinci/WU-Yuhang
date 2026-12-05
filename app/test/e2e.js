@@ -210,6 +210,8 @@ async function finishSession(page) {
     ok('A1 l\'estimation remplit le champ', (await page.inputValue('#onb-deadlift')) === fr(Math.round(C.estimate(150, 5, 8) * 2) / 2), await page.inputValue('#onb-deadlift'));
     await page.fill('#onb-deadlift', '175');
     ok('A1 Continuer devient actif', !(await page.isDisabled('#onb-next')));
+    await page.evaluate(function () { window.scrollTo(0, 0); });
+    ok('A1 Continuer reste à l\'écran sans faire défiler', await page.evaluate(function () { const r = document.getElementById('onb-next').getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight && document.documentElement.scrollHeight > window.innerHeight; }));
     await layout(page, 'A1 inscription max');
     await page.click('#onb-next');
     await page.click('#onb-sex-M');
@@ -365,6 +367,12 @@ async function finishSession(page) {
     t = await layout(page, 'A5 programme');
     has('A5 semaine en cours ouverte', await text(page, '#wk-0'), 'cette semaine');
     has('A5 la séance faite y figure', await text(page, '#wk-0'), 'Lundi · faite');
+    ok('A5 une séance à faire s\'ouvre depuis le programme, pas une séance faite', await page.$('#plan-open-Mar') !== null && await page.$('#plan-open-Lun') === null);
+    await page.click('#plan-open-Mar');
+    await page.waitForSelector('#page-seance');
+    has('A5 la séance de mardi s\'ouvre', await text(page, '.top h1'), 'Mardi');
+    await home(page);
+    await tab(page, 'programme');
     await page.click('#wk-btn-1');
     has('A5 semaine suivante : charges indicatives', await text(page, '#wk-1'), 'Charges indicatives');
     await layout(page, 'A5 programme semaine suivante');
@@ -379,6 +387,7 @@ async function finishSession(page) {
     has('A5 catégorie visée', t, '−83 kg');
     await tab(page, 'historique');
     await layout(page, 'A5 historique');
+    has('A5 durée de la séance sur sa ligne', await text(page, '#hist-btn-0'), '52 min');
     await page.click('#hist-btn-0');
     has('A5 détail d\'une séance', await text(page, '#hist-0'), 'back-offs');
     await page.click('#hist-tab-events');
@@ -767,6 +776,17 @@ async function finishSession(page) {
     if (ok('C l\'app s\'ouvre sur la séance du jour', await pc.$('#page-seance') !== null)) await layout(pc, 'C seance apres 10 mois');
     await home(pc);
     t = await layout(pc, 'C aujourdhui apres 10 mois');
+    // Tableau de bord : ce qui se fait d'abord (séance, pesée), puis un seul bilan en entier, les autres derrière une ligne
+    ok('C un seul bilan en entier, les autres derrière une ligne', (await pc.$$('#page-aujourdhui .card.event')).length === 1 && await pc.$('#events-more') !== null);
+    ok('C la pesée et les max passent avant les bilans', await pc.evaluate(function () {
+      const ev = document.querySelector('#page-aujourdhui .card.event'), after = function (id) { return !!(document.getElementById(id).compareDocumentPosition(ev) & Node.DOCUMENT_POSITION_FOLLOWING); };
+      return after('weigh-card') && after('e1rm-card') && after('week-strip');
+    }));
+    await pc.click('#events-more');
+    ok('C la feuille montre les trois bilans suivants', (await pc.$$('.sheet .event')).length === 3);
+    await layout(pc, 'C feuille bilans a lire');
+    await pc.click('#event-ok');
+    ok('C bilans lus : il ne reste que le plus récent', await pc.$('#events-more') === null && (await stored(pc)).events.filter(function (e) { return !e.seen; }).length === 1);
     await tab(pc, 'programme');
     await layout(pc, 'C programme');
     await pc.click('#plan-past');
