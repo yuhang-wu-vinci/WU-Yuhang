@@ -94,7 +94,7 @@ section('C01 moteur embarqué', function () {
   const a = fs.readFileSync(path.join(__dirname, '../js/engine.js'), 'utf8');
   const b = fs.readFileSync(path.join(__dirname, '../../docs/moteur/reference/engine.js'), 'utf8');
   ok('C01 app/js/engine.js est la copie exacte du moteur de référence', a === b);
-  eq('C01 version de configuration', P.CONFIG_VERSION, '0.6.0');
+  eq('C01 version de configuration', P.CONFIG_VERSION, '0.7.0');
 });
 
 section('C02 inscription : plan, lift prioritaire, semaine 1 du programme de référence', function () {

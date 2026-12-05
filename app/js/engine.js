@@ -1,4 +1,4 @@
-// Moteur de référence de la spécification v0.6 (docs/moteur/specification.md).
+// Moteur de référence de la spécification v0.7 (docs/moteur/specification.md).
 // Fonctions pures, sans dépendance : utilisable dans Node (require) et dans le navigateur (window.PLEngine).
 //
 // Implémenté : table RPE et arrondis (§9.1, §9.5), templates 3, 4 et 5 jours (§6.5), vagues RPE et séries
@@ -32,6 +32,9 @@
 // (§11.9), fiabilité du RPE (option), versionnage des règles (CONFIG_VERSION) et journal d'entraînement (§15.1).
 // v0.6, lot 8 : spécification, documents et simulateur à jour. Tout ce que la spécification décrit est codé ; ce qui
 // reste à faire (données réelles, app) est dans docs/moteur/audit-v06.md.
+// v0.7 (docs/moteur/audit-v07.md) : repos prescrits série par série (§9.8), durée d'une séance calculée sur son déroulé
+// réel et rythme appris de l'athlète (§14), rampe d'échauffement courte pour les séries qui ne sont pas un top set
+// (§9.6), semaine de transition après une compétition ou un test de max (§13.6).
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PLEngine = factory();
@@ -513,7 +516,8 @@
   }
 
   // ---------- Plans : avec compétition (§7.5) et cycles off-season (§7.6)
-  // o : { goal: 'offseason' | 'comp' | 'comp16', weeks (W, compétition comprise), phase, level, calib, newAthlete, plannerMode }
+  // o : { goal: 'offseason' | 'comp' | 'comp16', weeks (W, compétition comprise), phase, level, calib, newAthlete, plannerMode,
+  //       afterMeet (v0.7 : cycle off-season qui suit une compétition ou un test de max) }
   function buildPlan(o) {
     const weeks = [];
     function push(block, L, extra) { for (let k = 1; k <= L; k++) weeks.push(Object.assign({ block: block, k: k, L: L }, extra || {}, { control: !!(extra && extra.controlLast && k === L) })); }
@@ -521,6 +525,10 @@
     if (o.goal === 'offseason') {
       const accL = { deficit: 3, maintenance: 4, surplus: 5 }[o.phase] + (o.level === 'intermediate' && o.phase !== 'deficit' ? 1 : 0);
       const intL = { deficit: 3, maintenance: 4, surplus: 4 }[o.phase];
+      // Semaine de transition (§13.6, v0.7) : le cycle qui suit une compétition ou un test de max commence par une
+      // semaine au format deload, calculée sur la dernière semaine du bloc ACC qui vient. Sans elle, l'Accumulation
+      // reprenait le lundi, deux jours après des essais maximaux.
+      if (o.afterMeet) deload('ACC', accL, { post: true });
       push('ACC', accL); deload('ACC', accL);
       push('INT', intL, { controlLast: true }); deload('INT', intL, { cycleReview: true });
     } else {
@@ -602,8 +610,8 @@
   function accStep(a, opt) { return a.equip === 'barbell' ? (opt && typeof opt.inc === 'number' ? opt.inc : 2.5) : ACC_STEP[a.equip]; }
   // state : { load (null : à choisir à la 1re séance ; tractions : lest en kg, 0 au poids du corps), target (reps visées par
   //          série), level et top (tractions sans lest) } ; presc : prescription du jour (accessoryFor, avec l'état) ;
-  // res : { done: true } (✓ : toutes les séries aux reps visées, au RIR visé), { reps: [..] } (détail), { skipped: true }
-  //       (✗ : rien ne change), load (charge faite, si l'athlète l'a changée).
+  // res : { done: true } (✓ : toutes les séries aux reps visées, au RIR visé), { sets: n } (v0.7 : n séries cochées),
+  //       { reps: [..] } (détail), { skipped: true } (✗ : rien ne change), load (charge faite, si l'athlète l'a changée).
   // Règles : toutes les séries en haut de plage → +1 pas et retour en bas de plage ; une série sous le bas de plage → −5 %
   // (au moins un pas) et retour en bas de plage ; sinon +1 rep (au plus le haut de plage). Deload et affûtage : rien ne
   // change. Un changement de bloc garde la charge et ramène les reps visées dans la nouvelle plage.
@@ -614,6 +622,12 @@
     if (res && res.load != null) st.load = res.load;
     const out = function (change) { return { state: st, change: change }; };
     if (!presc || presc.frozen || !res || res.skipped) return out('none');
+    // Une coche par série (v0.7, §10.5) : { sets: n } séries faites aux reps visées. Toutes cochées : comme ✓. S'il en
+    // manque : rien ne change ('partial'), l'exercice ne progresse que sur une séance complète.
+    if (res.sets != null && !(res.reps && res.reps.length)) {
+      if (res.sets < presc.sets) return out(res.sets > 0 ? 'partial' : 'none');
+      res = Object.assign({}, res, { done: true });
+    }
     const lo = presc.reps[0], hi = presc.reps[1];
     const target = st.target == null ? lo : pu ? Math.min(st.target, hi) : Math.min(hi, Math.max(lo, st.target));
     const reps = res.reps && res.reps.length ? res.reps : res.done ? [target] : null;
@@ -1028,8 +1042,12 @@
   // 55 %. Paliers arrondis à l'incrément du lift, au plus W − incrément. Fusion, du plus léger au plus lourd : un palier à
   // moins de 5 kg du dernier palier gardé disparaît, sauf la série témoin, qui prend sa place (le 1er palier reste). Le
   // palier à 90 % d'un top set, d'un single, d'un mock ou d'une ouverture est la série témoin (§10.2).
+  // Rampe courte (v0.7) : des séries droites, de deload ou à un % de l'ouverture ne sont ni un top set ni une mesure ;
+  // leur rampe s'arrête à 80 % : barre × 8–10, 40 % × 5, 60 % × 3, 80 % × 2, plus 90 % × 1 quand W atteint 85 % de
+  // l'e1RM de l'exercice (doublés de la Réalisation et de l'affûtage).
   // o : { E, opt, ratios, warm (lift déjà échauffé) }
   const WARMUP = { bar: 20, barReps: [8, 10], steps: [[0.40, 5], [0.55, 3], [0.70, 2], [0.80, 1], [0.90, 1]], heavy: [0.95, 1], heavyAt: 0.90,
+    light: [[0.40, 5], [0.60, 3], [0.80, 2]], lightHeavy: [0.90, 1], lightHeavyAt: 0.85,
     dlMin: 60, warmFrom: 0.55, merge: 5 };
   const WITNESS_KINDS = ['top', 'single', 'mock', 'opener'];
   function warmup(item, o) {
@@ -1043,9 +1061,11 @@
     const heavy = first.kind === 'mock' || first.kind === 'opener' ||
       (first.reps === 1 && WITNESS_KINDS.indexOf(first.kind) >= 0 && e != null && W >= WARMUP.heavyAt * e - 1e-9);
     const hasWitness = WITNESS_KINDS.indexOf(first.kind) >= 0;
+    const ramp = hasWitness ? WARMUP.steps.concat(heavy ? [WARMUP.heavy] : [])
+      : WARMUP.light.concat(e != null && W >= WARMUP.lightHeavyAt * e - 1e-9 ? [WARMUP.lightHeavy] : []);
     const cand = [];
     if (!o.warm && !isDl) cand.push({ load: WARMUP.bar, reps: WARMUP.barReps[0], repsTo: WARMUP.barReps[1], bar: true });
-    WARMUP.steps.concat(heavy ? [WARMUP.heavy] : []).forEach(function (st) {
+    ramp.forEach(function (st) {
       if (o.warm && st[0] < WARMUP.warmFrom - 1e-9) return;
       let x = Math.min(roundLoad(st[0] * W, inc), W - inc);
       if (isDl && !o.warm) x = Math.max(x, WARMUP.dlMin);
@@ -2240,23 +2260,128 @@
     out[i] = Object.assign({}, out[i], { special: 'missed', items: [], acc: [] });
     return res;
   }
-  // Manque de temps : durée estimée d'une séance, en minutes, repos du §9.8 compris (top set et single 4, back-off 3,
-  // série droite 2,5, renforcement 1,5 par série ; mock 15 ; échauffement 8 par lift, 4 pour une variante d'un lift déjà
-  // chaud), puis coupes dans l'ordre : renforcement optionnel → renforcement → séries Technique au-delà de la 1re →
-  // back-offs des Volume et Modéré → back-offs du Lourd → créneaux Technique → créneaux Volume et Modéré.
-  // Jamais le top set d'un Lourd, ni un mock, ni une ouverture.
-  const TIME = { top: 4, single: 4, backoff: 3, straight: 2.5, deload: 2.5, pct: 2.5, opener: 4, mock: 15, accessory: 1.5, warmup: 8, warmupWarm: 4 };
-  function lineMinutes(l) { return l.kind === 'mock' ? TIME.mock : l.n * (TIME[l.kind] || TIME.backoff); }
-  function sessionMinutes(s) {
-    const warm = {};
-    let t = 0;
-    s.items.forEach(function (it) {
-      t += warm[it.lift] ? TIME.warmupWarm : TIME.warmup; warm[it.lift] = true;
-      it.lines.forEach(function (l) { t += lineMinutes(l); });
-    });
-    (s.acc || []).forEach(function (a) { t += a.sets * TIME.accessory; });
-    return t;
+  // ---------- Repos prescrits (§9.8, v0.7). Jusqu'en v0.6, les repos étaient « indicatifs » (une ligne de plages) ; ils
+  // sont maintenant prescrits série par série, parce que le RPE d'une série dépend du repos qui la précède : un repos
+  // tenu rend le ressenti comparable d'une séance à l'autre, et c'est lui que le moteur lit.
+  // Secondes après une série, [RPE minimal, squat et deadlift, bench] :
+  //   top set, single     RPE ≥ 8,5 : 5 min / 4 min · RPE 7,5 à 8 : 4 min / 3 min 30 · en dessous : 3 min 30 / 3 min
+  //   back-off            RPE ≥ 7,5 : 3 min 30 / 3 min · en dessous, ou sans RPE : 3 min / 2 min 30
+  //   série droite        RPE ≥ 7 : 3 min / 2 min 30 · en dessous : 2 min 30 / 2 min
+  //   deload, % de l'ouverture : 2 min · ouverture : 4 min / 3 min 30 · essais d'un mock : 6 min
+  //   renforcement        composé et poids du corps 2 min · isolation 1 min 30 · isolation légère 1 min
+  //   échauffement        palier sous 65 % de la 1re charge de travail : 1 min · au-delà : 1 min 30 ; dernier palier :
+  //                       2 min 30 avant un top set (3 min avant un single lourd, un essai, une ouverture), 2 min sinon
+  //   changement d'exercice : 2 min (1 min entre deux exercices de renforcement)
+  // Réglage de l'athlète (opt.rest) : 'short' × 0,8 · 'normal' · 'long' × 1,2, arrondi à 15 s, dans les bornes de la
+  // famille (REST.range) : quel que soit le réglage, un top set garde 3 à 6 min, une back-off 2 à 4, etc.
+  const REST = {
+    top: [[8.5, 300, 240], [7.5, 240, 210], [0, 210, 180]],
+    backoff: [[7.5, 210, 180], [0, 180, 150]],
+    straight: [[7, 180, 150], [0, 150, 120]],
+    deload: [[0, 120, 120]], pct: [[0, 120, 120]], opener: [[0, 240, 210]], mock: [[0, 360, 360]],
+    accessory: { compound: 120, bodyweight: 120, isolation: 90, light: 60 },
+    warmup: [[0.65, 90], [0, 60]], beforeWork: { heavy: 180, top: 150, straight: 120 },
+    transition: 120, transitionAcc: 60,
+    scale: { short: 0.8, normal: 1, long: 1.2 }, step: 15,
+    range: { top: [180, 360], backoff: [120, 240], straight: [120, 210], deload: [90, 150], pct: [90, 150], opener: [180, 300], mock: [300, 480],
+      accessory: [45, 150], warmup: [45, 210], transition: [60, 150] },
+  };
+  function restRound(sec, family, opt) {
+    const k = opt && opt.rest, f = typeof k === 'number' ? k : REST.scale[k] || 1, r = REST.range[family];
+    return Math.min(r[1], Math.max(r[0], Math.round(sec * f / REST.step) * REST.step));
   }
+  function restRow(table, x) {
+    for (let i = 0; i < table.length; i++) if (x >= table[i][0] - 1e-9) return table[i];
+    return table[table.length - 1];
+  }
+  // Repos qui suit une série, en secondes.
+  // line : la ligne de la série ({ kind, rpe }), un palier d'échauffement ({ kind: 'warmup', load, pct }) ou
+  //        { kind: 'accessory' } ;
+  // ctx  : { lift (ou exId), accId (renforcement), rpe (RPE réel de la série, quand l'athlète l'a donné : il remplace le
+  //          RPE prévu), last (dernière série de l'exercice : le temps de changer d'exercice), first (1re ligne de travail
+  //          de l'exercice) et lastWarmup (dernier palier), pour un échauffement, opt ({ rest }) }
+  function restFor(line, ctx) {
+    ctx = ctx || {};
+    const opt = ctx.opt, kind = line.kind;
+    if (kind === 'accessory') {
+      if (ctx.last) return restRound(REST.transitionAcc, 'transition', opt);
+      const a = ACCESSORIES[ctx.accId];
+      return restRound(REST.accessory[(a && a.type) || 'isolation'], 'accessory', opt);
+    }
+    if (kind === 'warmup') {
+      const first = ctx.first;
+      if (ctx.lastWarmup) {
+        const heavy = (line.pct || 0) >= WARMUP.heavy[0] - 1e-9 || !!(first && (first.kind === 'mock' || first.kind === 'opener'));
+        const wit = !!first && WITNESS_KINDS.indexOf(first.kind) >= 0;
+        return restRound(heavy ? REST.beforeWork.heavy : wit ? REST.beforeWork.top : REST.beforeWork.straight, 'warmup', opt);
+      }
+      return restRound(restRow(REST.warmup, first && first.load ? line.load / first.load : 0)[1], 'warmup', opt);
+    }
+    if (ctx.last) return restRound(REST.transition, 'transition', opt);
+    const lift = ctx.lift || (ctx.exId && EXERCISES[ctx.exId] ? EXERCISES[ctx.exId].lift : null);
+    const family = kind === 'single' ? 'top' : REST[kind] ? kind : 'backoff';
+    const rpe = ctx.rpe != null ? ctx.rpe : line.rpe;
+    return restRound(restRow(REST[family], rpe == null ? 0 : rpe)[lift === 'bench' ? 2 : 1], family, opt);
+  }
+
+  // ---------- Durée d'une séance (§14, v0.7) : le déroulé réel, série par série. Chaque série prend le temps de se
+  // mettre en place et de faire ses reps (20 s + 4 s par rep ; renforcement : 10 s + 3 s par rep), puis le repos
+  // prescrit (restFor). Les échauffements sont ceux que le moteur génère (sessionWarmups) : une rampe complète pèse
+  // 11 à 12 min, une rampe courte 6 à 7. La v0.6 comptait un forfait par série (4 min par top set, 8 min par
+  // échauffement) : elle sous-estimait les séances d'environ 15 %.
+  // Rythme de l'athlète (pace, learnPace) : rapport entre la durée réelle de ses séances et la durée estimée, appris
+  // séance après séance ; il multiplie l'estimation (1 : le rythme de référence).
+  const EXEC = { setup: 20, rep: 4, accSetup: 10, accRep: 3, mockAttempts: 3 };
+  function execSeconds(reps, acc) { return acc ? EXEC.accSetup + EXEC.accRep * reps : EXEC.setup + EXEC.rep * reps; }
+  // Déroulé d'une séance : [{ item (rang du créneau) | acc (accId), exId, kind, li, k, reps, load, rpe, exec, rest }],
+  // dans l'ordre, échauffements compris (kind 'warmup'). rest : 0 après la toute dernière série.
+  // o : { E, opt, ratios } (ceux de sessionWarmups ; opt.rest : réglage des repos)
+  function sessionSteps(s, o) {
+    o = o || {};
+    const opt = optionsOf(o), steps = [];
+    sessionWarmups(s, o).items.forEach(function (it, i) {
+      const first = it.lines[0], n0 = steps.length;
+      it.warmup.forEach(function (wu, k) {
+        steps.push({ item: i, exId: it.exId, kind: 'warmup', k: k, reps: wu.reps, load: wu.load, exec: execSeconds(wu.reps),
+          rest: restFor(wu, { lift: it.lift, first: first, lastWarmup: k === it.warmup.length - 1, opt: opt }) });
+      });
+      it.lines.forEach(function (l, li) {
+        const n = l.kind === 'mock' ? EXEC.mockAttempts : l.n;
+        for (let k = 0; k < n; k++) {
+          steps.push({ item: i, exId: it.exId, kind: l.kind, li: li, k: k, reps: l.reps, load: l.load, rpe: l.rpe == null ? null : l.rpe,
+            exec: execSeconds(l.reps), rest: restFor(l, { lift: it.lift, opt: opt }) });
+        }
+      });
+      if (steps.length > n0) steps[steps.length - 1].rest = restFor(steps[steps.length - 1], { lift: it.lift, last: true, opt: opt });
+    });
+    (s.acc || []).forEach(function (a) {
+      const reps = a.target != null ? a.target : Math.round((a.reps[0] + a.reps[1]) / 2);
+      for (let k = 0; k < a.sets; k++) {
+        steps.push({ acc: a.accId, kind: 'accessory', k: k, reps: reps, load: a.load == null ? null : a.load, exec: execSeconds(reps, true),
+          rest: restFor({ kind: 'accessory' }, { accId: a.accId, last: k === a.sets - 1, opt: opt }) });
+      }
+    });
+    if (steps.length) steps[steps.length - 1].rest = 0;
+    return steps;
+  }
+  // Durée estimée, en minutes. o : { E, opt, ratios, pace }
+  function sessionMinutes(s, o) {
+    const sec = sessionSteps(s, o).reduce(function (a, x) { return a + x.exec + x.rest; }, 0);
+    return sec / 60 * (o && o.pace ? o.pace : 1);
+  }
+  // Rythme appris : moyenne glissante (α = 0,3) du rapport durée réelle / durée estimée au rythme 1, bornée de 0,7 à 1,6.
+  // Une séance hors de 0,5 à 2,5 fois l'estimation ne compte pas (séance interrompue, chrono oublié).
+  const PACE = { def: 1, alpha: 0.3, min: 0.7, max: 1.6, ignore: [0.5, 2.5] };
+  function learnPace(pace, estimated, actual) {
+    const p = pace == null ? PACE.def : pace;
+    if (!(estimated > 0) || !(actual > 0)) return p;
+    const r = actual / estimated;
+    if (r < PACE.ignore[0] || r > PACE.ignore[1]) return p;
+    return Math.min(PACE.max, Math.max(PACE.min, p + PACE.alpha * (r - p)));
+  }
+  // Manque de temps (§14) : coupes dans l'ordre, jusqu'à tenir dans le temps donné : renforcement optionnel →
+  // renforcement → séries Technique au-delà de la 1re → back-offs des Volume et Modéré → back-offs du Lourd →
+  // créneaux Technique → créneaux Volume et Modéré. Jamais le top set d'un Lourd, ni un mock, ni une ouverture.
   const HEAVY_ROLES = ['heavy', 'mock', 'opener'];
   // Retire une série « en plus » d'un créneau : la dernière back-off, ou une série droite au-delà de la 1re. La 1re ligne
   // d'un Lourd (top set, single, ou séries du deload) n'est jamais touchée.
@@ -2272,13 +2397,14 @@
     if (l && HEAVY_ROLES.indexOf(it.role) < 0 && ['straight', 'deload', 'pct'].indexOf(l.kind) >= 0 && l.n > 1) { it.lines[0] = Object.assign({}, l, { n: l.n - 1 }); return true; }
     return false;
   }
-  function trimSession(s, minutes) {
+  // o (v0.7) : { E, opt, ratios, pace }, ceux de sessionMinutes
+  function trimSession(s, minutes, o) {
     const out = Object.assign({}, s, {
       items: s.items.map(function (it) { return Object.assign({}, it, { lines: it.lines.map(function (l) { return Object.assign({}, l); }) }); }),
       acc: (s.acc || []).map(function (a) { return Object.assign({}, a); }),
     });
     const cuts = [];
-    const fits = function () { return sessionMinutes(out) <= minutes + 1e-9; };
+    const fits = function () { return sessionMinutes(out, o) <= minutes + 1e-9; };
     const note = function (step, id, sets) {
       const c = cuts.find(function (x) { return x.step === step && x.id === id; });
       if (c) c.sets += sets; else cuts.push({ step: step, id: id, sets: sets });
@@ -2314,7 +2440,7 @@
     sets('heavy_backoffs', isHeavy);
     items('technique_slot', isTech);
     items('slot', isVM);
-    return { session: out, minutes: sessionMinutes(out), before: sessionMinutes(s), cuts: cuts, fits: fits() };
+    return { session: out, minutes: sessionMinutes(out, o), before: sessionMinutes(s, o), cuts: cuts, fits: fits() };
   }
 
   // Reprise : e1RM × 0,97 après une semaine perdue, × 0,95 après une absence de 14 jours ou plus
@@ -2792,7 +2918,7 @@
 
   // Versionnage (v0.6, lot 7 ; §15.1) : chaque validation enregistre la version des règles qui l'a prescrite. L'analyse
   // des journaux (calibrate.js) groupe par version : une règle qui change ne mélange pas ses données avec l'ancienne.
-  const CONFIG_VERSION = '0.6.0';
+  const CONFIG_VERSION = '0.7.0';
 
   // ---------- Validateur d'invariants (§2) : erreurs (règles dures) et avertissements (règles souples)
   const MAX_LOADING_STREAK = { deficit: 4, maintenance: 5, surplus: 6 };
@@ -3019,7 +3145,7 @@
     PAIN: PAIN, PAIN_ZONES: PAIN_ZONES, isAvailable: isAvailable, substituteFor: substituteFor, painUpdate: painUpdate, painCaps: painCaps,
     FATIGUE: FATIGUE, fatigueTarget: fatigueTarget, runEnd: runEnd, lowerRpe: lowerRpe, clearAdj: clearAdj, lastLoadingWeek: lastLoadingWeek,
     partialDeload: partialDeload, insertReactiveDeload: insertReactiveDeload, weeklyDecision: weeklyDecision,
-    MOVE_INTO: MOVE_INTO, missedSession: missedSession, TIME: TIME, lineMinutes: lineMinutes, sessionMinutes: sessionMinutes, cutOneSet: cutOneSet, trimSession: trimSession,
+    MOVE_INTO: MOVE_INTO, missedSession: missedSession, sessionMinutes: sessionMinutes, cutOneSet: cutOneSet, trimSession: trimSession,
     REPRISE: REPRISE, repriseE1rm: repriseE1rm, lostWeek: lostWeek, PEAK_EXPRESS: PEAK_EXPRESS, cleanWeek: cleanWeek, absence: absence, replanComp: replanComp,
     // v0.6, lot 6
     MEET: MEET, meetIncOf: meetIncOf, taperBonus: taperBonus, nextAttempt: nextAttempt, meetE1rm: meetE1rm, applyMock: applyMock, mockMeet: mockMeet, meetResult: meetResult,
@@ -3040,5 +3166,7 @@
     ROTATION: ROTATION, rotateVariants: rotateVariants, markNewVariants: markNewVariants,
     PRIORITY: PRIORITY, detectPriority: detectPriority,
     PERCENTILES: PERCENTILES, weightClassOf: weightClassOf, percentileOf: percentileOf, liftPercentiles: liftPercentiles,
+    // v0.7
+    REST: REST, restFor: restFor, EXEC: EXEC, execSeconds: execSeconds, sessionSteps: sessionSteps, PACE: PACE, learnPace: learnPace,
   };
 });

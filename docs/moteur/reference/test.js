@@ -603,16 +603,17 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
     [JSON.stringify(m5.moved), names(m5.sessions[3]), m5.sessions[2].special, names(m3.sessions[2]), JSON.stringify(m4.lost), JSON.stringify(m5s.lost), names(day(missPlan, 0, 'Jeu')), val(missPlan)],
     ['[{"exId":"deadlift","lift":"deadlift","to":"Jeu","replaces":null}]', 'deadlift<Mer,bench_2ct', 'missed', 'bench,squat<Lun', '["deadlift"]', '["squat","bench"]', 'deadlift<Mer,bench_2ct', []]);
 
-  // T65 : manque de temps (§14)
+  // T65 : manque de temps (§14). v0.7 : la durée vient du déroulé réel (repos prescrits, échauffements générés)
   const ses = P.weekSessions({ plan: cut, w: 0, tpl: 5, phase: 'deficit', E: E175, opt, mods: { priorityLift: 'deadlift' } });
-  const t45 = P.trimSession(ses[4], 45), t30 = P.trimSession(ses[4], 30), t20 = P.trimSession(ses[4], 20), lun = P.trimSession(ses[0], 35), mar = P.trimSession(ses[1], 20);
+  const tm = { E: E175, opt }, r1 = (x) => Math.round(x * 10) / 10;
+  const t45 = P.trimSession(ses[4], 45, tm), t30 = P.trimSession(ses[4], 30, tm), t20 = P.trimSession(ses[4], 20, tm), lun = P.trimSession(ses[0], 40, tm), mar = P.trimSession(ses[1], 20, tm);
   const shape = (t) => t.session.items.map((it) => it.exId + ':' + it.lines.map((l) => l.n + 'x' + l.reps).join('+')).join(' ');
-  eq('T65 samedi (49 min) en 45 min : 1 série de dl pausé et 1 back-off de bench en moins ; en 30 min : top sets de squat et de bench seuls ; en 20 min : idem, ça ne tient pas',
-    [ses.map((s) => P.sessionMinutes(s)), shape(t45), t45.minutes, shape(t30), t30.minutes, shape(t20), t20.fits],
-    [[43.5, 27, 37, 25, 49], 'squat:1x5+2x5 bench:1x5+1x5 dl_paused:1x4', 43.5, 'squat:1x5 bench:1x5', 24, 'squat:1x5 bench:1x5', false]);
-  eq('T65 lundi en 35 min : le renforcement d\'abord (leg curl, rowing), puis une back-off de bench ; mardi en 20 min : l\'optionnel d\'abord (oiseau, élévations, curl), puis le reste',
-    [lun.cuts.map((c) => c.step + ':' + c.id), mar.cuts.map((c) => c.step + ':' + c.id), mar.minutes],
-    [['accessory:leg_curl', 'accessory:row_chest', 'backoffs:bench'], ['optional_accessory:rear_delt', 'optional_accessory:lateral', 'optional_accessory:hammer'], 18]);
+  eq('T65 samedi (54 min) en 45 min : 1 série de dl pausé, 1 back-off de bench et 1 de squat en moins ; en 30 min : top sets de squat et de bench seuls (27 min) ; en 20 min : idem, ça ne tient pas',
+    [ses.map((s) => r1(P.sessionMinutes(s, tm))), shape(t45), r1(t45.minutes), shape(t30), r1(t30.minutes), shape(t20), t20.fits],
+    [[54.5, 34, 41.3, 28.5, 54], 'squat:1x5+1x5 bench:1x5+1x5 dl_paused:1x4', 44.1, 'squat:1x5 bench:1x5', 27, 'squat:1x5 bench:1x5', false]);
+  eq('T65 lundi en 40 min : le renforcement d\'abord (leg curl, rowing), puis une back-off de bench ; mardi en 20 min : l\'optionnel d\'abord (oiseau, élévations, curl), puis le reste',
+    [lun.cuts.map((c) => c.step + ':' + c.id), mar.cuts.map((c) => c.step + ':' + c.id), r1(mar.minutes)],
+    [['accessory:leg_curl', 'accessory:row_chest', 'backoffs:bench'], ['optional_accessory:rear_delt', 'optional_accessory:lateral', 'optional_accessory:hammer', 'accessory:triceps'], 16.3]);
 
   // T66 : semaine perdue et absence (§14)
   const lw = [1, 2, 6].map((b) => P.lostWeek(cut, b, 'deficit'));
@@ -642,11 +643,11 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
   const it = (d, exId) => ses.find((s) => s.day === d).items.find((x) => x.exId === exId);
   const ctrl = { exId: 'squat', lift: 'squat', lines: P.loadingSlot('squat', 'heavy', { block: 'INT', k: 3, L: 3, control: true }, 'deficit', E175, opt) };
   const mock = P.weekSessions({ plan: comp, w: 12, tpl: 5, phase: 'deficit', E: E175, opt }).find((s) => s.day === 'Sam').items[0];
-  eq('T68 échauffements : squat 135 kg (barre, 40 à 90 %, série témoin à 122,5 kg) ; deadlift 140 kg (60 kg au moins, sans barre à vide) ; DL pausé 115 kg (62,5 fusionné avec 60) ; single de contrôle 157,5 kg (+ 95 %), même lift déjà échauffé (dès 55 %) ; bench 50 kg (40 % fusionné avec la barre) ; mock (+ 95 %) ; plans valides (INV-03)',
+  eq('T68 échauffements : squat 135 kg (barre, 40 à 90 %, série témoin à 122,5 kg) ; deadlift 140 kg (60 kg au moins, sans barre à vide) ; DL pausé 115 kg en séries droites (rampe courte, v0.7 : 60, 70 puis 92,5 kg) ; single de contrôle 157,5 kg (+ 95 %), même lift déjà échauffé (dès 55 %) ; bench 50 kg (40 % fusionné avec la barre) ; mock (+ 95 %) ; plans valides (INV-03)',
     [wu(P.warmup(it('Sam', 'squat'), { E: E175, opt })), P.witnessSet(it('Sam', 'squat').lines[0], opt).load, wu(P.warmup(it('Mer', 'deadlift'), { E: E175, opt })), wu(P.warmup(it('Sam', 'dl_paused'), { E: E175, opt })),
       wu(P.warmup(ctrl, { E: E175, opt })), wu(P.warmup(ctrl, { E: E175, opt, warm: true })),
       wu(P.warmup({ exId: 'bench', lift: 'bench', lines: [{ kind: 'top', n: 1, reps: 5, rpe: 7, load: 50 }] }, { E: E175, opt })), wu(P.warmup(mock, { E: E175, opt })).slice(-3), val(cut), val(comp)],
-    [[[20, 8], [55, 5], [75, 3], [95, 2], [107.5, 1], [122.5, 1, 'T']], 122.5, [[60, 5], [77.5, 3], [97.5, 2], [112.5, 1], [125, 1, 'T']], [[60, 5], [80, 2], [92.5, 1], [102.5, 1]],
+    [[[20, 8], [55, 5], [75, 3], [95, 2], [107.5, 1], [122.5, 1, 'T']], 122.5, [[60, 5], [77.5, 3], [97.5, 2], [112.5, 1], [125, 1, 'T']], [[60, 5], [70, 3], [92.5, 2]],
       [[20, 8], [62.5, 5], [87.5, 3], [110, 2], [125, 1], [142.5, 1, 'T'], [150, 1]], [[87.5, 3], [110, 2], [125, 1], [142.5, 1, 'T'], [150, 1]],
       [[20, 8], [27.5, 3], [35, 2], [40, 1], [45, 1, 'T']], [[122.5, 1], [137.5, 1, 'T'], [145, 1]], [], []]);
 
@@ -999,9 +1000,9 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
   const mixed = JSON.parse(JSON.stringify(jFile));
   mixed.sets.slice(0, 10).forEach((x) => { x.configVersion = '0.5.0'; });
   const cm = C.calibrate(mixed);
-  eq('T98 versionnage : CONFIG_VERSION 0.6.0 ; chaque série du journal porte sa version ; calibrate groupe par version (10 séries en 0.5.0, 134 en 0.6.0)',
-    [P.CONFIG_VERSION, jFile.sets.every((x) => x.configVersion === '0.6.0'), cm.counts.byVersion, Object.keys(cm.rpe.byVersion).sort()],
-    ['0.6.0', true, { '0.5.0': 10, '0.6.0': 134 }, ['0.5.0', '0.6.0']]);
+  eq('T98 versionnage : CONFIG_VERSION 0.7.0 ; chaque série du journal porte sa version ; calibrate groupe par version (10 séries en 0.5.0, 134 en 0.7.0)',
+    [P.CONFIG_VERSION, jFile.sets.every((x) => x.configVersion === '0.7.0'), cm.counts.byVersion, Object.keys(cm.rpe.byVersion).sort()],
+    ['0.7.0', true, { '0.5.0': 10, '0.7.0': 134 }, ['0.5.0', '0.7.0']]);
 
   // T99 : journal d'exemple et calibrate.js
   const S = require('./simulate.js');
@@ -1010,6 +1011,81 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
     [fs.readFileSync(path.join(__dirname, 'exemple-journal.json'), 'utf8') === S.journalText(ex.journal), P.LIFTS.every((l) => Math.abs(cr.endE[l] - ex.sim.endE[l]) < 1e-9),
       cr.counts.topSets, r2(cr.rpe.all.bias), r2(cr.rpe.all.abs), r2(cr.reliability.rho), cr.mode, r2(cr.kalman.squat.E, 1), r2(cr.kalman.squat.sd, 1), r2(cr.weight.avg7, 1)],
     [true, true, 72, 0.11, 0.40, 0.76, 'kalman', 170.3, 1.9, 76.2]);
+}
+
+// ---- v0.7 : repos prescrits (§9.8), durée et rythme (§14), rampe courte (§9.6), semaine de transition (§13.6)
+{
+  const cut = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' });
+  const comp = P.buildPlan({ goal: 'comp16', phase: 'deficit', level: 'intermediate' });
+  const o = { E: E175, opt }, r1 = (x) => Math.round(x * 10) / 10;
+  const week = (pl, w, extra) => P.weekSessions(Object.assign({ plan: pl, w, tpl: 5, phase: 'deficit', E: E175, opt }, extra || {}));
+  const day = (pl, w, d, extra) => week(pl, w, extra).find((s) => s.day === d);
+  const val = (pl) => P.validatePlan({ plan: pl, tpl: 5, phase: 'deficit', E: E175, opt }).errors.map((e) => e.id + ' S' + e.week + ' ' + e.msg);
+
+  // T100 : repos prescrits. Samedi d'ACC S3 en sèche : squat 1 × 5 @ 8,5 + 2 × 5 @ 7,5, bench idem, DL pausé 2 × 4 @ 6,5
+  const sam = day(cut, 2, 'Sam'), sq = sam.items[0], bp = sam.items[1], dp = sam.items[2];
+  const rest = (it, li, ctx) => P.restFor(it.lines[li], Object.assign({ lift: it.lift }, ctx || {}));
+  eq('T100 repos après une série : top set @ 8,5 → 5 min au squat, 4 min au bench ; back-offs @ 7,5 → 3 min 30 et 3 min ; Technique @ 6,5 → 2 min 30 ; dernière série d\'un exercice → 2 min ; un top set noté « plus dur » (RPE 9,5 réel) garde 5 min, noté « plus facile » (RPE 7) → 3 min 30',
+    [rest(sq, 0), rest(bp, 0), rest(sq, 1), rest(bp, 1), rest(dp, 0), rest(sq, 1, { last: true }), rest(sq, 0, { rpe: 9.5 }), rest(sq, 0, { rpe: 7 })],
+    [300, 240, 210, 180, 150, 120, 300, 210]);
+  const dl = day(cut, 3, 'Mer').items[0], op = day(comp, 14, 'Sam').items[0], mk = day(comp, 12, 'Sam').items[0], pc = day(comp, 15, 'Lun').items[0];
+  eq('T100 deload et % de l\'ouverture → 2 min ; ouverture → 4 min (3 min 30 au bench), sa back-off sans RPE → 3 min ; essais d\'un mock → 6 min ; renforcement : tractions et rowing 2 min, triceps 1 min 30, élévations 1 min, 1 min pour changer d\'exercice',
+    [rest(dl, 0), rest(pc, 0), rest(op, 0), P.restFor(op.lines[0], { lift: 'bench' }), rest(op, 1), rest(mk, 0),
+      ['pullup', 'row', 'triceps', 'lateral'].map((a) => P.restFor({ kind: 'accessory' }, { accId: a })), P.restFor({ kind: 'accessory' }, { accId: 'row', last: true })],
+    [120, 120, 240, 210, 180, 360, [120, 120, 90, 60], 60]);
+  const stp = P.sessionSteps(sam, o), wr = (i) => stp.filter((x) => x.item === i && x.kind === 'warmup').map((x) => x.rest);
+  const ctrl = { day: 'Sam', items: [{ exId: 'squat', lift: 'squat', role: 'heavy', lines: P.loadingSlot('squat', 'heavy', { block: 'INT', k: 3, L: 3, control: true }, 'deficit', E175, opt) }], acc: [] };
+  eq('T100 échauffement : 1 min sous 65 % de la 1re charge, 1 min 30 au-delà, 2 min 30 après la série témoin ; 2 min avant des séries droites ; 3 min après le palier à 95 % d\'un single lourd',
+    [wr(0), wr(2), P.sessionSteps(ctrl, o).filter((x) => x.kind === 'warmup').map((x) => x.rest)],
+    [[60, 60, 60, 90, 90, 150], [60, 60, 120], [60, 60, 60, 90, 90, 90, 180]]);
+  const all = (k) => ['top', 'backoff', 'straight', 'deload', 'opener', 'mock'].map((kind) => [9, 8, 7, 6].map((rpe) => P.restFor({ kind, rpe }, { lift: 'squat', opt: { rest: k } })));
+  eq('T100 réglage des repos : courts (× 0,8) et longs (× 1,2), arrondis à 15 s, dans les bornes de la famille (top set 3 à 6 min, back-off 2 à 4, série droite 2 à 3 min 30, deload 1 min 30 à 2 min 30)',
+    [all('short'), all('normal'), all('long')],
+    [[[240, 195, 180, 180], [165, 165, 150, 150], [150, 150, 150, 120], [90, 90, 90, 90], [195, 195, 195, 195], [300, 300, 300, 300]],
+      [[300, 240, 210, 210], [210, 210, 180, 180], [180, 180, 180, 150], [120, 120, 120, 120], [240, 240, 240, 240], [360, 360, 360, 360]],
+      [[360, 285, 255, 255], [240, 240, 210, 210], [210, 210, 210, 180], [150, 150, 150, 150], [285, 285, 285, 285], [435, 435, 435, 435]]]);
+
+  // T101 : déroulé et durée d'une séance
+  const sum = (k) => stp.reduce((a, x) => a + x[k], 0);
+  eq('T101 samedi d\'ACC S3 : 23 séries dans l\'ordre, dont 15 d\'échauffement ; 13 min 30 d\'exécution et 40 min 30 de repos, soit 56 min 30 ; rien après la dernière série ; avec un rythme de 1,2 : 67,8 min ; repos courts : 47,5 min',
+    [stp.length, stp.filter((x) => x.kind === 'warmup').length, sum('exec'), sum('rest'), r1(P.sessionMinutes(sam, o)), stp[stp.length - 1].rest,
+      stp.slice(6, 9).map((x) => [x.kind, x.load, x.reps, x.rpe, x.exec, x.rest]), r1(P.sessionMinutes(sam, { E: E175, opt, pace: 1.2 })), r1(P.sessionMinutes(sam, { E: E175, opt: Object.assign({ rest: 'short' }, opt) }))],
+    [23, 15, 812, 2580, 56.5, 0, [['top', 140, 5, 8.5, 40, 300], ['backoff', 132.5, 5, 7.5, 40, 210], ['backoff', 132.5, 5, 7.5, 40, 120]], 67.8, 47.5]);
+  eq('T101 durées : semaine d\'ACC S3 en sèche ; deload ; mock meet (1 h 24) ; semaine de compétition',
+    [week(cut, 2).map((s) => Math.round(P.sessionMinutes(s, o))), week(cut, 3).map((s) => Math.round(P.sessionMinutes(s, o))), Math.round(P.sessionMinutes(day(comp, 12, 'Sam'), o)),
+      week(comp, 15).map((s) => (s.special ? s.special : Math.round(P.sessionMinutes(s, o))))],
+    [[53, 35, 39, 28, 57], [28, 19, 24, 18, 32], 84, [23, 'rest', 28, 10, 'meet']]);
+
+  // T102 : rythme appris
+  let pace = 1;
+  [66, 66, 66, 66, 66, 66, 66, 66].forEach((m) => { pace = P.learnPace(pace, 55, m); });
+  eq('T102 rythme : une séance de 66 min estimée à 55 → 1,06, puis vers 1,2 ; une séance de 20 min ou de 3 h ne compte pas ; borné de 0,7 à 1,6',
+    [r1(P.learnPace(1, 55, 66) * 100) / 100, Math.round(pace * 100) / 100, P.learnPace(1.1, 55, 20), P.learnPace(1.1, 55, 180), P.learnPace(null, 0, 60), Math.round(P.learnPace(1.6, 50, 120) * 100) / 100, Math.round(P.learnPace(0.7, 100, 51) * 100) / 100],
+    [1.06, 1.19, 1.1, 1.1, 1, 1.6, 0.7]);
+
+  // T103 : rampe d'échauffement courte pour les séries qui ne sont pas un top set
+  const wu = (it, extra) => P.warmup(it, Object.assign({ E: E175, opt }, extra || {})).map((x) => [x.load, x.reps].concat(x.witness ? ['T'] : []));
+  const jeu = day(cut, 0, 'Jeu').items[0], sp = day(cut, 0, 'Mer').items[1], dsq = day(cut, 3, 'Sam').items[0], r2dl = day(comp, 12, 'Mer').items[0];
+  eq('T103 rampe courte : bench 2ct Technique 85 kg (barre, 35, 50, 67,5), squat pausé 115 kg, le même déjà échauffé (dès 60 %), squat en deload 125 kg, % de l\'ouverture ; doublé à 86 % de l\'e1RM en Réalisation : un palier à 90 % en plus ; top set inchangé (témoin)',
+    [wu(jeu), wu(sp), wu(sp, { warm: true }), wu(dsq), wu(pc), wu(r2dl), wu(day(cut, 0, 'Mar').items[0])],
+    [[[20, 8], [35, 5], [50, 3], [67.5, 2]], [[20, 8], [45, 5], [70, 3], [92.5, 2]], [[70, 3], [92.5, 2]], [[20, 8], [50, 5], [75, 3], [100, 2]], [[20, 8], [47.5, 5], [72.5, 3], [95, 2]],
+      [[60, 5], [90, 3], [120, 2], [135, 1]], [[20, 8], [32.5, 5], [45, 3], [57.5, 2], [65, 1], [75, 1, 'T']]]);
+
+  // T104 : semaine de transition après une compétition ou un test de max
+  const next = P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate', afterMeet: true });
+  const full = comp.concat(next);
+  const lines = (s) => s.items.map((it) => it.exId + ':' + it.lines.map((l) => l.n + 'x' + l.reps + '@' + l.load).join('+')).join(' ');
+  eq('T104 cycle qui suit une compétition : une semaine de transition au format deload, puis le cycle (9 semaines) ; ses séances sont celles du deload d\'ACC (2 × 3 à 90 % de la dernière semaine) ; sans afterMeet, rien ne change ; plan valide',
+    [next.map((x) => x.block[0] + (x.post ? 't' : '')).join(' '), next[0], lines(week(next, 0)[4]), lines(week(next, 0)[4]) === lines(week(cut, 3)[4]), week(next, 0).map((s) => s.acc.map((a) => a.sets)),
+      P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' }).length, val(full), val(next)],
+    ['Dt A A A D I I I D', { block: 'DELOAD', k: 1, L: 1, prevBlock: 'ACC', prevL: 3, post: true }, 'squat:2x3@125 bench:2x3@85 dl_paused:2x2@102.5', true, [[1, 1], [1, 1, 1, 1], [1], [1, 1, 1, 1], []], 8, [], []]);
+
+  // T105 : renforcement, une coche par série
+  const pr = P.accessoryFor('row_chest', { block: 'ACC', k: 1, L: 3 }, 'maintenance', 99, null, opt, { load: 24, target: 10 });
+  const an = (res) => { const r = P.accessoryNext('row_chest', { load: 24, target: 10 }, pr, res, opt); return [r.change, r.state.load, r.state.target]; };
+  eq('T105 rowing 3 × 10 à 24 kg : 3 séries cochées → comme ✓ (11 reps visées) ; 2 séries cochées → rien ne change ; aucune → rien ; le détail des reps l\'emporte sur les coches',
+    [pr.sets, an({ sets: 3 }), an({ done: true }), an({ sets: 2 }), an({ sets: 0 }), an({ sets: 1, reps: [12, 12, 12] })],
+    [3, ['reps_up', 24, 11], ['reps_up', 24, 11], ['partial', 24, 10], ['none', 24, 10], ['load_up', 26, 10]]);
 }
 
 // ---- Plans

@@ -753,12 +753,19 @@ function runAudit() {
               if (ws.length > 1 || (ws.length === 1 && ws[0].load !== wl)) fail(`${tag} : série témoin ${JSON.stringify(ws)} au lieu de ${wl}`);
               // La série témoin ne disparaît que si elle tombe à moins de 5 kg du 1er palier (barre, ou 60 kg au deadlift)
               if (!ws.length && wu.length && !(Math.abs(wl - wu[0].load) < P.WARMUP.merge)) fail(`${tag} : série témoin absente (${wl}) : ${wu.map((x) => x.load).join(' ')}`);
-            } else if (wu.some((x) => x.witness)) fail(`${tag} : série témoin sur une ligne ${k0}`);
+            } else {
+              if (wu.some((x) => x.witness)) fail(`${tag} : série témoin sur une ligne ${k0}`);
+              // Rampe courte (v0.7) : 3 paliers après la barre, à 80 % au plus ; un palier à 90 % si la charge atteint 85 % de l'e1RM
+              const e = P.e1rmOf(it.exId, pr.E), lim = W >= P.WARMUP.lightHeavyAt * e - 1e-9 ? 0.9 : 0.8;
+              const top = Math.max(P.roundLoad(lim * W, li), it.lift === 'deadlift' ? P.WARMUP.dlMin : 0);
+              if (wu.length > (lim === 0.9 ? 5 : 4)) fail(`${tag} : rampe courte de ${wu.length} paliers`);
+              if (wu.some((x) => x.load > top + 1e-9)) fail(`${tag} : rampe courte au-dessus de ${lim * 100} % (${wu.map((x) => x.load).join(' ')} pour ${W})`);
+            }
           });
         }));
       }));
     }))));
-    check('ECHAUFFEMENTS', 'Échauffements de toutes les séances (profils, incréments, incrément par lift) : sous la 1re charge (INV-03), croissants d\'au moins 5 kg, à l\'incrément du lift, 1er palier à la barre (deadlift : 60 kg au moins), dès 55 % pour un lift déjà échauffé, série témoin = 90 % du top set', n, f, ex);
+    check('ECHAUFFEMENTS', 'Échauffements de toutes les séances (profils, incréments, incrément par lift) : sous la 1re charge (INV-03), croissants d\'au moins 5 kg, à l\'incrément du lift, 1er palier à la barre (deadlift : 60 kg au moins), dès 55 % pour un lift déjà échauffé, série témoin = 90 % du top set ; rampe courte (80 % au plus, 90 % si la charge atteint 85 % de l\'e1RM) pour les séries droites, le deload et les % de l\'ouverture', n, f, ex);
   }
   {
     // b. Incrément par lift : plans valides, et l'incrément du bench (1 kg) sert vraiment
@@ -1271,6 +1278,112 @@ function runAudit() {
     check('JOURNAL', 'Journal d\'exemple (' + j.weeks.length + ' semaines, ' + j.sets.length + ' séries, ' + j.weighIns.length + ' pesées, ' + j.checkins.length + ' check-ins) : semaines dans l\'ordre, dates croissantes, exercices connus, version des règles sur chaque série, ratio noté pour les variantes, charges au multiple de 2,5 kg ; à jour ; calibrate.js rejoue exactement le moteur (e1RM de fin de la simulation)', n, f, ex);
   }
 
+  // ---------- v0.7 : repos prescrits (§9.8), durée d'une séance (§14), semaine de transition (§13.6)
+  {
+    // a. Repos de toutes les séries de tous les plans, avec les trois réglages, et durée des séances
+    let n = 0, f = 0, ex = null, dn = 0, df = 0, dex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('REPOS', msg); };
+    const dfail = (msg) => { df++; if (!dex) dex = msg; more('DUREES', msg); };
+    const FAMILY = { top: 'top', single: 'top', backoff: 'backoff', straight: 'straight', deload: 'deload', pct: 'pct', opener: 'opener', mock: 'mock', accessory: 'accessory', warmup: 'warmup' };
+    // Plages du §9.8 au réglage normal, en secondes
+    const NORMAL = { top: [180, 300], backoff: [150, 210], straight: [120, 180], deload: [120, 120], pct: [120, 120], opener: [210, 240], mock: [360, 360], accessory: [60, 120], warmup: [60, 180] };
+    const E = PROFILES[0].E, stats = {};
+    GOALS.forEach((goal) => PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => {
+      const plan = P.buildPlan({ goal, phase, level });
+      let prevWeek = null;
+      plan.forEach((wk, w) => {
+        const sessions = P.weekSessions({ plan, w, tpl, phase, E, mods: { priorityLift: 'deadlift' } }).filter((s) => !s.special);
+        let weekMin = 0;
+        sessions.forEach((s) => {
+          const where = `${goal} ${phase} ${level} ${tpl} j S${w + 1} ${s.day}`;
+          const by = {};
+          ['short', 'normal', 'long'].forEach((k) => { by[k] = P.sessionSteps(s, { E, opt: { rest: k } }); });
+          const st = by.normal;
+          if (JSON.stringify(st) !== JSON.stringify(P.sessionSteps(s, { E }))) fail(`${where} : le réglage normal n'est pas le défaut`);
+          const sets = s.items.reduce((a, it) => a + it.lines.reduce((b, l) => b + (l.kind === 'mock' ? P.EXEC.mockAttempts : l.n), 0), 0) + s.acc.reduce((a, x) => a + x.sets, 0);
+          if (st.filter((x) => x.kind !== 'warmup').length !== sets) fail(`${where} : ${st.length} séries dans le déroulé pour ${sets} prévues`);
+          st.forEach((x, i) => {
+            n++;
+            const tag = `${where} ${x.acc || x.exId} ${x.kind} ${i + 1}`, fam = FAMILY[x.kind], last = i === st.length - 1;
+            const endOfExercise = !last && (x.acc ? st[i + 1].acc !== x.acc : st[i + 1].item !== x.item);
+            ['short', 'normal', 'long'].forEach((k) => {
+              const r = by[k][i].rest;
+              if (last) { if (r !== 0) fail(`${tag} : repos ${r} s après la dernière série`); return; }
+              if (r % P.REST.step) fail(`${tag} : repos ${r} s (${k}), pas un multiple de 15 s`);
+              const rg = P.REST.range[endOfExercise ? 'transition' : fam];
+              if (r < rg[0] || r > rg[1]) fail(`${tag} : repos ${r} s (${k}) hors de ${rg[0]}–${rg[1]}`);
+            });
+            if (last) return;
+            if (by.short[i].rest > x.rest || x.rest > by.long[i].rest) fail(`${tag} : courts ${by.short[i].rest}, normaux ${x.rest}, longs ${by.long[i].rest}`);
+            if (endOfExercise) { if (x.rest !== (x.acc ? P.REST.transitionAcc : P.REST.transition)) fail(`${tag} : changement d'exercice ${x.rest} s`); return; }
+            if (x.rest < NORMAL[fam][0] || x.rest > NORMAL[fam][1]) fail(`${tag} : repos ${x.rest} s hors de la plage du §9.8 (${NORMAL[fam].join('–')})`);
+            // Dans un même exercice : un palier d'échauffement ne repose jamais plus que le top set, une back-off jamais plus que lui
+            const nx = st[i + 1];
+            if (x.kind === 'warmup' && nx.kind === 'warmup' && nx.rest < x.rest) fail(`${tag} : repos d'échauffement décroissants`);
+            if ((x.kind === 'top' || x.kind === 'single') && nx.kind === 'backoff' && nx.item === x.item && st[i + 2] && st[i + 2].item === x.item && nx.rest > x.rest) fail(`${tag} : back-off ${nx.rest} s > top set ${x.rest} s`);
+            if (x.exec !== (x.acc ? P.execSeconds(x.reps, true) : P.execSeconds(x.reps))) fail(`${tag} : exécution ${x.exec} s`);
+          });
+          // Durée : somme du déroulé, proportionnelle au rythme, croissante avec le réglage des repos, plausible
+          dn++;
+          const m = P.sessionMinutes(s, { E }), sum = st.reduce((a, x) => a + x.exec + x.rest, 0) / 60;
+          if (Math.abs(m - sum) > 1e-9) dfail(`${where} : ${m} min pour un déroulé de ${sum}`);
+          if (Math.abs(P.sessionMinutes(s, { E, pace: 1.3 }) - 1.3 * m) > 1e-9) dfail(`${where} : le rythme ne multiplie pas la durée`);
+          const ms = P.sessionMinutes(s, { E, opt: { rest: 'short' } }), ml = P.sessionMinutes(s, { E, opt: { rest: 'long' } });
+          if (!(ms < m && m < ml)) dfail(`${where} : ${ms} / ${m} / ${ml} min (courts, normaux, longs)`);
+          const isMock = s.items.some((it) => it.role === 'mock');
+          if (m < 5 || m > (isMock ? 95 : 80)) dfail(`${where} : ${m.toFixed(1)} min`);
+          const t = P.trimSession(s, m - 5, { E });
+          if (t.fits && !(t.minutes <= m - 5 + 1e-9)) dfail(`${where} : coupe à ${t.minutes} min pour ${m - 5}`);
+          if (Math.abs(t.minutes - P.sessionMinutes(t.session, { E })) > 1e-9) dfail(`${where} : durée de la séance coupée incohérente`);
+          weekMin += m;
+          const key = tpl + ' j ' + (wk.peak ? 'pic' : wk.block === 'DELOAD' ? 'deload' : 'charge');
+          (stats[key] = stats[key] || []).push(m);
+        });
+        // Un deload dure moins longtemps que la semaine de charge qui le précède
+        if (wk.block === 'DELOAD' && prevWeek != null && P.isLoadingWeek(plan[w - 1]) && !(weekMin < prevWeek)) dfail(`${goal} ${phase} ${level} ${tpl} j S${w + 1} : deload de ${weekMin.toFixed(0)} min après une semaine de ${prevWeek.toFixed(0)}`);
+        prevWeek = weekMin;
+      });
+    }))));
+    out.durations = {};
+    Object.keys(stats).sort().forEach((k) => { const a = stats[k]; out.durations[k] = { n: a.length, mean: a.reduce((x, y) => x + y, 0) / a.length, min: Math.min.apply(null, a), max: Math.max.apply(null, a) }; });
+    check('REPOS', 'Repos prescrits de toutes les séries de tous les plans, échauffements et renforcement compris, avec les trois réglages : multiples de 15 s, dans les bornes de leur famille, courts ≤ normaux ≤ longs, plages du §9.8 au réglage normal, rien après la dernière série, changement d\'exercice à 2 min (1 min en renforcement)', n, f, ex);
+    check('DUREES', 'Durée de toutes les séances : égale à la somme du déroulé, proportionnelle au rythme de l\'athlète, croissante avec le réglage des repos, de 5 à 80 min (95 pour un mock meet) ; un deload dure moins que la semaine de charge d\'avant ; « manque de temps » cohérent avec la durée', dn, df, dex);
+  }
+  {
+    // b. Semaine de transition : le cycle qui suit une compétition ou un test de max
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('TRANSITION', msg); };
+    PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => PROFILES.forEach((pr) => {
+      const tag = `${phase} ${level} ${tpl} j ${pr.label}`;
+      const base = P.buildPlan({ goal: 'offseason', phase, level });
+      const next = P.buildPlan({ goal: 'offseason', phase, level, afterMeet: true });
+      const comp = P.buildPlan({ goal: 'comp16', phase, level });
+      const test = P.planHomeTest({ plan: base, at: 0, weeks: 3, phase }).plan;
+      n++;
+      const t = next[0];
+      if (next.length !== base.length + 1 || t.block !== 'DELOAD' || !t.post || t.prevBlock !== 'ACC' || t.prevL !== base[0].L) fail(`${tag} : 1re semaine ${JSON.stringify(t)}`);
+      if (JSON.stringify(next.slice(1)) !== JSON.stringify(base)) fail(`${tag} : le cycle qui suit la transition a changé`);
+      [['compétition', comp], ['test de max', test]].forEach((c) => {
+        n++;
+        const full = c[1].concat(next), at = c[1].length;
+        if (c[1][at - 1].block !== 'COMP') fail(`${tag}, ${c[0]} : le plan ne finit pas par la semaine de compétition`);
+        const v = P.validatePlan({ plan: full, tpl, phase, E: pr.E });
+        if (v.errors.length) fail(`${tag}, ${c[0]} : ${v.errors[0].id} S${v.errors[0].week} ${v.errors[0].msg}`);
+        const tr = P.weekSessions({ plan: full, w: at, tpl, phase, E: pr.E }), acc1 = P.weekSessions({ plan: full, w: at + 1, tpl, phase, E: pr.E });
+        // Format deload : 2 séries par créneau, sans RPE, à 80 % de l'e1RM de l'exercice au plus ; moitié du volume d'une semaine d'ACC au plus
+        tr.forEach((s) => s.items.forEach((it) => {
+          if (it.lines.length !== 1 || it.lines[0].kind !== 'deload' || it.lines[0].n !== 2) fail(`${tag}, ${c[0]} : ${s.day} ${it.exId} ${JSON.stringify(it.lines)}`);
+          if (it.lines[0].load > 0.8 * P.e1rmOf(it.exId, pr.E) + 1e-9) fail(`${tag}, ${c[0]} : ${s.day} ${it.exId} à ${it.lines[0].load} kg`);
+        }));
+        const drop = 1 - P.volumeOf(tr) / P.volumeOf(acc1);
+        if (drop < 0.4 - 1e-9) fail(`${tag}, ${c[0]} : volume de la transition à ${Math.round(100 * (1 - drop))} % de la 1re semaine d'ACC`);
+        const deload = P.weekSessions({ plan: full, w: at + 1 + base[0].L, tpl, phase, E: pr.E });
+        if (JSON.stringify(tr.map((s) => s.items)) !== JSON.stringify(deload.map((s) => s.items))) fail(`${tag}, ${c[0]} : la transition n'est pas le deload d'ACC`);
+      });
+    }))));
+    check('TRANSITION', 'Semaine de transition après une compétition ou un test de max (phases × niveaux × templates × profils) : le cycle suivant commence par une semaine au format deload (2 séries par créneau, 80 % de l\'e1RM au plus, 40 % de volume en moins que la 1re semaine d\'ACC au moins), identique au deload du bloc ACC ; plan complet valide', n, f, ex);
+  }
+
   out.ms = Date.now() - t0;
   out.hardErrors = Object.values(out.errors).reduce((a, b) => a + b.count, 0) + out.checks.reduce((a, c) => a + c.failures, 0);
   return out;
@@ -1288,6 +1401,8 @@ if (require.main === module) {
   console.log('\nContrôles de cohérence :');
   r.checks.forEach((c) => console.log(`  ${c.id.padEnd(15)} ${c.failures ? 'ÉCHEC × ' + c.failures + ' / ' + c.n + ' — ' + c.example : 'OK (' + c.n + ')'} · ${c.label}`));
   Object.keys(r.examples).forEach((id) => r.examples[id].forEach((m) => console.log(`    ${id} : ${m}`)));
+  console.log('\nDurée estimée des séances (min : moyenne, de … à …) :');
+  Object.keys(r.durations).forEach((k) => { const d = r.durations[k]; console.log(`  ${k.padEnd(12)} ${d.mean.toFixed(0)} (${d.min.toFixed(0)} à ${d.max.toFixed(0)}), ${d.n} séances`); });
   console.log('\nComparaison avec la v0.4 :');
   console.log(`  Lift prioritaire : la règle de la v0.4 (+1 sur le Lourd seulement) était sans effet sur les principaux dans ${r.priorityV04Void.void} cas sur ${r.priorityV04Void.n}`);
   console.log(`  Planificateur de la v0.4 (répartition puis bornes) : plan invalide ou semaines CALIB ajoutées pour W = ${r.plannerV04Fail.join(', ') || 'aucun'}`);
