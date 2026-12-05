@@ -61,7 +61,9 @@ function calibrate(j) {
       if (x.exId === l) curveSets[l].push({ day: x.day, reps: x.reps, target: x.rpe, rpe: x.status === 'failed' ? 10 : P.implicitRpe(x.status, x.rpe, x.gap), repsDone: x.status === 'failed' ? (x.repsDone == null ? x.reps - 1 : x.repsDone) : null });
       const line = { kind: x.kind, n: 1, reps: x.reps, rpe: x.rpe, load: x.load };
       const kind = x.calib ? 'calib' : x.kind === 'single' ? 'control' : 'standard';
-      st = P.applyTopSetKF(st, { exId: x.exId, role: x.role, line, status: x.status, gap: x.gap, repsDone: x.repsDone, kind, day: x.day, technique: !!x.technique }, { mode: 'auto' }).st;
+      // Top set fait après un single lourd (v0.8, afterSingle) : la mesure du jour est le single, l'e1RM ne bouge pas
+      if (x.afterSingle) return;
+      st = P.applyTopSetKF(st, { exId: x.exId, role: x.role, line, status: x.status, gap: x.gap, repsDone: x.repsDone, kind, day: x.day, technique: !!x.technique, loadChanged: !!x.loadChanged }, { mode: 'auto' }).st;
     });
   });
   const summarize = (xs) => ({ n: xs.length, bias: mean(xs.map((x) => x.err)), abs: mean(xs.map((x) => Math.abs(x.err))) });

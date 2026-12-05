@@ -73,6 +73,13 @@ function runAudit() {
         if (JSON.stringify(controls) !== JSON.stringify([lastInt]) || pl[lastInt].k !== pl[lastInt].L) fail(`${tag} : single de contrôle en ${controls}`);
         if (!pl[pl.length - 1].cycleReview || pl[pl.length - 1].block !== 'DELOAD') fail(`${tag} : pas de bilan de cycle en fin de cycle`);
       } else if (controls.length) fail(`${tag} : single de contrôle en prépa`);
+      // Single lourd (§7.6, v0.8) : hors déficit, une semaine d'INT sur deux en remontant depuis le single de contrôle ;
+      // jamais en déficit ni en prépa
+      const singles = pl.map((w, i) => (w.single ? i : -1)).filter((i) => i >= 0);
+      const wantSingles = goal === 'offseason' && phase !== 'deficit'
+        ? pl.map((w, i) => (w.block === 'INT' && w.k < w.L && (w.L - w.k) % 2 === 0 ? i : -1)).filter((i) => i >= 0) : [];
+      if (JSON.stringify(singles) !== JSON.stringify(wantSingles)) fail(`${tag} : singles lourds en ${singles}, attendus en ${wantSingles}`);
+      if (goal === 'offseason' && phase !== 'deficit' && singles.length !== 1) fail(`${tag} : ${singles.length} single(s) lourd(s) par cycle`);
       // Chaque bloc de charge finit à son plafond (§7.3)
       pl.forEach((w, i) => {
         if (!P.isLoadingWeek(w) || w.k !== w.L) return;
@@ -80,7 +87,7 @@ function runAudit() {
         if (r !== P.rpeMaxFor(w.block, phase)) fail(`${tag} : ${w.block} finit à RPE ${r}`);
       });
     }))));
-    check('PLAN', 'Structure des plans : durée, calibration, introduction, single de contrôle, bilan, fin de bloc au plafond', n, f, ex);
+    check('PLAN', 'Structure des plans : durée, calibration, introduction, single de contrôle, single lourd (hors déficit, une semaine d\'INT sur deux), bilan, fin de bloc au plafond', n, f, ex);
   }
 
   // ---------- 3. Même créneau, même charge, quel que soit le template (§6.5)
@@ -89,7 +96,7 @@ function runAudit() {
     const E = PROFILES[1].E;
     PHASES.forEach((phase) => [['ACC', 3], ['ACC', 5], ['TRANS', 3], ['INT', 3], ['INT', 4]].forEach(([block, L]) => {
       for (let k = 1; k <= L; k++) {
-        const plan = [{ block, k, L, control: block === 'INT' && k === L }];
+        const plan = [{ block, k, L, control: block === 'INT' && k === L, single: block === 'INT' && k < L && (L - k) % 2 === 0 }];
         const by = {};
         TPLS.forEach((tpl) => P.weekSessions({ plan, w: 0, tpl, phase, E }).forEach((s) => s.items.forEach((it) => {
           const key = it.exId + '|' + it.role, v = JSON.stringify(it.lines);
@@ -224,17 +231,19 @@ function runAudit() {
   {
     let n = 0, f = 0, ex = null, v04Void = 0;
     const E = PROFILES[1].E;
-    PHASES.forEach((phase) => TPLS.forEach((tpl) => [['ACC', 3], ['ACC', 5], ['ACC', 6], ['TRANS', 3], ['INT', 3], ['INT', 4]].forEach(([block, L]) => {
+    // v0.8 : la semaine à single lourd (INT, semaine 2 sur 4) est contrôlée aussi : le Lourd y est déjà à 4 séries
+    PHASES.forEach((phase) => TPLS.forEach((tpl) => [['ACC', 3], ['ACC', 5], ['ACC', 6], ['TRANS', 3], ['INT', 3], ['INT', 4], ['INT', 4, 2]].forEach(([block, L, sk]) => {
       const aggrs = phase === 'deficit' ? [false, true] : [false];
+      const week = sk ? { block, k: sk, L, single: true } : { block, k: 1, L };
       P.LIFTS.forEach((lift) => OFFSETS.forEach((off) => aggrs.forEach((aggressive) => {
         n++;
         const base = { aggressive, volumeOffset: { squat: off, bench: off, deadlift: off } };
-        const wk = (mods) => P.weeklySets(P.weekSessions({ plan: [{ block, k: 1, L }], w: 0, tpl, phase, E, mods }))[lift];
+        const wk = (mods) => P.weeklySets(P.weekSessions({ plan: [week], w: 0, tpl, phase, E, mods }))[lift];
         const without = wk(base), withP = wk(Object.assign({ priorityLift: lift }, base));
         // Plafond atteint partout : tous les créneaux du lift sont déjà à 4 séries
-        const items = P.weekSessions({ plan: [{ block, k: 1, L }], w: 0, tpl, phase, E, mods: base }).flatMap((s) => s.items).filter((it) => it.lift === lift);
+        const items = P.weekSessions({ plan: [week], w: 0, tpl, phase, E, mods: base }).flatMap((s) => s.items).filter((it) => it.lift === lift);
         const full = items.every((it) => it.lines.reduce((a, l) => a + l.n, 0) >= 4);
-        if (withP - without !== (full ? 0 : 1)) { f++; if (!ex) ex = `${phase} ${tpl} j ${block}${L} ${lift} offset ${off}${aggressive ? ' agressif' : ''} : ${without} → ${withP}`; }
+        if (withP - without !== (full ? 0 : 1)) { f++; if (!ex) ex = `${phase} ${tpl} j ${block}${L}${sk ? ' (single)' : ''} ${lift} offset ${off}${aggressive ? ' agressif' : ''} : ${without} → ${withP}`; }
         // Règle de la v0.4 : +1 sur le Lourd seulement, perdu si le Lourd est déjà à 4
         const heavy = items.find((it) => it.role === 'heavy');
         if (heavy && heavy.lines.reduce((a, l) => a + l.n, 0) >= 4) v04Void++;
@@ -582,8 +591,12 @@ function runAudit() {
           for (let i = w + 1; i < plan.length; i++) {
             const ss = P.weekSessions({ plan: d.plan, w: i, tpl: 5, phase, E });
             ss.forEach((s, si) => s.items.forEach((it, ii) => {
-              const a = base[i][si].items[ii], la = a.lines[0], lb = it.lines[0];
+              // Semaine à single lourd (v0.8) : la vague se lit sur le top set, qui suit le single
+              const waveLine = (x) => (x.lines[0].lead ? x.lines[1] : x.lines[0]);
+              const a = base[i][si].items[ii], la = waveLine(a), lb = waveLine(it);
               if (lb.rpe != null && la.rpe != null && lb.rpe > la.rpe + 1e-9) fail(`${where} : RPE monté en S${i + 1} ${it.exId}`);
+              if (it.lines[0].lead && !a.lines[0].lead) fail(`${where} : single lourd ajouté en S${i + 1} ${it.exId}`);
+              if (i === w + 1 && lifts.indexOf(it.lift) >= 0 && it.lines[0].lead) fail(`${where} : single lourd gardé sur un lift fatigué en S${i + 1} ${it.exId}`);
               if (P.volumeOf([{ items: [it] }]) > P.volumeOf([{ items: [a] }]) + 1e-9) fail(`${where} : volume monté en S${i + 1} ${it.exId}`);
               if (i === w + 1 && lifts.indexOf(it.lift) >= 0 && it.role !== 'technique' && la.rpe != null && Math.abs(lb.rpe - Math.max(6, la.rpe - 0.5)) > 1e-9) fail(`${where} : ${it.exId} RPE ${la.rpe} → ${lb.rpe}`);
               if (i === w + 1 && lifts.indexOf(it.lift) < 0 && JSON.stringify(it.lines) !== JSON.stringify(a.lines)) fail(`${where} : ${it.exId} modifié alors que le lift n'est pas visé`);
@@ -618,7 +631,7 @@ function runAudit() {
     const fail = (msg) => { f++; if (!ex) ex = msg; };
     const tfail = (msg) => { tf++; if (!tex) tex = msg; };
     const E = PROFILES[1].E;
-    const ORDER = ['optional_accessory', 'accessory', 'technique_sets', 'backoffs', 'heavy_backoffs', 'technique_slot', 'slot'];
+    const ORDER = ['optional_accessory', 'accessory', 'technique_sets', 'single', 'backoffs', 'heavy_backoffs', 'technique_slot', 'slot'];
     GOALS.forEach((goal) => PHASES.forEach((phase) => TPLS.forEach((tpl) => {
       const plan = P.buildPlan({ goal, phase, level: 'intermediate' });
       for (let w = 0; w < plan.length; w++) {
@@ -655,7 +668,10 @@ function runAudit() {
             s.items.forEach((it) => {
               if (['heavy', 'mock', 'opener'].indexOf(it.role) < 0) return;
               const k = t.session.items.find((x) => x.exId === it.exId && x.role === it.role);
-              if (!k || JSON.stringify(k.lines[0]) !== JSON.stringify(it.lines[0])) tfail(`${tw} : top set de ${it.exId} touché`);
+              // Semaine à single lourd (v0.8) : le single peut sauter, jamais le top set qui le suit
+              const topOf = (x) => (x.lines[0].lead ? x.lines[1] : x.lines[0]);
+              if (!k || JSON.stringify(topOf(k)) !== JSON.stringify(topOf(it))) tfail(`${tw} : top set de ${it.exId} touché`);
+              if (k && k.lines[0].lead && t.cuts.some((c) => ORDER.indexOf(c.step) > ORDER.indexOf('single'))) tfail(`${tw} : back-offs coupées avant le single de ${it.exId}`);
             });
             if (Math.abs(t.minutes - P.sessionMinutes(t.session)) > 1e-9) tfail(`${tw} : durée incohérente`);
             const onlyProtected = !t.session.acc.length && t.session.items.every((it) => ['heavy', 'mock', 'opener'].indexOf(it.role) >= 0 && it.lines.length === 1);
@@ -669,7 +685,7 @@ function runAudit() {
       }
     })));
     check('SEANCE-MANQUEE', 'Séance manquée : chaque Lourd déplacé plus tard dans la semaine ou perdu, jamais deux Lourds du même lift ni squat et deadlift Lourds le même jour ; plans valides (48 h compris)', n, f, ex);
-    check('MANQUE-TEMPS', 'Manque de temps (15 à 90 min) : coupes dans l\'ordre du §14, top sets des Lourds jamais touchés, plus de temps → jamais moins de travail', tn, tf, tex);
+    check('MANQUE-TEMPS', 'Manque de temps (15 à 90 min) : coupes dans l\'ordre du §14 (le single lourd saute avant les back-offs), top sets des Lourds jamais touchés, plus de temps → jamais moins de travail', tn, tf, tex);
   }
 
   // ---------- 19. v0.6 · Semaine perdue, absence, compétition annoncée ou déplacée (§14), à chaque semaine de chaque plan
@@ -1382,6 +1398,128 @@ function runAudit() {
       });
     }))));
     check('TRANSITION', 'Semaine de transition après une compétition ou un test de max (phases × niveaux × templates × profils) : le cycle suivant commence par une semaine au format deload (2 séries par créneau, 80 % de l\'e1RM au plus, 40 % de volume en moins que la 1re semaine d\'ACC au moins), identique au deload du bloc ACC ; plan complet valide', n, f, ex);
+  }
+
+  // ---------- v0.8 : vague des longues Accumulations (§7.3) et single lourd en Intensification (§7.6)
+  {
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; };
+    const BOUNDS = { ACC: [3, 6], TRANS: [2, 5], INT: [2, 4] };
+    let changed = 0;
+    PHASES.forEach((phase) => Object.keys(BOUNDS).forEach((block) => {
+      const MODS = [null, { techCap: true }].concat(phase === 'deficit' ? [{ aggressive: true }, { rpeBonus: 0.5 }, { aggressive: true, rpeBonus: 0.5 }] : []);
+      for (let L = BOUNDS[block][0]; L <= BOUNDS[block][1]; L++) MODS.forEach((m) => {
+        n++;
+        const tag = `${block}${L} ${phase} ${JSON.stringify(m)}`;
+        const b = P.BLOCKS[block], cap = P.rpeMaxFor(block, phase, m);
+        const wave = [], old = [];
+        for (let k = 1; k <= L; k++) { wave.push(P.rpeFor('heavy', block, k, L, phase, m)); old.push(Math.max(b.rpeStart, cap - 0.5 * (L - k))); }
+        if (wave[L - 1] !== cap) fail(`${tag} : finit à ${wave[L - 1]}, plafond ${cap}`);
+        wave.forEach((r, i) => {
+          if (r > cap + 1e-9 || r < Math.min(b.rpeStart, cap) - 1e-9) fail(`${tag} : RPE ${r} hors de ${b.rpeStart}–${cap}`);
+          if (i > 0 && (r < wave[i - 1] - 1e-9 || r - wave[i - 1] > 0.5 + 1e-9)) fail(`${tag} : ${wave.join(' · ')}`);
+          if (r < old[i] - 1e-9) fail(`${tag} : plus bas qu'en v0.7 (${wave.join(' · ')} contre ${old.join(' · ')})`);
+          ['volume', 'medium'].forEach((role) => { if (P.rpeFor(role, block, i + 1, L, phase, m) !== r - 0.5) fail(`${tag} : ${role} ≠ Lourd − 0,5`); });
+        });
+        const levels = Math.round((cap - b.rpeStart) / 0.5) + 1, extra = L - levels;
+        const long = block === 'ACC' && phase !== 'deficit' && extra > 0;
+        if (!long) { if (JSON.stringify(wave) !== JSON.stringify(old)) fail(`${tag} : vague changée hors des longues Accumulations (${wave.join(' · ')})`); return; }
+        changed++;
+        // Longue Accumulation : plus de semaine répétée en bas de vague ; les semaines en trop sont au plateau
+        const plateau = Math.min(P.WAVE_PLATEAU, cap - 0.5);
+        if (wave[0] !== b.rpeStart || (plateau > b.rpeStart && wave[1] !== b.rpeStart + 0.5)) fail(`${tag} : début ${wave.join(' · ')}`);
+        if (wave.filter((r) => r === plateau).length !== 1 + extra) fail(`${tag} : ${wave.join(' · ')}, ${1 + extra} semaine(s) attendue(s) à RPE ${plateau}`);
+        wave.forEach((r, i) => { if (r !== plateau && wave.indexOf(r) !== i) fail(`${tag} : semaine répétée hors du plateau (${wave.join(' · ')})`); });
+      });
+    }));
+    // Les deux cas des cycles off-season, tels qu'annoncés
+    const waveOf = (phase, L) => Array.from({ length: L }, (x, i) => P.rpeFor('heavy', 'ACC', i + 1, L, phase)).join(' · ');
+    if (waveOf('maintenance', 5) !== '7 · 7.5 · 8 · 8 · 8.5') fail(`maintien ACC5 : ${waveOf('maintenance', 5)}`);
+    if (waveOf('surplus', 6) !== '7 · 7.5 · 8 · 8 · 8.5 · 9') fail(`surplus ACC6 : ${waveOf('surplus', 6)}`);
+    if (waveOf('deficit', 3) !== '7.5 · 8 · 8.5') fail(`déficit ACC3 : ${waveOf('deficit', 3)}`);
+    check('VAGUE-LONGUE', `Vague RPE de tous les blocs (durées du planificateur × phases × modulateurs) : croissante, +0,5 par semaine au plus, fin au plafond, Volume et Modéré à −0,5 ; inchangée depuis la v0.7 sauf les longues Accumulations au maintien et en surplus (${changed} cas), où aucune semaine n'est répétée en bas de vague : les semaines en trop sont au plateau (RPE 8, un demi-point sous le plafond au plus)`, n, f, ex);
+  }
+  {
+    let n = 0, f = 0, ex = null, slots = 0, exposures = { with: 0, without: 0, cycles: 0 };
+    const fail = (msg) => { f++; if (!ex) ex = msg; };
+    const fmt = (it) => it.lines.map((l) => `${l.kind} ${l.n}×${l.reps}@${l.rpe} ${l.load}`).join(' / ');
+    const heavyComp = (it) => it.role === 'heavy' && it.exId === it.lift;
+    PHASES.forEach((phase) => LEVELS.forEach((level) => TPLS.forEach((tpl) => PROFILES.forEach((pr) => INCS.forEach((inc) => PRIORITY.forEach((priorityLift) => {
+      const plan = P.buildPlan({ goal: 'offseason', phase, level });
+      const E = pr.E, opt = { inc }, mods = { priorityLift };
+      const tag = `${phase} ${level} ${tpl} j ${pr.label} inc ${inc}${priorityLift ? ' priorité ' + priorityLift : ''}`;
+      exposures.cycles++;
+      plan.forEach((wk, w) => {
+        const ss = P.weekSessions({ plan, w, tpl, phase, E, opt, mods });
+        const leads = ss.flatMap((s) => s.items).filter((it) => it.lines[0].lead);
+        // Séries à 90 % de l'e1RM ou plus, squat seulement (mesure de l'audit v0.7)
+        ss.forEach((s) => s.items.forEach((it) => { if (it.lift === 'squat') it.lines.forEach((l) => { if (l.load >= 0.9 * P.e1rmOf(it.exId, E) - 1e-9) exposures.with += l.n; }); }));
+        if (!wk.single || phase === 'deficit') { if (leads.length) fail(`${tag}, S${w + 1} : single lourd inattendu (${fmt(leads[0])})`); return; }
+        const normal = P.weekSessions({ plan: plan.map((x) => Object.assign({}, x, { single: false })), w, tpl, phase, E, opt, mods });
+        ss.forEach((s, si) => s.items.forEach((it, ii) => {
+          const no = normal[si].items[ii];
+          if (!heavyComp(it)) {
+            if (it.lines[0].lead) fail(`${tag}, S${w + 1} ${s.day} ${it.exId} : single hors du Lourd de compétition`);
+            // Les autres créneaux ne changent pas, sauf celui qui reçoit la série du lift prioritaire à la place du Lourd
+            if (JSON.stringify(it.lines) !== JSON.stringify(no.lines) && it.lift !== priorityLift) fail(`${tag}, S${w + 1} ${s.day} ${it.exId} : créneau modifié par la semaine à single`);
+            return;
+          }
+          n++; slots++;
+          const sg = it.lines[0], tp = it.lines[1], bo = it.lines[2] || null, e = P.e1rmOf(it.exId, E), o1 = P.optFor(it.exId, opt);
+          if (!sg.lead || sg.kind !== 'single' || sg.n !== 1 || sg.reps !== 1 || sg.rpe !== P.SINGLE.rpe) { fail(`${tag}, S${w + 1} ${s.day} ${it.exId} : ${fmt(it)}`); return; }
+          if (sg.load !== P.roundLoad(e * P.pct(1, P.SINGLE.rpe), o1.inc)) fail(`${tag}, S${w + 1} ${it.exId} : single à ${sg.load} kg`);
+          if (sg.load < 0.9 * e - o1.inc) fail(`${tag}, S${w + 1} ${it.exId} : single sous 90 % (${sg.load} kg pour ${e})`);
+          if (!tp || tp.kind !== 'top' || tp.n !== 1 || tp.reps !== no.lines[0].reps || tp.rpe !== no.lines[0].rpe || tp.load > no.lines[0].load || tp.load < no.lines[0].load - o1.inc) fail(`${tag}, S${w + 1} ${it.exId} : top set ${fmt(it)} contre ${fmt(no)}`);
+          if (bo && (bo.kind !== 'backoff' || bo.n > P.SINGLE.backoffs || bo.rpe !== no.lines[1].rpe)) fail(`${tag}, S${w + 1} ${it.exId} : back-offs ${fmt(it)}`);
+          const total = it.lines.reduce((a, l) => a + l.n, 0), totalNo = no.lines.reduce((a, l) => a + l.n, 0);
+          if (total !== 4) fail(`${tag}, S${w + 1} ${it.exId} : ${total} séries la semaine à single`);
+          if (total > totalNo + 1) fail(`${tag}, S${w + 1} ${it.exId} : ${total} séries contre ${totalNo} une semaine normale`);
+          // Après le single : jamais plus de séries, charges dans le bon sens, sous le single, à l'incrément
+          const ref = P.afterSingle(it.lines, P.observeTopSet(sg, 'as_planned'), o1, false);
+          if (ref.top !== tp || ref.bo !== bo) fail(`${tag}, S${w + 1} ${it.exId} : « comme prévu » change la suite`);
+          [['easier', 1], ['easier', 2], ['easier', 3], ['harder', 1], ['harder', 2], ['failed', null]].forEach(([st, gap]) => {
+            const a = P.afterSingle(it.lines, P.observeTopSet(sg, st, null, gap), o1, false), where = `${tag}, S${w + 1} ${it.exId}, single ${st} ${gap || ''}`;
+            const sets = (a.top ? 1 : 0) + (a.bo ? a.bo.n : 0);
+            if (sets > total - 1) fail(`${where} : ${sets} séries après le single`);
+            [a.top, a.bo].forEach((l) => { if (l && (Math.abs(l.load / o1.inc - Math.round(l.load / o1.inc)) > 1e-6 || !(l.load < sg.load))) fail(`${where} : ${l.load} kg`); });
+            if (a.top && a.bo && !(a.bo.load < a.top.load)) fail(`${where} : back-off ${a.bo.load} ≥ top ${a.top.load}`);
+            if (st === 'easier' && (!a.top || a.top.load < tp.load || (bo && a.bo.load < bo.load) || (bo && a.bo.n !== bo.n))) fail(`${where} : plus facile, suite plus légère`);
+            if (st === 'harder' && gap === 1 && (!a.top || a.top.load > tp.load || (bo && (a.bo.load > bo.load || a.bo.n !== Math.max(1, bo.n - 1))))) fail(`${where} : plus dur, suite pas allégée`);
+            if ((st === 'failed' || gap === 2) && st !== 'easier' && (a.top || !a.bo || a.bo.n !== 1 || a.bo.load !== P.roundLoad(sg.load * 0.9, o1.inc) || !!a.bo.optional !== (st === 'failed'))) fail(`${where} : ${JSON.stringify(a)}`);
+          });
+          // Semaine allégée, technique dégradée : pas de single sur ce lift, et rien à la place
+          [{ wk: { rpeAdj: { [it.lift]: -0.5 } } }, { wk: { floorSets: true } }, { mods: { techCap: { [it.lift]: true } } }].forEach((c) => {
+            const p2 = plan.map((x, i) => (i === w ? Object.assign({}, x, c.wk || {}) : x));
+            const s2 = P.weekSessions({ plan: p2, w, tpl, phase, E, opt, mods: Object.assign({}, mods, c.mods || {}) });
+            const i2 = s2[si].items[ii];
+            if (i2.lines[0].lead) fail(`${tag}, S${w + 1} ${it.exId} ${JSON.stringify(c)} : single gardé`);
+            if (i2.lines.reduce((a, l) => a + l.n, 0) > total - 1) fail(`${tag}, S${w + 1} ${it.exId} ${JSON.stringify(c)} : une série a remplacé le single`);
+          });
+          // Séance du jour : Rouge et Orange retirent le single ; Vert + et série témoin plus facile le montent, sous le plafond
+          [1, 2, 3, 4, 5].forEach((note) => ['normal', 'easier', 'harder'].forEach((wit) => {
+            const today = P.sessionToday({ plan, w, tpl, phase, E, opt, mods, day: s.day, checkin: { note }, witness: wit === 'normal' ? null : { [it.exId]: wit } });
+            const t = today.items[ii], lighter = (note <= 2 && wit !== 'easier') || wit === 'harder', where = `${tag}, S${w + 1} ${it.exId}, note ${note}, témoin ${wit}`;
+            if (lighter !== !t.lines[0].lead || lighter !== !!t.singleDropped) fail(`${where} : ${fmt(t)}`);
+            if (t.lines.reduce((a, l) => a + l.n, 0) > total) fail(`${where} : séries ajoutées`);
+            if (t.lines[0].lead) {
+              const cap = P.rpeMaxFor(wk.block, phase);
+              if (t.lines[0].rpe > cap || t.lines[0].load < sg.load || t.lines[0].load > P.roundLoad(e * P.pct(1, cap), o1.inc)) fail(`${where} : single ${fmt(t)}`);
+              if (JSON.stringify(t.lines.slice(1)) !== JSON.stringify(it.lines.slice(1))) fail(`${where} : top set ou back-offs modifiés`);
+              if (note === 5 && wit === 'normal' && t.lines[0].rpe !== Math.min(cap, sg.rpe + 0.5)) fail(`${where} : Vert + sans effet`);
+            }
+          }));
+        }));
+      });
+      // Sans le single : combien de séries à 90 % ou plus sur le cycle
+      const plain = plan.map((x) => Object.assign({}, x, { single: false }));
+      plain.forEach((wk, w) => P.weekSessions({ plan: plain, w, tpl, phase, E, opt, mods }).forEach((s) => s.items.forEach((it) => {
+        if (it.lift === 'squat') it.lines.forEach((l) => { if (l.load >= 0.9 * P.e1rmOf(it.exId, E) - 1e-9) exposures.without += l.n; });
+      })));
+      const v = P.validatePlan({ plan, tpl, phase, E, opt, mods });
+      if (v.errors.length) fail(`${tag} : ${v.errors[0].id} S${v.errors[0].week} ${v.errors[0].msg}`);
+    }))))));
+    out.singleStats = { slots, perCycleWith: exposures.with / exposures.cycles, perCycleWithout: exposures.without / exposures.cycles };
+    check('SINGLE-LOURD', `Single lourd (phases × niveaux × templates × profils × incréments × lift prioritaire, ${slots} créneaux) : hors déficit, la semaine 2 de l'Intensification, sur le Lourd de chaque mouvement de compétition : 1 @ 8 à 92 % de l'e1RM, puis le top set d'une semaine normale et 2 back-offs au plus, 4 séries en tout (INV-01) ; les autres créneaux inchangés ; après le single (plus facile, plus dur, raté) : charges dans le bon sens, sous le single, jamais de série en plus ; pas de single une semaine allégée, en technique dégradée, en zone Orange ou Rouge ; Vert + et série témoin plus facile le montent sous le plafond du bloc`, n, f, ex);
   }
 
   out.ms = Date.now() - t0;

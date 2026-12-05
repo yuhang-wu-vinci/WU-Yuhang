@@ -727,7 +727,8 @@
       const stopped = cutItem[i] ? 'cut' : painStop[key] ? 'pain' : inp.stop ? 'athlete' : null;
       const V = { key: key, i: i, exId: it.exId, name: it.name, lift: lift, role: it.role, roleLabel: P.ROLE_LABEL[it.role] || null, note: it.note || null,
         replaces: it.replaces || null, pain: !!it.pain, partialDeload: !!it.partialDeload, movedFrom: it.movedFrom || null, zone: it0.zone, witness: it0.witness || null,
-        warmup: null, warmDone: inp.warm || {}, warmSkip: !!inp.warmSkip, stopped: stopped, inc: o1.inc, top: null, bo: null, groups: [], mock: null, opener: null, leadIn: 0 };
+        warmup: null, warmDone: inp.warm || {}, warmSkip: !!inp.warmSkip, stopped: stopped, inc: o1.inc, lead: null, top: null, bo: null, groups: [], mock: null, opener: null, leadIn: 0,
+        singleDropped: !!it0.singleDropped || !!(trimmed && trimmed[i] && trimmed[i].singleDropped) };
       const first = it.lines[0];
       const wu = warm.items[i].warmup;
       V.warmup = wu.map(function (x, k) { return Object.assign({}, x, { rest: P.restFor(x, { lift: lift, first: first, lastWarmup: k === wu.length - 1, opt: p.opt }) }); });
@@ -739,7 +740,7 @@
       const base = function (o) { return Object.assign({ i: i, key: key, name: V.name, lift: lift }, o); };
       // Paliers d'échauffement qui restent à faire : ceux qui suivent le dernier palier coché, tant qu'aucune série de travail n'est validée
       const started = function () {
-        return !!(inp.top && inp.top.status) || !!(inp.bo && inp.bo.length) || !!inp.opener || !!(inp.mock && inp.mock.length) ||
+        return !!(inp.lead && inp.lead.status) || !!(inp.top && inp.top.status) || !!(inp.bo && inp.bo.length) || !!inp.opener || !!(inp.mock && inp.mock.length) ||
           Object.keys(inp.sets || {}).some(function (li) { return (inp.sets[li] || []).length; });
       };
       const warmLeft = function () {
@@ -768,46 +769,98 @@
       };
 
       if (first.kind === 'top' || first.kind === 'single') {
-        let line = first;
-        if (inp.load != null && Math.abs(inp.load - first.load) > 1e-9) line = Object.assign({}, first, { load: inp.load });
         const witnessUp = it0.witness === 'easier' && first.load > t0.items[i].lines[0].load + 1e-9;
-        const loadChanged = witnessUp || line !== first;
-        const kind = wk.calib ? 'calib' : first.kind === 'single' ? 'control' : 'standard';
-        const tin = inp.top && inp.top.status ? inp.top : null;
-        const bo = it.lines[1] && it.lines[1].kind === 'backoff' && it.lines[1].rpe != null ? it.lines[1] : null;
-        V.top = { line: line, prescribed: first.load, base: t0.items[i].lines[0].load, kind: kind, control: !!first.control, loadChanged: loadChanged, inp: tin,
-          before: st.E[lift], state: tin ? 'done' : stopped ? 'stopped' : 'todo', sticking: P.WEAK_POINTS[lift] };
-        count(V.top.state);
-        // Repos après le top set : d'après le RPE réel dès que l'athlète l'a dit (plus dur : plus long)
-        reg(V.top, { id: 'x' + i + '-top', ex: i, warm: warmLeft,
-          rest: function (last) { return P.restFor(line, { lift: lift, rpe: V.top.obs ? V.top.obs.rpe : null, last: last, opt: p.opt }); },
-          step: function () { return base({ kind: first.kind, load: line.load, reps: line.reps, rpe: line.rpe, control: !!first.control, pos: 1, of: 1 }); } });
-        if (tin) {
-          const gap = tin.status === 'easier' || tin.status === 'harder' ? (tin.gap == null ? null : tin.gap) : null;
-          const repsDone = tin.status === 'failed' ? (tin.repsDone == null ? Math.max(0, line.reps - 1) : tin.repsDone) : null;
-          const eBefore = st.E[lift], ratio = P.ratioOf(it.exId, st.ratios);
-          const res = P.applyTopSetKF(st, { exId: it.exId, role: it.role, line: line, status: tin.status, repsDone: repsDone, gap: gap, kind: kind, day: dayN,
-            loadChanged: loadChanged, technique: !!tin.technique }, { mode: 'auto' });
-          st = res.st;
-          V.top.obs = res.obs; V.top.after = st.E[lift]; V.top.alpha = res.update.alpha; V.top.outlier = Math.abs(res.update.deviation) > P.OUTLIER && res.update.alpha === P.ALPHA.outlier;
-          V.top.repeatedFail = res.repeatedFail;
-          eff.tops.push({ target: line.rpe, rpe: res.obs.rpe, failed: tin.status === 'failed', lift: lift });
-          if (tin.status === 'easier' || tin.status === 'harder') eff.feedback[lift]++;
-          if (tin.sticking && (tin.status === 'harder' || tin.status === 'failed') && P.WEAK_POINTS[lift][tin.sticking]) eff.sticking.push({ day: dayN, lift: lift, point: tin.sticking });
-          if (tin.status === 'as_planned' && st.streak[lift] > 0 && st.streak[lift] % P.NUDGE_STREAK === 0 && eff.nudge.indexOf(lift) < 0) eff.nudge.push(lift);
-          set(Object.assign({ kind: first.kind, reps: line.reps, rpe: line.rpe, load: line.load, status: tin.status },
-            gap != null ? { gap: gap } : {}, repsDone != null ? { repsDone: repsDone } : {}, tin.technique ? { technique: true } : {}, wk.calib ? { calib: true } : {},
-            loadChanged ? { loadChanged: true } : {}, it.exId !== lift ? { ratio: +ratio.toFixed(4) } : {}, { e1rm: +eBefore.toFixed(2) }));
-        } else if (stopped) set({ kind: 'skipped', planned: first.kind, reps: line.reps, rpe: line.rpe, load: line.load });
+        // Single lourd (§7.6, v0.8) : il précède le top set, et c'est lui la mesure du jour. Le top set et les back-offs
+        // repartent ensuite du single réel (afterSingle) : le top set qui le suit règle les back-offs, pas l'e1RM.
+        const lead = first.lead ? first : null;
+        let topSrc = first, boSrc = it.lines[1] && it.lines[1].kind === 'backoff' && it.lines[1].rpe != null ? it.lines[1] : null;
+        let restFrom = boSrc ? 2 : 1, leadDone = false;
+        if (lead) {
+          let sLine = lead;
+          if (inp.load != null && Math.abs(inp.load - lead.load) > 1e-9) sLine = Object.assign({}, lead, { load: inp.load });
+          const sChanged = witnessUp || sLine !== lead;
+          const sin = inp.lead && inp.lead.status ? inp.lead : null;
+          const sKind = wk.calib ? 'calib' : 'control';
+          V.lead = { line: sLine, prescribed: lead.load, base: t0.items[i].lines[0].load, kind: sKind, loadChanged: sChanged, inp: sin,
+            before: st.E[lift], state: sin ? 'done' : stopped ? 'stopped' : 'todo', sticking: P.WEAK_POINTS[lift] };
+          count(V.lead.state);
+          reg(V.lead, { id: 'x' + i + '-lead', ex: i, warm: warmLeft,
+            rest: function (last) { return P.restFor(sLine, { lift: lift, rpe: V.lead.obs ? V.lead.obs.rpe : null, last: last, opt: p.opt }); },
+            step: function () { return base({ kind: 'single', lead: true, load: sLine.load, reps: 1, rpe: sLine.rpe, pos: 1, of: 1 }); } });
+          topSrc = it.lines[1]; boSrc = it.lines[2] && it.lines[2].kind === 'backoff' ? it.lines[2] : null; restFrom = boSrc ? 3 : 2;
+          if (sin) {
+            const gap = sin.status === 'easier' || sin.status === 'harder' ? (sin.gap == null ? null : sin.gap) : null;
+            const repsDone = sin.status === 'failed' ? 0 : null;
+            const eBefore = st.E[lift];
+            const res = P.applyTopSetKF(st, { exId: it.exId, role: it.role, line: sLine, status: sin.status, repsDone: repsDone, gap: gap, kind: sKind, day: dayN,
+              loadChanged: sChanged, technique: !!sin.technique }, { mode: 'auto' });
+            st = res.st;
+            V.lead.obs = res.obs; V.lead.after = st.E[lift]; V.lead.alpha = res.update.alpha;
+            V.lead.outlier = Math.abs(res.update.deviation) > P.OUTLIER && res.update.alpha === P.ALPHA.outlier;
+            V.lead.repeatedFail = res.repeatedFail;
+            eff.tops.push({ target: sLine.rpe, rpe: res.obs.rpe, failed: sin.status === 'failed', lift: lift });
+            if (sin.status === 'easier' || sin.status === 'harder') eff.feedback[lift]++;
+            if (sin.sticking && (sin.status === 'harder' || sin.status === 'failed') && P.WEAK_POINTS[lift][sin.sticking]) eff.sticking.push({ day: dayN, lift: lift, point: sin.sticking });
+            if (sin.status === 'as_planned' && st.streak[lift] > 0 && st.streak[lift] % P.NUDGE_STREAK === 0 && eff.nudge.indexOf(lift) < 0) eff.nudge.push(lift);
+            set(Object.assign({ kind: 'single', lead: true, reps: 1, rpe: sLine.rpe, load: sLine.load, status: sin.status },
+              gap != null ? { gap: gap } : {}, repsDone != null ? { repsDone: repsDone } : {}, sin.technique ? { technique: true } : {}, wk.calib ? { calib: true } : {},
+              sChanged ? { loadChanged: true } : {}, { e1rm: +eBefore.toFixed(2) }));
+            const chain = P.afterSingle([sLine, topSrc].concat(boSrc ? [boSrc] : []), res.obs, o1, sChanged);
+            V.lead.rule = chain.rule;
+            topSrc = chain.top; boSrc = chain.bo; leadDone = true;
+          } else if (stopped) set({ kind: 'skipped', planned: 'single', reps: 1, rpe: sLine.rpe, load: sLine.load });
+        }
+        let line = topSrc, tin = null;
+        if (topSrc) {
+          if (!lead && inp.load != null && Math.abs(inp.load - first.load) > 1e-9) line = Object.assign({}, first, { load: inp.load });
+          const loadChanged = !lead && (witnessUp || line !== first);
+          const kind = wk.calib ? 'calib' : !lead && first.kind === 'single' ? 'control' : 'standard';
+          tin = inp.top && inp.top.status && (!lead || leadDone) ? inp.top : null;
+          V.top = { line: line, prescribed: lead ? line.load : first.load, base: lead ? it.lines[1].load : t0.items[i].lines[0].load, kind: kind, control: !lead && !!first.control,
+            loadChanged: loadChanged, inp: tin, afterLead: !!lead, locked: !!lead && !leadDone,
+            before: st.E[lift], state: tin ? 'done' : stopped ? 'stopped' : 'todo', sticking: P.WEAK_POINTS[lift] };
+          count(V.top.state);
+          // Repos après le top set : d'après le RPE réel dès que l'athlète l'a dit (plus dur : plus long)
+          reg(V.top, { id: 'x' + i + '-top', ex: i, warm: warmLeft,
+            rest: function (last) { return P.restFor(line, { lift: lift, rpe: V.top.obs ? V.top.obs.rpe : null, last: last, opt: p.opt }); },
+            step: function () { return base({ kind: lead ? 'top' : first.kind, load: line.load, reps: line.reps, rpe: line.rpe, control: !lead && !!first.control, afterLead: !!lead, locked: V.top.locked, pos: 1, of: 1 }); } });
+          if (tin) {
+            const gap = tin.status === 'easier' || tin.status === 'harder' ? (tin.gap == null ? null : tin.gap) : null;
+            const repsDone = tin.status === 'failed' ? (tin.repsDone == null ? Math.max(0, line.reps - 1) : tin.repsDone) : null;
+            const eBefore = st.E[lift], ratio = P.ratioOf(it.exId, st.ratios);
+            if (lead) {
+              // Après un single : l'e1RM ne bouge pas (une mesure par créneau et par séance)
+              V.top.obs = P.observeTopSet(line, tin.status, repsDone, gap, P.curveOf(st, lift));
+              V.top.after = st.E[lift]; V.top.alpha = 0; V.top.outlier = false; V.top.repeatedFail = false;
+              if (tin.status === 'failed') eff.misses[lift]++;
+            } else {
+              const res = P.applyTopSetKF(st, { exId: it.exId, role: it.role, line: line, status: tin.status, repsDone: repsDone, gap: gap, kind: kind, day: dayN,
+                loadChanged: loadChanged, technique: !!tin.technique }, { mode: 'auto' });
+              st = res.st;
+              V.top.obs = res.obs; V.top.after = st.E[lift]; V.top.alpha = res.update.alpha; V.top.outlier = Math.abs(res.update.deviation) > P.OUTLIER && res.update.alpha === P.ALPHA.outlier;
+              V.top.repeatedFail = res.repeatedFail;
+              eff.tops.push({ target: line.rpe, rpe: res.obs.rpe, failed: tin.status === 'failed', lift: lift });
+              if (tin.status === 'easier' || tin.status === 'harder') eff.feedback[lift]++;
+              if (tin.sticking && (tin.status === 'harder' || tin.status === 'failed') && P.WEAK_POINTS[lift][tin.sticking]) eff.sticking.push({ day: dayN, lift: lift, point: tin.sticking });
+              if (tin.status === 'as_planned' && st.streak[lift] > 0 && st.streak[lift] % P.NUDGE_STREAK === 0 && eff.nudge.indexOf(lift) < 0) eff.nudge.push(lift);
+            }
+            set(Object.assign({ kind: lead ? 'top' : first.kind, reps: line.reps, rpe: line.rpe, load: line.load, status: tin.status },
+              gap != null ? { gap: gap } : {}, repsDone != null ? { repsDone: repsDone } : {}, tin.technique ? { technique: true } : {}, wk.calib ? { calib: true } : {},
+              loadChanged ? { loadChanged: true } : {}, it.exId !== lift ? { ratio: +ratio.toFixed(4) } : {}, lead ? { afterSingle: true } : {}, { e1rm: +eBefore.toFixed(2) }));
+          } else if (stopped) set({ kind: 'skipped', planned: lead ? 'top' : first.kind, reps: line.reps, rpe: line.rpe, load: line.load });
+        }
+        const bo = boSrc;
         if (bo) {
-          const B = { planned: bo, line: bo, locked: !tin, rows: [], choice: null, stop: null, lighter: false, optional: false, buffer: o1.buffer };
+          // Les back-offs attendent la série dont elles dépendent : le top set, ou le single quand le top set saute
+          const ready = topSrc ? !!tin : leadDone;
+          const B = { planned: bo, line: bo, locked: !ready, rows: [], choice: null, stop: null, lighter: false, optional: false, buffer: o1.buffer };
           const boRow = function (row) {
             return reg(row, { id: 'x' + i + '-bo-' + row.k, ex: i, warm: warmLeft,
               rest: function (last) { return P.restFor(B.line, { lift: lift, rpe: row.rpe == null ? null : row.rpe, last: last, opt: p.opt }); },
               step: function () { return base({ kind: 'backoff', k: row.k, load: row.load, reps: B.line.reps, rpe: B.line.rpe, pos: row.k + 1, of: B.rows.length, locked: B.locked }); } });
           };
-          if (tin) {
-            const after = P.backoffAfter(line, bo, V.top.obs, o1);
+          if (ready) {
+            const after = topSrc ? P.backoffAfter(line, bo, V.top.obs, o1) : bo;
             B.line = after; B.rule = after.rule; B.optional = !!after.optional;
             const sets = inp.bo || [], learn = [];
             let n = after.n, loadNow = after.load, halted = stopped, lighterUsed = false;
@@ -839,7 +892,7 @@
           V.bo = B;
         }
         // Autres lignes (rare) : séries simples
-        it.lines.slice(bo ? 2 : 1).forEach(function (l, q) { const li = (bo ? 2 : 1) + q, g = plain(l, li, inp.sets && inp.sets[li]); V.groups.push(g); if (g.done) set({ kind: l.kind, n: l.n, reps: l.reps, load: l.load, done: g.done }); });
+        it.lines.slice(restFrom).forEach(function (l, q) { const li = restFrom + q, g = plain(l, li, inp.sets && inp.sets[li]); V.groups.push(g); if (g.done) set({ kind: l.kind, n: l.n, reps: l.reps, load: l.load, done: g.done }); });
       } else if (first.kind === 'mock') {
         const mode = first.meet === 'training' ? 'training' : 'mock';
         const planned = attemptsOf(doc, st, p.phase, p.opt)[lift];
@@ -999,7 +1052,7 @@
   function hasWork(S) {
     return Object.keys(S.items).some(function (k) {
       const x = S.items[k];
-      return (x.top && x.top.status) || (x.bo && x.bo.length) || x.opener || (x.mock && x.mock.length) || (x.sets && Object.keys(x.sets).some(function (li) { return (x.sets[li] || []).length; }));
+      return (x.lead && x.lead.status) || (x.top && x.top.status) || (x.bo && x.bo.length) || x.opener || (x.mock && x.mock.length) || (x.sets && Object.keys(x.sets).some(function (li) { return (x.sets[li] || []).length; }));
     }) || Object.keys(S.acc).some(function (k) { return S.acc[k].res || S.acc[k].sets > 0; });
   }
   function input(doc, day, a) {
@@ -1012,7 +1065,7 @@
         S.checkin = a.note >= 1 && a.note <= 5 ? Math.round(a.note) : null;
         return true;
       case 'minutes': S.minutes = a.minutes > 0 ? +a.minutes : null; return true;
-      case 'witness': { const x = item(); if (x.top && x.top.status) return false; x.witness = a.feel || null; return true; }
+      case 'witness': { const x = item(); if ((x.top && x.top.status) || (x.lead && x.lead.status)) return false; x.witness = a.feel || null; return true; }
       case 'warm': {    // palier k coché ou décoché ; { skip } : l'athlète passe l'échauffement (le déroulé va au travail)
         const x = item();
         if (a.skip != null) { x.warmSkip = !!a.skip; return true; }
@@ -1020,7 +1073,22 @@
         if (a.on) x.warm[a.k] = true; else delete x.warm[a.k];
         return true;
       }
-      case 'load': { const x = item(); if (x.top && x.top.status) return false; x.load = a.load == null ? null : +a.load; return true; }
+      case 'load': { const x = item(); if ((x.top && x.top.status) || (x.lead && x.lead.status)) return false; x.load = a.load == null ? null : +a.load; return true; }
+      case 'lead': {    // single lourd (v0.8) : { status, gap, technique, sticking } ; status null : annule, et tout ce qui le suit
+        const x = item(), old = x.lead || {};
+        if (!a.status) { x.lead = null; x.top = null; x.bo = []; x.boChoice = null; x.boLighter = false; return true; }
+        const nl = { status: a.status, gap: a.gap == null ? null : a.gap, technique: !!a.technique, sticking: a.sticking || null };
+        if (old.status !== nl.status || old.gap !== nl.gap) { x.top = null; x.bo = []; x.boChoice = null; x.boLighter = false; }
+        x.lead = nl;
+        return true;
+      }
+      case 'leadmore': {
+        const x = item();
+        if (!x.lead || !x.lead.status) return false;
+        if (a.technique != null) x.lead.technique = !!a.technique;
+        if (a.sticking !== undefined) x.lead.sticking = a.sticking || null;
+        return true;
+      }
       case 'top': {     // { status, gap, repsDone, technique, sticking } ; status null : annule la validation
         const x = item(), old = x.top || {};
         if (!a.status) { x.top = null; x.bo = []; x.boChoice = null; x.boLighter = false; return true; }
@@ -1104,7 +1172,7 @@
   // la séance a commencé avant, le temps de l'échauffement de l'exercice (leadIn).
   function isWork(a) {
     switch (a.t) {
-      case 'top': return !!a.status;
+      case 'top': case 'lead': return !!a.status;
       case 'bo': case 'set': return !!a.s && a.s !== 'skip';
       case 'opener': return a.made != null || a.rpe != null;
       case 'mock': return !!(a.attempts && a.attempts.length);
@@ -1118,6 +1186,11 @@
   function act(doc, day, a, today, now) {
     const S = sess(doc, day, true);
     if (S.state === 'done' || S.state === 'skipped') return false;
+    // Après un single lourd, le top set attend le single : il se recalcule d'après lui (§7.6)
+    if (a.t === 'top' && a.status && a.key) {
+      const c0 = sessionCalc(doc, day), V0 = c0 && c0.view.items ? c0.view.items.filter(function (x) { return x.key === a.key; })[0] : null;
+      if (V0 && (V0.lead ? !V0.top || V0.top.locked : false)) return false;
+    }
     if (!input(doc, day, a)) return false;
     const work = isWork(a);
     if (S.state !== 'active') {

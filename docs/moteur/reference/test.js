@@ -1000,9 +1000,9 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
   const mixed = JSON.parse(JSON.stringify(jFile));
   mixed.sets.slice(0, 10).forEach((x) => { x.configVersion = '0.5.0'; });
   const cm = C.calibrate(mixed);
-  eq('T98 versionnage : CONFIG_VERSION 0.7.0 ; chaque série du journal porte sa version ; calibrate groupe par version (10 séries en 0.5.0, 134 en 0.7.0)',
-    [P.CONFIG_VERSION, jFile.sets.every((x) => x.configVersion === '0.7.0'), cm.counts.byVersion, Object.keys(cm.rpe.byVersion).sort()],
-    ['0.7.0', true, { '0.5.0': 10, '0.7.0': 134 }, ['0.5.0', '0.7.0']]);
+  eq('T98 versionnage : CONFIG_VERSION 0.8.0 ; chaque série du journal porte sa version ; calibrate groupe par version (10 séries en 0.5.0, 134 en 0.8.0)',
+    [P.CONFIG_VERSION, jFile.sets.every((x) => x.configVersion === '0.8.0'), cm.counts.byVersion, Object.keys(cm.rpe.byVersion).sort()],
+    ['0.8.0', true, { '0.5.0': 10, '0.8.0': 134 }, ['0.5.0', '0.8.0']]);
 
   // T99 : journal d'exemple et calibrate.js
   const S = require('./simulate.js');
@@ -1086,6 +1086,83 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
   eq('T105 rowing 3 × 10 à 24 kg : 3 séries cochées → comme ✓ (11 reps visées) ; 2 séries cochées → rien ne change ; aucune → rien ; le détail des reps l\'emporte sur les coches',
     [pr.sets, an({ sets: 3 }), an({ done: true }), an({ sets: 2 }), an({ sets: 0 }), an({ sets: 1, reps: [12, 12, 12] })],
     [3, ['reps_up', 24, 11], ['reps_up', 24, 11], ['partial', 24, 10], ['none', 24, 10], ['load_up', 26, 10]]);
+}
+
+// ---- v0.8 : vague des longues Accumulations (§7.3) et single lourd en Intensification (§7.6)
+{
+  const E175 = { squat: 170, bench: 115, deadlift: 175 };
+  const wave = (block, L, phase, m) => Array.from({ length: L }, (x, i) => P.rpeFor('heavy', block, i + 1, L, phase, m));
+  // T106 : la semaine répétée d'une longue Accumulation passe du bas de la vague au plateau, au maintien et en surplus
+  eq('T106 vague du Lourd : maintien ACC5 7 · 7,5 · 8 · 8 · 8,5 (v0.7 : 7 · 7 · 7,5 · 8 · 8,5) ; surplus ACC6 7 · 7,5 · 8 · 8 · 8,5 · 9 ; Volume et Modéré à −0,5',
+    [wave('ACC', 5, 'maintenance'), wave('ACC', 6, 'surplus'), [1, 2, 3, 4, 5].map((k) => P.rpeFor('volume', 'ACC', k, 5, 'maintenance'))],
+    [[7, 7.5, 8, 8, 8.5], [7, 7.5, 8, 8, 8.5, 9], [6.5, 7, 7.5, 7.5, 8]]);
+  eq('T106 inchangé : sèche ACC3 et ACC4, sèche agressive ACC4 (la semaine répétée reste en bas), maintien ACC4, surplus ACC5, TRANS5 au maintien, INT4 en sèche',
+    [wave('ACC', 3, 'deficit'), wave('ACC', 4, 'deficit'), wave('ACC', 4, 'deficit', { aggressive: true }), wave('ACC', 4, 'maintenance'), wave('ACC', 5, 'surplus'),
+      wave('TRANS', 5, 'maintenance'), wave('INT', 4, 'deficit')],
+    [[7.5, 8, 8.5], [7, 7.5, 8, 8.5], [7, 7, 7.5, 8], [7, 7.5, 8, 8.5], [7, 7.5, 8, 8.5, 9], [7.5, 7.5, 8, 8.5, 9], [7.5, 7.5, 8, 8.5]]);
+  eq('T106 technique dégradée au maintien (plafond 8) : le plateau descend à 7,5, deux semaines en trop → 7 · 7,5 · 7,5 · 7,5 · 8',
+    wave('ACC', 5, 'maintenance', { techCap: true }), [7, 7.5, 7.5, 7.5, 8]);
+  const sat = (phase, w, extra) => {
+    const plan = P.buildPlan({ goal: 'offseason', phase, level: 'intermediate' });
+    return P.weekSessions(Object.assign({ plan, w, tpl: 5, phase, E: E175, opt }, extra || {})).find((s) => s.day === 'Sam');
+  };
+  const fmt = (it) => it.lines.map((l) => l.n + 'x' + l.reps + '@' + l.rpe + ' ' + l.load).join(' / ');
+  eq('T106 squat Lourd du maintien, S1 à S5 : 132,5 · 135 · 137,5 · 137,5 · 140 kg (v0.7 : 132,5 · 132,5 · 135 · 137,5 · 140), back-offs 3 × 5',
+    [0, 1, 2, 3, 4].map((w) => fmt(sat('maintenance', w).items[0])),
+    ['1x5@7 132.5 / 3x5@6 125', '1x5@7.5 135 / 3x5@6.5 127.5', '1x5@8 137.5 / 3x5@7 130', '1x5@8 137.5 / 3x5@7 130', '1x5@8.5 140 / 3x5@7.5 132.5']);
+
+  // T107 : semaines à single lourd
+  const flags = (o) => P.buildPlan(o).map((x) => (x.single ? 'S' : x.control ? 'C' : x.block[0])).join('');
+  eq('T107 single lourd : la semaine 2 de l\'Intensification au maintien et en surplus (tous niveaux) ; jamais en sèche ni dans une prépa ; présent dans les cycles qui précèdent une prépa longue',
+    [flags({ goal: 'offseason', phase: 'maintenance', level: 'intermediate' }), flags({ goal: 'offseason', phase: 'maintenance', level: 'advanced' }),
+      flags({ goal: 'offseason', phase: 'surplus', level: 'intermediate' }), flags({ goal: 'offseason', phase: 'deficit', level: 'intermediate' }),
+      flags({ goal: 'comp16', phase: 'maintenance', level: 'intermediate' }), flags({ goal: 'comp', weeks: 28, phase: 'maintenance', level: 'intermediate' })],
+    ['AAAAADISICD', 'AAAADISICD', 'AAAAAADISICD', 'AAADIICD', 'AAADTTTDIIIRRRTC', 'AAAAADISICDAAAADTTTDIIIRRRTC']);
+  eq('T107 samedi de la semaine à single (maintien, S8) : squat 1 @ 8 à 157,5 kg, top set 3 @ 8 à 147,5, 2 × 3 @ 7 à 140 ; bench 105, 100, 95 ; le deadlift pausé ne change pas ; mercredi : deadlift 162,5, 150, 142,5',
+    [sat('maintenance', 7).items.map(fmt), fmt(P.weekSessions({ plan: P.buildPlan({ goal: 'offseason', phase: 'maintenance', level: 'intermediate' }), w: 7, tpl: 5, phase: 'maintenance', E: E175, opt }).find((s) => s.day === 'Mer').items[0])],
+    [['1x1@8 157.5 / 1x3@8 147.5 / 2x3@7 140', '1x1@8 105 / 1x3@8 100 / 2x3@7 95', '2x3@6.5 120'], '1x1@8 162.5 / 1x3@8 150 / 2x3@7 142.5']);
+  const sets = (it) => it.lines.reduce((a, l) => a + l.n, 0);
+  eq('T107 INV-01 : 4 séries au maintien (3 une semaine normale) et 4 en surplus, où le single prend la place d\'une back-off ; lift prioritaire : sa série en plus va sur un autre créneau (squat 9 → 10 séries dans la semaine)',
+    [sets(sat('maintenance', 7).items[0]), sets(sat('maintenance', 6).items[0]), sets(sat('surplus', 8).items[0]), sets(sat('surplus', 7).items[0]),
+      fmt(sat('maintenance', 7, { mods: { priorityLift: 'squat' } }).items[0]),
+      P.weeklySets(P.weekSessions({ plan: P.buildPlan({ goal: 'offseason', phase: 'maintenance', level: 'intermediate' }), w: 7, tpl: 5, phase: 'maintenance', E: E175, opt, mods: { priorityLift: 'squat' } })).squat],
+    [4, 3, 4, 4, '1x1@8 157.5 / 1x3@8 147.5 / 2x3@7 140', 10]);
+
+  // T108 : le single saute quand la semaine ou la séance est allégée, et rien ne le remplace
+  const mPlan = P.buildPlan({ goal: 'offseason', phase: 'maintenance', level: 'intermediate' });
+  const sq = (plan, extra) => P.weekSessions(Object.assign({ plan, w: 7, tpl: 5, phase: 'maintenance', E: E175, opt }, extra || {})).find((s) => s.day === 'Sam').items[0];
+  const alt = (o) => mPlan.map((x, i) => (i === 7 ? Object.assign({}, x, o) : x));
+  eq('T108 pas de single : RPE abaissé par la décision hebdomadaire, semaine chargée (séries au plancher), technique dégradée, vague de sèche ; le bench garde le sien quand seul le squat est visé',
+    [fmt(sq(alt({ rpeAdj: { squat: -0.5 } }))), fmt(sq(alt({ busy: true }))), fmt(sq(mPlan, { mods: { techCap: { squat: true } } })), fmt(sq(alt({ wavePhase: 'deficit' }))),
+      fmt(P.weekSessions({ plan: alt({ rpeAdj: { squat: -0.5 } }), w: 7, tpl: 5, phase: 'maintenance', E: E175, opt }).find((s) => s.day === 'Sam').items[1])],
+    ['1x3@7.5 145 / 2x3@6.5 137.5', '1x3@8 147.5 / 1x3@7 140', '1x3@7.5 145 / 2x3@6.5 137.5', '1x3@7.5 145 / 2x3@6.5 137.5', '1x1@8 105 / 1x3@8 100 / 2x3@7 95']);
+  const today = (o) => { const s = P.sessionToday(Object.assign({ plan: mPlan, w: 7, tpl: 5, phase: 'maintenance', E: E175, opt, day: 'Sam' }, o)); return [fmt(s.items[0]), !!s.items[0].singleDropped]; };
+  eq('T108 séance du jour : note 2 (Orange) et note 1 (Rouge) retirent le single ; note 5 (Vert +) le monte à RPE 8,5 (160 kg) ; série témoin plus facile : +2,5 % (160 kg) ; plus dure : Orange, sans single',
+    [today({ checkin: { note: 2 } }), today({ checkin: { note: 1 } }), today({ checkin: { note: 5 } }), today({ witness: { squat: 'easier' } }), today({ witness: { squat: 'harder' } })],
+    [['1x3@7.5 145 / 1x3@6.5 137.5', true], ['1x3@7 142.5 / 1x3@6 135', true], ['1x1@8.5 160 / 1x3@8 147.5 / 2x3@7 140', false], ['1x1@8 160 / 1x3@8 147.5 / 2x3@7 140', false], ['1x3@7.5 145 / 1x3@6.5 137.5', true]]);
+  const tr = (m) => { const t = P.trimSession(P.weekSessions({ plan: mPlan, w: 7, tpl: 5, phase: 'maintenance', E: E175, opt }).find((s) => s.day === 'Sam'), m, { E: E175, opt }); return [t.cuts.map((c) => c.step + ':' + c.id).join(' '), fmt(t.session.items[0])]; };
+  eq('T108 manque de temps : le single saute après les séries Technique et avant les back-offs ; le top set n\'est jamais coupé',
+    [P.sessionMinutes(P.weekSessions({ plan: mPlan, w: 7, tpl: 5, phase: 'maintenance', E: E175, opt }).find((s) => s.day === 'Sam'), { E: E175, opt }) > 60, tr(55), tr(20)],
+    [true, ['technique_sets:dl_paused single:bench single:squat', '1x3@8 147.5 / 2x3@7 140'],
+      ['technique_sets:dl_paused single:bench single:squat heavy_backoffs:bench heavy_backoffs:squat technique_slot:dl_paused', '1x3@8 147.5']]);
+
+  // T109 : après le single, le top set et les back-offs repartent du single réel
+  const it = sq(mPlan), o1 = P.optFor('squat', opt);
+  const after = (st, gap, changed) => { const a = P.afterSingle(it.lines, P.observeTopSet(it.lines[0], st, null, gap), o1, changed); return [a.rule, a.top ? a.top.load : null, a.bo ? a.bo.n + 'x' + a.bo.load + (a.bo.optional ? '?' : '') : null]; };
+  eq('T109 après un single à 157,5 kg : comme prévu → rien ne change ; plus facile (1 rep, 3 ou plus) → 152,5 puis 155 kg, sous le single ; plus dur → 142,5 kg et une back-off de moins ; à la limite → une seule série à −10 % (142,5 kg) ; raté → la même, au choix',
+    [after('as_planned'), after('easier', 1), after('easier', 3), after('harder', 1), after('harder', 2), after('failed')],
+    [[1, 147.5, '2x140'], [4, 152.5, '2x145'], [4, 155, '2x147.5'], [2, 142.5, '1x135'], [3, null, '1x142.5'], [5, null, '1x142.5?']]);
+  const up = Object.assign({}, it.lines[0], { load: 160 });
+  const a2 = P.afterSingle([up].concat(it.lines.slice(1)), P.observeTopSet(up, 'as_planned'), o1, true);
+  eq('T109 single fait à 160 kg au lieu de 157,5, comme prévu : c\'est une mesure, le top set passe à 150 kg et les back-offs à 142,5',
+    [a2.rule, a2.top.load, a2.bo.n, a2.bo.load], [1, 150, 2, 142.5]);
+
+  // T110 : plans valides, et ta sèche ne change pas
+  const errs = (phase, level, tpl) => P.validatePlan({ plan: P.buildPlan({ goal: 'offseason', phase, level }), tpl, phase, E: E175, opt, mods: { priorityLift: 'deadlift' } }).errors.length;
+  eq('T110 cycles du maintien et du surplus valides (INV-01 à INV-09) dans les 3 templates ; aucune ligne « single lourd » dans un cycle de sèche',
+    [[3, 4, 5].map((t) => errs('maintenance', 'intermediate', t) + errs('surplus', 'intermediate', t) + errs('maintenance', 'advanced', t)),
+      P.buildPlan({ goal: 'offseason', phase: 'deficit', level: 'intermediate' }).some((wk, w, pl) => P.weekSessions({ plan: pl, w, tpl: 5, phase: 'deficit', E: E175, opt }).some((s) => s.items.some((x) => x.lines[0].lead)))],
+    [[0, 0, 0], false]);
 }
 
 // ---- Plans

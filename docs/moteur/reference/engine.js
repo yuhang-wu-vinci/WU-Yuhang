@@ -1,4 +1,4 @@
-// Moteur de référence de la spécification v0.7 (docs/moteur/specification.md).
+// Moteur de référence de la spécification v0.8 (docs/moteur/specification.md).
 // Fonctions pures, sans dépendance : utilisable dans Node (require) et dans le navigateur (window.PLEngine).
 //
 // Implémenté : table RPE et arrondis (§9.1, §9.5), templates 3, 4 et 5 jours (§6.5), vagues RPE et séries
@@ -35,6 +35,9 @@
 // v0.7 (docs/moteur/audit-v07.md) : repos prescrits série par série (§9.8), durée d'une séance calculée sur son déroulé
 // réel et rythme appris de l'athlète (§14), rampe d'échauffement courte pour les séries qui ne sont pas un top set
 // (§9.6), semaine de transition après une compétition ou un test de max (§13.6).
+// v0.8 (docs/moteur/audit-v08.md) : au maintien et en surplus, la semaine répétée d'une longue Accumulation se fait au
+// plateau (RPE 8) et plus en bas de vague (§7.3), et un single lourd à RPE 8 précède le top set du jour Lourd une semaine
+// d'Intensification sur deux (§7.6).
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PLEngine = factory();
@@ -226,13 +229,17 @@
   // elle va sur son premier créneau Volume, Modéré ou Technique qui n'est pas à 4. Sans ce report, la priorité
   // n'avait aucun effet sur les principaux en ACC et TRANS au maintien, ni nulle part en surplus.
   const PRIORITY_ORDER = ['heavy', 'volume', 'medium', 'technique'];
-  function priorityRoleFor(tplId, block, phase, mods) {
+  // wk (v0.8) : la semaine. Une semaine à single lourd (§7.6), le Lourd est déjà à 4 séries (single, top set, 2 back-offs) :
+  // la série en plus va sur le créneau suivant.
+  function priorityRoleFor(tplId, block, phase, mods, wk) {
     if (!mods || !mods.priorityLift || !isModulated(block)) return null;
     const lift = mods.priorityLift, has = {};
     TEMPLATES[tplId].days.forEach(function (d) { d.slots.forEach(function (sl) { if (EXERCISES[sl[0]].lift === lift) has[sl[1]] = true; }); });
     const m = liftMods(Object.assign({}, mods, { priorityLift: null, offsetRoles: adaptiveRoles(tplId) }), lift);
+    const singleWeek = !!(wk && wk.single && !wk.control && block === 'INT' && (wk.wavePhase || phase) !== 'deficit');
     for (let i = 0; i < PRIORITY_ORDER.length; i++) {
       const r = PRIORITY_ORDER[i];
+      if (r === 'heavy' && singleWeek) continue;
       if (has[r] && setsFor(block, r, phase, m) < 4) return r;
     }
     return null;
@@ -246,10 +253,20 @@
     if (m && m.techCap) x -= 0.5;                    // technique dégradée (v0.6)
     return Math.min(9, x);                           // INV-04
   }
+  // Longue Accumulation (v0.8) : un bloc ACC qui a plus de semaines que sa vague n'a de niveaux (5 semaines au maintien,
+  // 6 en surplus) répète une semaine. Jusqu'en v0.7, c'était la première, à RPE 7 : deux semaines identiques à près de
+  // 4 reps en réserve, dans le bloc qui construit du muscle. Au maintien et en surplus, la vague monte maintenant de
+  // 0,5 par semaine dès la semaine 1, s'arrête au plateau (RPE 8, et au plus un demi-point sous le plafond), y reste le
+  // temps des semaines en trop, puis finit au plafond : 7 · 7,5 · 8 · 8 · 8,5 au maintien, 7 · 7,5 · 8 · 8 · 8,5 · 9 en
+  // surplus. Le plafond ne change pas, la hausse reste de 0,5 par semaine au plus (INV-09). En déficit, rien ne change.
+  const WAVE_PLATEAU = 8;
   function rpeFor(role, block, k, L, wavePhase, m) {
     if (block === 'CALIB') return CALIB_RPE[role];
     const b = BLOCKS[block];
-    const heavy = Math.max(b.rpeStart, rpeMaxFor(block, wavePhase, m) - 0.5 * (L - k));
+    const cap = rpeMaxFor(block, wavePhase, m);
+    const down = cap - 0.5 * (L - k), up = b.rpeStart + 0.5 * (k - 1);
+    let heavy = Math.max(b.rpeStart, down);
+    if (block === 'ACC' && wavePhase !== 'deficit' && up > down + 1e-9) heavy = Math.min(up, Math.max(Math.min(WAVE_PLATEAU, cap - 0.5), down));
     if (role === 'heavy') return heavy;
     if (role === 'volume' || role === 'medium') return heavy - 0.5;
     return b.tech + (k <= Math.floor(L / 2) ? 0 : 0.5);
@@ -339,7 +356,27 @@
         return l.kind === 'top' ? Object.assign({}, l, { kind: 'single', control: true }) : l;
       });
     }
-    return topBackoff(e, reps, rpe, reps, boRpe, n - 1, opt);
+    // Single lourd (§7.6, v0.8) : 1 @ 8 avant le top set, qui garde la charge d'une semaine normale. Le total reste à
+    // 4 séries au plus (INV-01) : le créneau a donc 2 back-offs au plus cette semaine-là, que le single soit fait ou qu'il
+    // saute (semaine allégée, technique dégradée). Quand il saute, rien ne le remplace.
+    const lead = isSingleSlot(exId, role, wk, wk.wavePhase || phase);
+    const normal = topBackoff(e, reps, rpe, reps, boRpe, lead ? Math.min(n - 1, SINGLE.backoffs) : n - 1, opt);
+    if (lead && !wk.floorSets && !(adj < 0) && !m.aggressive && !m.techCap) {
+      const single = { kind: 'single', n: 1, reps: 1, rpe: SINGLE.rpe, load: roundLoad(e * pct(1, SINGLE.rpe, opt.s), opt.inc), lead: true };
+      const top = Object.assign({}, normal[0], { load: Math.min(normal[0].load, single.load - opt.inc) });
+      const out = [single, top];
+      if (normal[1]) out.push(Object.assign({}, normal[1], { load: Math.min(normal[1].load, top.load - opt.inc) }));
+      return out;
+    }
+    return normal;
+  }
+  // Créneau à single lourd (§7.6, v0.8) : semaine marquée par le plan (buildPlan : une semaine d'Intensification sur deux
+  // hors déficit), créneau Lourd du mouvement de compétition, vague hors déficit. Le single lui-même saute une semaine
+  // allégée (séries au plancher, RPE abaissé par la décision hebdomadaire ou une reprise), en déficit agressif et avec
+  // une technique dégradée (loadingSlot), et le jour où la séance est allégée (zone Orange ou Rouge, douleur : reshapeItem).
+  const SINGLE = { rpe: 8, backoffs: 2 };
+  function isSingleSlot(exId, role, wk, wavePhase) {
+    return !!wk.single && !wk.control && role === 'heavy' && wk.block === 'INT' && wavePhase !== 'deficit' && EXERCISES[exId].lift === exId;
   }
 
   // Deload (§7.7) : 2 × max(2 ; reps − 2) à 90 % de la charge prévue la dernière semaine de charge
@@ -531,6 +568,9 @@
       if (o.afterMeet) deload('ACC', accL, { post: true });
       push('ACC', accL); deload('ACC', accL);
       push('INT', intL, { controlLast: true }); deload('INT', intL, { cycleReview: true });
+      // Single lourd (§7.6, v0.8) : hors déficit, une semaine d'Intensification sur deux en remontant depuis le single
+      // de contrôle (semaine 2 d'un bloc de 4). Le cycle touche ainsi 90 % deux fois au lieu d'une.
+      if (o.phase !== 'deficit') weeks.forEach(function (w) { if (w.block === 'INT' && w.k < w.L && (w.L - w.k) % 2 === 0) w.single = true; });
     } else {
       let W = o.goal === 'comp16' ? 16 : o.weeks;
       // Étape 3 : prépa longue (W > 20) → cycles off-season complets avant la prépa
@@ -676,7 +716,7 @@
     // Compétition d'entraînement (§13.5, v0.6) : mini-affûtage, séries au plancher (≈ −30 % de volume)
     if (wk.meet && isLoadingWeek(wk)) wk = Object.assign({}, wk, { floorSets: true });
     const mods = Object.assign({}, o.mods || {}, { offsetRoles: adaptiveRoles(o.tpl) });
-    mods.priorityRole = priorityRoleFor(o.tpl, wk.block, o.phase, mods);
+    mods.priorityRole = priorityRoleFor(o.tpl, wk.block, o.phase, mods, wk);
     // Douleur (§12.4, v0.6) : mouvement douloureux remplacé, RPE plafonné et −1 série sur les lifts de la zone
     const capsAt = function (dayName) { return o.pain ? painCaps(o.pain, 7 * o.w + DAY_INDEX[dayName], opt.equipment) : null; };
     const subOf = function (caps, exId) { const c = caps && caps.lifts[EXERCISES[exId].lift]; return (c && c.subs[exId]) || exId; };
@@ -782,6 +822,35 @@
     // Règle 2 : RPE ≥ cible + 1 → une back-off de moins (au moins 1). Règle 4 : jamais de série en plus.
     const fewer = obs.rpe >= topLine.rpe + 1;
     return Object.assign({}, boLine, { n: fewer ? Math.max(1, boLine.n - 1) : boLine.n, load: load, rule: fewer ? 2 : obs.rpe <= topLine.rpe - 1 ? 4 : 1 });
+  }
+  // Après un single lourd (§7.6, v0.8) : le top set et les back-offs repartent du single réel, comme les back-offs
+  // repartent du top set (§9.3). lines : [single fait (sa charge réelle), top set, back-offs] ; obs : observation du
+  // single (observeTopSet) ; loadChanged : charge faite ≠ charge prescrite.
+  // « Comme prévu » à la charge prescrite : rien ne change. Raté : arrêt de l'exercice, ou 1 série à −10 % au choix
+  // (règle 5). RPE ≥ 9,5 pour 8 prévu : une seule série à −10 % (règle 3). Sinon le top set est recalculé depuis l'e1RM
+  // du jour, et les back-offs depuis ce top set ; RPE ≥ prévu + 1 : une back-off de moins, au moins 1 (règle 2). Jamais
+  // de série en plus (règle 4). Rend { top, bo, rule } ; top : null quand il saute (règles 3 et 5).
+  function afterSingle(lines, obs, opt, loadChanged) {
+    opt = Object.assign({ inc: 2.5, buffer: 0.02 }, opt || {});
+    const inc = incOf(opt.lift, opt);
+    const single = lines[0], top = lines[1], bo = lines[2] || null;
+    if (obs.status === 'as_planned' && !loadChanged) return { top: top, bo: bo, rule: 1 };
+    const minus10 = roundLoad(single.load * 0.9, inc);
+    const one = function (rule, optional) {
+      return { top: null, bo: Object.assign({}, bo || top, { kind: 'backoff', n: 1, load: minus10, rule: rule }, optional ? { optional: true } : {}), rule: rule };
+    };
+    if (obs.status === 'failed') return one(5, true);
+    if (obs.rpe >= 9.5 && single.rpe <= 8.5) return one(3, false);
+    const t = Math.min(roundLoad(obs.e1rm * pct(top.reps, top.rpe, opt.s), inc), single.load - inc);
+    const fewer = obs.rpe >= single.rpe + 1;
+    const outTop = Object.assign({}, top, { load: t });
+    let outBo = null;
+    if (bo) {
+      const eTop = t / pct(top.reps, top.rpe, opt.s);
+      outBo = Object.assign({}, bo, { n: fewer ? Math.max(1, bo.n - 1) : bo.n,
+        load: Math.min(roundLoad(eTop * pct(bo.reps, bo.rpe, opt.s) * (1 - opt.buffer), inc), t - inc) });
+    }
+    return { top: outTop, bo: outBo, rule: fewer ? 2 : obs.rpe <= single.rpe - 1 ? 4 : 1 };
   }
 
   // Lissage (§11.3). « Comme prévu » confirme la prédiction : l'e1RM ne bouge pas, sauf si la charge faite n'est pas
@@ -1120,6 +1189,22 @@
   // bonus ; null : pas de bonus) }. Quand le RPE du top set baisse, les back-offs gardent leur écart au top set et restent
   // sous sa charge (INV-05). Les deloads, le mock, les ouvertures et les % de l'ouverture ne changent pas.
   function reshapeItem(item, p, e, opt) {
+    // Single lourd (v0.8) : dès que la séance est allégée (RPE abaissé ou plafonné, série en moins, plancher), il saute ;
+    // le top set et les back-offs qui restent sont allégés comme d'habitude. Un bonus (Vert +, série témoin plus
+    // facile) porte sur le single ; le top set et les back-offs gardent leur prescription, et l'app les recalcule
+    // depuis le single réel (afterSingle).
+    if (item.lines && item.lines[0] && item.lines[0].lead) {
+      if (p.delta < 0 || p.cap != null || p.minus || p.floor) {
+        return reshapeItem(Object.assign({}, item, { lines: item.lines.slice(1), singleDropped: true }), p, e, opt);
+      }
+      const o1 = optFor(item.exId, opt), s0 = item.lines[0];
+      let sRpe = s0.rpe;
+      if (p.delta > 0 && p.bonusCap != null) sRpe = Math.max(sRpe, Math.min(sRpe + p.delta, p.bonusCap));
+      let sLoad = roundLoad(e * pct(1, sRpe, o1.s), o1.inc);
+      if (p.loadBonus && p.bonusCap != null) sLoad = Math.max(sLoad, Math.min(roundLoad(sLoad * (1 + p.loadBonus), o1.inc), roundDown(e * pct(1, p.bonusCap, o1.s), o1.inc)));
+      if (sRpe === s0.rpe && sLoad === s0.load) return item;
+      return Object.assign({}, item, { lines: [Object.assign({}, s0, { rpe: sRpe, load: sLoad })].concat(item.lines.slice(1)) });
+    }
     const lines = item.lines, first = lines && lines[0];
     if (!first || first.rpe == null || ['top', 'single', 'straight'].indexOf(first.kind) < 0) return item;
     opt = optFor(item.exId, opt);
@@ -2382,8 +2467,9 @@
     return Math.min(PACE.max, Math.max(PACE.min, p + PACE.alpha * (r - p)));
   }
   // Manque de temps (§14) : coupes dans l'ordre, jusqu'à tenir dans le temps donné : renforcement optionnel →
-  // renforcement → séries Technique au-delà de la 1re → back-offs des Volume et Modéré → back-offs du Lourd →
-  // créneaux Technique → créneaux Volume et Modéré. Jamais le top set d'un Lourd, ni un mock, ni une ouverture.
+  // renforcement → séries Technique au-delà de la 1re → single lourd (v0.8) → back-offs des Volume et Modéré →
+  // back-offs du Lourd → créneaux Technique → créneaux Volume et Modéré. Jamais le top set d'un Lourd, ni un mock, ni
+  // une ouverture.
   const HEAVY_ROLES = ['heavy', 'mock', 'opener'];
   // Retire une série « en plus » d'un créneau : la dernière back-off, ou une série droite au-delà de la 1re. La 1re ligne
   // d'un Lourd (top set, single, ou séries du deload) n'est jamais touchée.
@@ -2438,6 +2524,12 @@
       }
     };
     sets('technique_sets', isTech);
+    // Single lourd (v0.8) : c'est un supplément, il saute avant les back-offs. Le créneau garde son top set, qui
+    // redevient sa première ligne : il n'est jamais coupé.
+    for (let i = out.items.length - 1; i >= 0 && !fits(); i--) {
+      const it = out.items[i];
+      if (it.lines[0] && it.lines[0].lead) { it.lines.shift(); it.singleDropped = true; note('single', it.exId, 1); }
+    }
     sets('backoffs', isVM);
     sets('heavy_backoffs', isHeavy);
     items('technique_slot', isTech);
@@ -2920,7 +3012,7 @@
 
   // Versionnage (v0.6, lot 7 ; §15.1) : chaque validation enregistre la version des règles qui l'a prescrite. L'analyse
   // des journaux (calibrate.js) groupe par version : une règle qui change ne mélange pas ses données avec l'ancienne.
-  const CONFIG_VERSION = '0.7.0';
+  const CONFIG_VERSION = '0.8.0';
 
   // ---------- Validateur d'invariants (§2) : erreurs (règles dures) et avertissements (règles souples)
   const MAX_LOADING_STREAK = { deficit: 4, maintenance: 5, surplus: 6 };
@@ -2977,7 +3069,19 @@
             if (l.rpe != null && l.rpe >= 7) exposures[it.lift].push(day);
           });
           if (it.lines[0].kind === 'mock' || it.lines[0].kind === 'opener') exposures[it.lift].push(day);
-          const top = it.lines[0], bo = it.lines[1];
+          // Single lourd (v0.8) : single > top set > back-offs, y compris après un single plus facile, plus dur ou raté
+          if (it.lines[0].lead) {
+            const sg = it.lines[0], tp = it.lines[1], b2 = it.lines[2] || null, oEx = optFor(it.exId, opt);
+            if (!tp || tp.kind !== 'top' || !(tp.load < sg.load)) err('INV-05', w, s.day + ' ' + it.exId + ' : top set ' + (tp && tp.load) + ' ≥ single ' + sg.load);
+            if (b2 && !(b2.load < tp.load)) err('INV-05', w, s.day + ' ' + it.exId + ' : back-off ' + b2.load + ' ≥ top ' + tp.load);
+            ['as_planned', 'easier', 'harder', 'failed'].forEach(function (st) {
+              const a = afterSingle(it.lines, observeTopSet(sg, st, null, null, oEx.s), oEx, false);
+              if (a.top && !(a.top.load < sg.load)) err('INV-05', w, s.day + ' ' + it.exId + ' (single ' + st + ') : top set ' + a.top.load + ' ≥ single ' + sg.load);
+              if (a.bo && !(a.bo.load < (a.top ? a.top.load : sg.load))) err('INV-05', w, s.day + ' ' + it.exId + ' (single ' + st + ') : back-off ' + a.bo.load);
+              if ((a.top ? 1 : 0) + (a.bo ? a.bo.n : 0) > 1 + (b2 ? b2.n : 0)) err('INV-01', w, s.day + ' ' + it.exId + ' (single ' + st + ') : série ajoutée après le single');
+            });
+          }
+          const top = it.lines[0].lead ? it.lines[1] : it.lines[0], bo = it.lines[0].lead ? it.lines[2] : it.lines[1];
           if ((top.kind === 'top' || top.kind === 'single') && bo && bo.kind === 'backoff') {
             if (!(bo.load < top.load)) err('INV-05', w, s.day + ' ' + it.exId + ' : back-off ' + bo.load + ' ≥ top ' + top.load);
             const oEx = optFor(it.exId, opt);
@@ -3037,7 +3141,8 @@
         s.items.forEach(function (it, ii) {
           const ps = weeks[w - 1][si], pi = ps && ps.items[ii];
           if (!pi || pi.lift !== it.lift || pi.role !== it.role || pi.movedFrom || it.movedFrom) return;
-          const p = pi.lines[0], c = it.lines[0];
+          // Semaine à single lourd (v0.8) : la vague se lit sur le top set, qui suit le single
+          const p = pi.lines[0].lead ? pi.lines[1] : pi.lines[0], c = it.lines[0].lead ? it.lines[1] : it.lines[0];
           if (p.kind === 'deload' || c.kind === 'deload') return;
           if (c.rpe - p.rpe > 0.5 + 1e-9) err('INV-09', w, s.day + ' ' + it.exId + ' : RPE ' + p.rpe + ' → ' + c.rpe);
           // Un seul incrément de plus n'est jamais signalé : c'est le plus petit saut possible
@@ -3170,5 +3275,7 @@
     PERCENTILES: PERCENTILES, weightClassOf: weightClassOf, percentileOf: percentileOf, liftPercentiles: liftPercentiles,
     // v0.7
     REST: REST, restFor: restFor, EXEC: EXEC, execSeconds: execSeconds, sessionSteps: sessionSteps, PACE: PACE, learnPace: learnPace,
+    // v0.8
+    WAVE_PLATEAU: WAVE_PLATEAU, SINGLE: SINGLE, isSingleSlot: isSingleSlot, afterSingle: afterSingle,
   };
 });

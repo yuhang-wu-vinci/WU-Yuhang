@@ -24,7 +24,7 @@ function profile(over) {
   return Object.assign({ E: { squat: 170, bench: 115, deadlift: 175 }, sex: 'M', level: 'intermediate', phase: 'deficit', tpl: 5, inc: 2.5,
     equipment: [], pullupsWeighted: false, priority: 'auto', bodyweight: 82.3, classLimit: 83, start: '2026-12-07', certainty: 'known' }, over || {});
 }
-// Joue une séance : policy { checkin, top(it, view) → saisie, bo(it, row) → 'ok'…, set(it, groupe, row), boChoice, acc }
+// Joue une séance : policy { checkin, lead(it, view) → saisie du single lourd, top(it, view) → saisie, bo(it, row) → 'ok'…, set(it, groupe, row), boChoice, acc }
 function play(doc, day, date, policy) {
   policy = policy || {};
   if (!C.startSession(doc, day, date, 0)) return null;
@@ -41,7 +41,8 @@ function play(doc, day, date, policy) {
     let acted = false;
     for (const it of v.items) {
       if (it.stopped) continue;
-      if (it.top && it.top.state === 'todo') { C.input(doc, day, Object.assign({ t: 'top', key: it.key }, policy.top ? policy.top(it, v) : { status: 'as_planned' })); acted = true; break; }
+      if (it.lead && it.lead.state === 'todo') { C.input(doc, day, Object.assign({ t: 'lead', key: it.key }, policy.lead ? policy.lead(it, v) : { status: 'as_planned' })); acted = true; break; }
+      if (it.top && it.top.state === 'todo' && !it.top.locked) { C.input(doc, day, Object.assign({ t: 'top', key: it.key }, policy.top ? policy.top(it, v) : { status: 'as_planned' })); acted = true; break; }
       if (it.bo && !it.bo.locked) {
         if (it.bo.optional && !it.bo.choice) { C.input(doc, day, { t: 'bochoice', key: it.key, choice: policy.boChoice || 'stop' }); acted = true; break; }
         const r = it.bo.rows.filter(function (x) { return x.state === 'todo'; })[0];
@@ -94,7 +95,7 @@ section('C01 moteur embarqué', function () {
   const a = fs.readFileSync(path.join(__dirname, '../js/engine.js'), 'utf8');
   const b = fs.readFileSync(path.join(__dirname, '../../docs/moteur/reference/engine.js'), 'utf8');
   ok('C01 app/js/engine.js est la copie exacte du moteur de référence', a === b);
-  eq('C01 version de configuration', P.CONFIG_VERSION, '0.7.0');
+  eq('C01 version de configuration', P.CONFIG_VERSION, '0.8.0');
 });
 
 section('C02 inscription : plan, lift prioritaire, semaine 1 du programme de référence', function () {
@@ -231,6 +232,7 @@ section('C06 une année avec des réponses variées : plan valide chaque semaine
     const policy = function () {
       return { checkin: r() < 0.7 ? 1 + Math.floor(r() * 5) : null,
         top: function () { const x = r(); return x < 0.55 ? { status: 'as_planned' } : x < 0.75 ? { status: 'easier', gap: 1 + Math.floor(r() * 3) } : x < 0.95 ? { status: 'harder', gap: 1 + Math.floor(r() * 2) } : { status: 'failed', repsDone: 1 }; },
+        lead: function () { const x = r(); return x < 0.5 ? { status: 'as_planned' } : x < 0.7 ? { status: 'easier', gap: 1 + Math.floor(r() * 3) } : x < 0.93 ? { status: 'harder', gap: 1 + Math.floor(r() * 2) } : { status: 'failed' }; },
         bo: function () { const x = r(); return x < 0.8 ? 'ok' : x < 0.9 ? 'easier' : x < 0.97 ? 'harder' : 'limit'; },
         acc: r() < 0.9 ? 'done' : 'skip', boChoice: r() < 0.5 ? 'one' : 'stop' };
     };
@@ -247,6 +249,14 @@ section('C06 une année avec des réponses variées : plan valide chaque semaine
     eq('C06 graine ' + seed + ' : aucun invariant violé sur 52 semaines', errors.slice(0, 3), []);
     ok('C06 graine ' + seed + ' : e1RM plausibles', P.LIFTS.every(function (l) { return doc.st.E[l] > 0.7 * doc.E0[l] && doc.st.E[l] < 1.4 * doc.E0[l]; }), doc.st.E);
     ok('C06 graine ' + seed + ' : semaine en cours dans le plan', doc.w >= 52 && doc.w < doc.plan.length, [doc.w, doc.plan.length]);
+    // Single lourd (v0.8) : seulement en semaine prévue, jamais une semaine allégée, et une seule mesure par créneau
+    const withLead = doc.log.filter(function (rec) { return rec.sets.some(function (x) { return x.lead; }); });
+    ok('C06 graine ' + seed + ' : single lourd en semaine prévue, une mesure par créneau', withLead.every(function (rec) {
+      return doc.plan[rec.w].single && rec.sets.filter(function (x) { return x.lead; }).every(function (x) {
+        return !rec.sets.some(function (y) { return y.exId === x.exId && y.role === x.role && y.kind === 'top' && !y.afterSingle; });
+      });
+    }), withLead.map(function (rec) { return rec.w; }));
+    ok('C06 graine ' + seed + ' : des singles faits hors sèche, sauf semaines allégées', seed === 23 ? withLead.length === 0 : withLead.length >= 3, withLead.length);
     ok('C06 graine ' + seed + ' : cycles enchaînés, bilans faits', doc.cycle.n >= 4 && doc.events.some(function (e) { return e.type === 'cycle'; }), doc.cycle.n);
     ok('C06 graine ' + seed + ' : document hors journal bien sous 256 Kio', JSON.stringify(Object.assign({}, doc, { log: [] })).length < 120000, JSON.stringify(Object.assign({}, doc, { log: [] })).length);
     eq('C06 graine ' + seed + ' : document sérialisable', JSON.stringify(JSON.parse(JSON.stringify(doc))), JSON.stringify(doc));
@@ -333,7 +343,8 @@ section('C09 changement de phase (§8.5) : lundi suivant, vague figée, INV-08 e
     playWeek(doc); C.advance(doc, nextMonday(doc));
     eq('C09 surplus → sèche, semaine ' + doc.w + ' : plan valide', C.validate(doc).errors, []);
   }
-  eq('C09 surplus → sèche : vague continue puis deload', tops, ['ACC:7', 'ACC:7', 'ACC:7.5', 'ACC:8', 'DELOAD:-', 'INT:7.5']);
+  // v0.8 : la vague du surplus monte dès la semaine 2 (7 · 7,5 · 8 · 8 · 8,5 · 9) ; figée, elle est coupée à 4 semaines par la sèche
+  eq('C09 surplus → sèche : vague continue puis deload', tops, ['ACC:7', 'ACC:7.5', 'ACC:8', 'ACC:8', 'DELOAD:-', 'INT:7.5']);
   // Sortie de sèche : lissage réactif pendant 2 semaines
   doc = C.create(profile());
   weeks(doc, 2);
@@ -713,6 +724,118 @@ section('C19 séance guidée : ouverture directe, une coche par série, repos, r
   eq('C19 annulation : aucune série', [C.sessionCalc(doc, 'Lun').view.acc[0].done, doc.week.sessions.Lun.acc.row_chest.sets], [0, 0]);
   C.input(doc, 'Lun', { t: 'acc', accId: 'row_chest', res: 'skip' });
   eq('C19 exercice passé', [C.sessionCalc(doc, 'Lun').view.acc[0].state, C.sessionCalc(doc, 'Lun').view.acc[0].rows.map(function (r) { return r.state; })], ['skipped', ['skipped', 'skipped']]);
+});
+
+// ---------- C20. Single lourd (§7.6, v0.8) : hors sèche, une semaine d'Intensification sur deux, avant le top set du jour Lourd
+section('C20 single lourd : déroulé, mesure du jour, suite recalculée', function () {
+  const MIN = 60000, T0 = 1e9, D = '2027-01-30';
+  const base = C.create(profile({ phase: 'maintenance' }));
+  eq('C20 cycle au maintien : single en INT2, contrôle en INT4', base.plan.map(function (x) { return C.weekShort(x) + (x.single ? '+single' : '') + (x.control ? '+contrôle' : ''); }).join(' '),
+    'ACC ACC ACC ACC ACC DELOAD INT INT+single INT INT+contrôle DELOAD');
+  eq('C20 en sèche : aucun single en cours de bloc', C.create(profile()).plan.filter(function (x) { return x.single; }).length, 0);
+  eq('C20 sept semaines comme prévu : plan valide', weeks(base, 7), 0);
+  const ov = C.overview(base, C.dateOfDay(base, 49));
+  eq('C20 Mer : single, top set, 2 back-offs (4 séries, INV-01) ; la série en plus du lift prioritaire va ailleurs', loads(ov.sessions[2]), ['deadlift 1x1@8=162.5 → 1x3@8=152.5 → 2x3@7=145', 'squat_paused 2x3@6.5=122.5']);
+  eq('C20 Sam', loads(ov.sessions[4]), ['squat 1x1@8=157.5 → 1x3@8=147.5 → 2x3@7=140', 'bench 1x1@8=107.5 → 1x3@8=100 → 2x3@7=95', 'dl_paused 3x3@6.5=120']);
+  eq('C20 les autres jours ne changent pas', [loads(ov.sessions[0]), loads(ov.sessions[1]), loads(ov.sessions[3])], [['squat_hb 1x5@7.5=127.5 → 2x5@6.5=120', 'bench 1x5@7.5=92.5 → 2x5@6.5=87.5'], ['bench_2ct 1x4@7.5=90 → 1x4@6.5=85'], ['bench_2ct 2x3@6.5=90']]);
+  const work = function (v) { return v.steps.filter(function (x) { return x.kind !== 'warmup' && x.i === 0; }).map(function (x) { return x.id + ':' + x.load + 'x' + x.reps + (x.locked ? ':attend' : ''); }); };
+  const sq = function (doc) { return C.sessionCalc(doc, 'Sam').view.items[0]; };
+  const E0 = base.st.E.squat;
+
+  // --- Déroulé : le single d'abord, le top set attend
+  let doc = C.clone(base);
+  let v = C.sessionCalc(doc, 'Sam').view;
+  eq('C20 déroulé du squat', work(v), ['x0-lead:157.5x1', 'x0-top:147.5x3:attend', 'x0-bo-0:140x3:attend', 'x0-bo-1:140x3:attend']);
+  eq('C20 échauffement jusqu\'au single', v.items[0].warmup.map(function (w) { return (w.bar ? 'barre' : w.load) + 'x' + w.reps; }), ['barrex8', '62.5x5', '87.5x3', '110x2', '125x1', '142.5x1', '150x1']);
+  eq('C20 repos après le single : 4 min', [v.items[0].lead.rest, v.items[0].top.rest, v.items[0].top.kind, v.items[0].top.afterLead], [240, 240, 'standard', true]);
+  eq('C20 top set coché avant le single : refusé, la séance ne commence pas', [C.act(doc, 'Sam', { t: 'top', key: 'squat|heavy', status: 'as_planned' }, D, T0), doc.week.sessions.Sam.state], [false, 'todo']);
+  eq('C20 single coché', C.act(doc, 'Sam', { t: 'lead', key: 'squat|heavy', status: 'as_planned' }, D, T0), true);
+  v = C.sessionCalc(doc, 'Sam').view;
+  eq('C20 single comme prévu : la suite ne change pas, l\'e1RM non plus', [work(v), v.next.id, v.next.rest, v.items[0].lead.rule, v.E.squat === E0], [['x0-top:147.5x3', 'x0-bo-0:140x3:attend', 'x0-bo-1:140x3:attend'], 'x0-top', 240, 1, true]);
+  eq('C20 séance commencée par le single : début antidaté de l\'échauffement', doc.week.sessions.Sam.startedAt, T0 - Math.round(v.items[0].leadIn * 1000 * doc.pace));
+  // --- Le top set qui suit le single règle les back-offs, pas l'e1RM
+  C.act(doc, 'Sam', { t: 'top', key: 'squat|heavy', status: 'harder', gap: 1 }, D, T0 + 5 * MIN);
+  let it = sq(doc);
+  eq('C20 top set plus dur après le single : 1 back-off plus léger, e1RM inchangé', [it.top.alpha, C.sessionCalc(doc, 'Sam').view.E.squat === E0, it.bo.line.n, it.bo.line.load, it.bo.rule], [0, true, 1, 135, 2]);
+  C.act(doc, 'Sam', { t: 'top', key: 'squat|heavy', status: 'failed' }, D, T0 + 5 * MIN);
+  it = sq(doc);
+  eq('C20 top set raté après le single : une série facultative, échec compté, e1RM inchangé', [it.bo.optional, it.bo.rule, C.sessionCalc(doc, 'Sam').eff.misses.squat, C.sessionCalc(doc, 'Sam').view.E.squat === E0], [true, 5, 1, true]);
+  C.act(doc, 'Sam', { t: 'top', key: 'squat|heavy', status: 'as_planned' }, D, T0 + 5 * MIN);
+  C.act(doc, 'Sam', { t: 'bo', key: 'squat|heavy', k: 0, s: 'ok' }, D, T0 + 9 * MIN);
+  C.act(doc, 'Sam', { t: 'bo', key: 'squat|heavy', k: 1, s: 'ok' }, D, T0 + 13 * MIN);
+  v = C.sessionCalc(doc, 'Sam').view;
+  eq('C20 squat fini : échauffement du bench', [v.next.id, v.resolved, v.items[0].bo.rows.map(function (r) { return r.state; })], ['x1-warm-0', 4, ['done', 'done']]);
+  eq('C20 journal de la séance : single (mesure), top set marqué « après single », back-offs',
+    C.sessionCalc(doc, 'Sam').eff.sets.filter(function (x) { return x.exId === 'squat'; }).map(function (x) { return x.kind + (x.lead ? ':mesure' : '') + (x.afterSingle ? ':après single' : '') + ':' + (x.n || 1) + 'x' + x.reps + '=' + x.load; }),
+    ['single:mesure:1x1=157.5', 'top:après single:1x3=147.5', 'backoff:2x3=140']);
+
+  // --- Corriger le single remet à zéro ce qui le suit, et recalcule (afterSingle)
+  const after = function (a) {
+    C.act(doc, 'Sam', Object.assign({ t: 'lead', key: 'squat|heavy' }, a), D, T0 + 14 * MIN);
+    const c = C.sessionCalc(doc, 'Sam'), x = c.view.items[0];
+    return [x.lead.rule, x.lead.alpha, +c.view.E.squat.toFixed(1), x.top ? x.top.line.load : null, x.top ? x.top.state : null, x.bo.line.n + 'x' + x.bo.line.load + (x.bo.optional ? '?' : ''), x.bo.rows.map(function (r) { return r.state; }).join(',')];
+  };
+  eq('C20 single plus facile (1 rep de plus) : top set et back-offs montent', after({ status: 'easier', gap: 1 }), [4, 0.6, 174.8, 152.5, 'todo', '2x145', 'todo,todo']);
+  eq('C20 single bien plus facile : le top set reste sous le single', after({ status: 'easier', gap: 3 }), [4, 0.6, 181.7, 155, 'todo', '2x147.5', 'todo,todo']);
+  eq('C20 single plus dur : plus léger, un back-off de moins', after({ status: 'harder', gap: 1 }), [2, 0.6, 167.8, 142.5, 'todo', '1x135', 'todo']);
+  eq('C20 single à RPE 10 : pas de top set, une série à −10 %', after({ status: 'harder', gap: 2 }), [3, 0.6, 163.3, null, null, '1x142.5', 'todo']);
+  eq('C20 single raté : pas de top set, une série facultative à −10 %', after({ status: 'failed' }), [5, 0.15, 169.9, null, null, '1x142.5?', '']);
+  eq('C20 single raté : top set refusé', C.act(doc, 'Sam', { t: 'top', key: 'squat|heavy', status: 'as_planned' }, D, T0 + 15 * MIN), false);
+  C.act(doc, 'Sam', { t: 'bochoice', key: 'squat|heavy', choice: 'one' }, D, T0 + 15 * MIN);
+  eq('C20 la série facultative, choisie', [sq(doc).bo.rows.map(function (r) { return r.state + ':' + r.load; }), C.sessionCalc(doc, 'Sam').view.next.id], [['todo:142.5'], 'x0-bo-0']);
+  C.act(doc, 'Sam', { t: 'lead', key: 'squat|heavy', status: null }, D, T0 + 16 * MIN);
+  v = C.sessionCalc(doc, 'Sam').view;
+  eq('C20 single annulé : tout revient, e1RM d\'avant', [work(v), v.E.squat === E0, v.next.id], [['x0-lead:157.5x1', 'x0-top:147.5x3:attend', 'x0-bo-0:140x3:attend', 'x0-bo-1:140x3:attend'], true, 'x0-warm-0']);
+  // --- Charge du single changée par l'athlète
+  C.act(doc, 'Sam', { t: 'load', key: 'squat|heavy', load: 160 }, D, T0 + 16 * MIN);
+  C.act(doc, 'Sam', { t: 'lead', key: 'squat|heavy', status: 'as_planned' }, D, T0 + 17 * MIN);
+  it = sq(doc);
+  eq('C20 single fait à 160 kg, RPE 8 : la suite monte avec lui', [it.lead.line.load, it.lead.prescribed, it.lead.loadChanged, it.lead.alpha, it.top.line.load, it.bo.line.load], [160, 157.5, true, 0.6, 150, 142.5]);
+  eq('C20 charge figée une fois le single validé', C.act(doc, 'Sam', { t: 'load', key: 'squat|heavy', load: 165 }, D, T0 + 17 * MIN), false);
+
+  // --- Forme du jour (§10.1) : pas de single un jour sans
+  const zone = function (note) {
+    const d = C.clone(base);
+    C.act(d, 'Sam', { t: 'checkin', note: note }, D, T0);
+    return C.sessionCalc(d, 'Sam').view.items.slice(0, 2).map(function (x) {
+      return (x.lead ? '1@' + x.lead.line.rpe + '=' + x.lead.line.load : x.singleDropped ? 'single retiré' : '-') + ' · ' + x.top.line.reps + '@' + x.top.line.rpe + '=' + x.top.line.load + ' · ' + x.bo.line.n + 'x' + x.bo.line.load;
+    });
+  };
+  eq('C20 forme 1 (rouge) : single retiré, rien ne le remplace', zone(1), ['single retiré · 3@7=145 · 1x137.5', 'single retiré · 3@7=97.5 · 1x92.5']);
+  eq('C20 forme 2 (orange) : single retiré', zone(2), ['single retiré · 3@7.5=145 · 1x137.5', 'single retiré · 3@7.5=100 · 1x95']);
+  eq('C20 forme 3 : séance prévue', zone(3), ['1@8=157.5 · 3@8=147.5 · 2x140', '1@8=107.5 · 3@8=100 · 2x95']);
+  eq('C20 forme 5 (vert +) : le bonus va au single, le top set ne bouge pas', zone(5), ['1@8.5=162.5 · 3@8=147.5 · 2x140', '1@8.5=110 · 3@8=100 · 2x95']);
+  // --- Manque de temps (§14) : le single part après les séries techniques, avant les back-offs
+  const trim = function (m) {
+    const d = C.clone(base);
+    C.act(d, 'Sam', { t: 'minutes', minutes: m }, D, T0);
+    const t = C.sessionCalc(d, 'Sam').view;
+    return [t.trim.before, t.trim.fits, t.items.map(function (x) { return x.exId + (x.lead ? '+single' : '') + (x.stopped ? ' coupé' : '') + ' ' + (x.bo ? x.bo.line.n : x.groups[0].line.n); }).join(' · ')];
+  };
+  eq('C20 75 min : séance entière', trim(75), [69, true, 'squat+single 2 · bench+single 2 · dl_paused 3']);
+  eq('C20 60 min : les séries techniques d\'abord, puis le single du dernier lift', trim(60), [69, true, 'squat+single 2 · bench 2 · dl_paused 1']);
+  eq('C20 45 min : les deux singles, puis des back-offs', trim(45), [69, true, 'squat 1 · bench 1 · dl_paused 1']);
+
+  // --- La semaine jouée en entier, avec des écarts : plan valide, et le rejeu du journal redonne les mêmes e1RM
+  doc = C.clone(base);
+  const res = playWeek(doc, function (s) {
+    return { lead: function (x) { return x.lift === 'squat' ? { status: 'easier', gap: 1 } : x.lift === 'bench' ? { status: 'harder', gap: 1 } : { status: 'as_planned' }; },
+      top: function () { return { status: 'as_planned' }; } };
+  });
+  eq('C20 semaine du single jouée : 5 séances complètes', res.map(function (x) { return x.view.complete; }), [true, true, true, true, true]);
+  const recs = doc.log.filter(function (x) { return x.w === 7; }).reduce(function (a, x) { return a.concat(x.sets); }, []);
+  eq('C20 journal : 3 singles, 3 top sets « après single »', [recs.filter(function (x) { return x.lead; }).map(function (x) { return x.exId + ':' + x.status; }), recs.filter(function (x) { return x.afterSingle; }).length],
+    [['deadlift:as_planned', 'squat:easier', 'bench:harder'], 3]);
+  C.advance(doc, nextMonday(doc));
+  eq('C20 semaine suivante : plan valide', C.validate(doc).errors, []);
+  const j = C.exportJournal(doc), rep = calibrate.calibrate(j);
+  P.LIFTS.forEach(function (l) { near('C20 rejeu du journal : ' + l, rep.endE[l], doc.st.E[l], 1e-9); });
+  ok('C20 l\'e1RM a bougé sur le single seul', doc.st.E.squat > E0 + 2 && doc.st.E.bench < base.st.E.bench - 1, [doc.st.E, base.st.E]);
+  // --- En surplus : le single prend la place d'un back-off (toujours 4 séries)
+  const sur = C.create(profile({ phase: 'surplus' }));
+  const wS = sur.plan.map(function (x, i) { return x.single ? i : -1; }).filter(function (i) { return i >= 0; })[0];
+  const sSam = P.weekSessions(C.params(sur, wS))[4];
+  eq('C20 surplus : single, top set, 2 back-offs', [C.weekShort(sur.plan[wS]), sSam.items[0].lines.map(function (l) { return l.n + 'x' + l.reps + '@' + l.rpe; })], ['INT', ['1x1@8', '1x3@8', '2x3@7']]);
 });
 
 // ---------- C18. Version installable : le cache hors ligne contient tous les fichiers de l'app, sous une version à jour
