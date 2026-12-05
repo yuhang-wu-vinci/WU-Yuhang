@@ -387,7 +387,11 @@ section('C11 compétition (§13, §14)', function () {
   eq('C11 prépa valide chaque semaine', errors, 0);
   eq('C11 mock meet : 2 essais par lift', mock.out.rec.sets.filter(function (x) { return x.kind === 'mock'; }).map(function (x) { return x.attempts.length; }), [2, 2, 2]);
   eq('C11 ouvertures contrôlées', opener.out.rec.sets.filter(function (x) { return x.kind === 'opener'; }).map(function (x) { return x.exId; }), ['squat', 'bench']);
-  eq('C11 après la compétition : cycles off-season, bilan suivant traité comme un premier', [doc.comp, doc.w, doc.plan[12].block, doc.cycle.first], [null, 12, 'ACC', true]);
+  // v0.7 (§13.6) : la semaine qui suit la compétition est une semaine de transition, puis l'accumulation
+  eq('C11 après la compétition : cycles off-season, bilan suivant traité comme un premier', [doc.comp, doc.w, doc.cycle.first], [null, 12, true]);
+  eq('C11 semaine de transition après la compétition', [doc.plan[12].block, !!doc.plan[12].post, C.weekShort(doc.plan[12]), C.weekName(doc.plan[12]), C.blockClass(doc.plan[12]), doc.plan[13].block, doc.plan[13].k],
+    ['DELOAD', true, 'RÉCUP', 'Transition · récupération après la compétition', 'deload', 'ACC', 1]);
+  eq('C11 semaine de transition : séances de deload', C.overview(doc, C.dateOfDay(doc, 7 * 12)).sessions.filter(function (x) { return !x.special; }).every(function (x) { return x.items.every(function (it) { return it.lines.every(function (l) { return l.kind === 'deload'; }); }); }), true);
   eq('C11 suite valide', weeks(doc, 9), 0);
   // Annoncée en cours de cycle, déplacée, annulée
   doc = C.create(profile());
@@ -582,6 +586,133 @@ section('C17 profil : template, incréments, matériel', function () {
   eq('C17 semaine d\'introduction valide', weeks(unsure, 9), 0);
   ok('C17 e1RM invalide refusé', (function () { try { C.create(profile({ E: { squat: 5, bench: 100, deadlift: 100 } })); return false; } catch (e) { return true; } })());
   eq('C17 document inconnu refusé', [C.load(null), C.load({ schema: 99 })], [null, null]);
+});
+
+// ---------- C19. Séance guidée (v0.7) : ouverture directe, une coche par série, repos prescrits, rythme appris
+section('C19 séance guidée : ouverture directe, une coche par série, repos, rythme', function () {
+  const T0 = Date.UTC(2026, 11, 7, 17, 0, 0), MIN = 60000;
+  // --- Séance sur laquelle l'app s'ouvre
+  let doc = C.create(profile());
+  eq('C19 lundi : l\'app s\'ouvre sur la séance du jour', C.overview(doc, '2026-12-07').landing, 'Lun');
+  eq('C19 avant le début du programme : tableau de bord', C.overview(doc, '2026-12-05').landing, null);
+  eq('C19 mercredi, lundi et mardi pas faits : séance du jour, les deux autres à régler d\'abord', [C.overview(doc, '2026-12-09').landing, C.before(doc, 'Mer'), C.before(doc, 'Lun')], ['Mer', ['Lun', 'Mar'], []]);
+  eq('C19 vendredi (repos), séances en retard : la plus ancienne', C.overview(doc, '2026-12-11').landing, 'Lun');
+  C.skipSession(doc, 'Lun');
+  eq('C19 une séance passée n\'est plus à régler', [C.before(doc, 'Mer'), C.overview(doc, '2026-12-11').landing], [['Mar'], 'Mar']);
+  C.unskipSession(doc, 'Lun');
+
+  // --- Rien ne commence tant que rien n'est saisi ; la première saisie commence la séance
+  let v = C.sessionCalc(doc, 'Lun').view;
+  eq('C19 séance affichée sans être commencée', [v.state, doc.week.sessions.Lun.state, doc.week.sessions.Lun.startedAt, C.weekStarted(doc)], ['todo', 'todo', undefined, false]);
+  eq('C19 durée estimée, rythme de référence', [v.minutes, doc.pace], [54, 1]);
+  // Déroulé : échauffement, top set, back-offs, exercice suivant, renforcement
+  eq('C19 déroulé de la séance', v.steps.map(function (x) { return x.id; }), ['x0-warm-0', 'x0-warm-1', 'x0-warm-2', 'x0-warm-3', 'x0-warm-4', 'x0-warm-5', 'x0-top', 'x0-bo-0', 'x0-bo-1',
+    'x1-warm-0', 'x1-warm-1', 'x1-warm-2', 'x1-warm-3', 'x1-warm-4', 'x1-warm-5', 'x1-top', 'x1-bo-0', 'x1-bo-1', 'acc-row_chest-s0', 'acc-row_chest-s1', 'acc-leg_curl-s0', 'acc-leg_curl-s1', 'acc-leg_curl-s2']);
+  eq('C19 prochaine série : le premier palier d\'échauffement', [v.next.kind, v.next.name, v.next.bar, v.next.reps, v.next.repsTo, v.next.pos, v.next.of, v.next.rest], ['warmup', 'Squat high-bar', true, 8, 10, 1, 6, 60]);
+  eq('C19 repos de l\'échauffement (§9.8)', v.items[0].warmup.map(function (x) { return x.rest; }), [60, 60, 60, 90, 90, 150]);
+  eq('C19 repos du squat Volume : top set @ 7, back-off, changement d\'exercice', [v.items[0].top.rest, v.items[0].bo.rows[0].rest, v.items[0].bo.rows[1].rest], [210, 180, 120]);
+  eq('C19 repos du bench : 30 s de moins', [v.items[1].top.rest, v.items[1].bo.rows[0].rest, v.items[1].bo.rows[1].rest], [180, 150, 120]);
+  eq('C19 repos du renforcement : composé 2 min, isolation 1 min 30, 1 min pour changer', v.acc.map(function (a) { return a.rows.map(function (r) { return r.rest; }); }), [[120, 60], [90, 90, 60]]);
+  eq('C19 séries comptées une à une, renforcement compris', [v.total, v.resolved, v.complete], [11, 0, false]);
+  // La note de forme commence la séance ; sa durée, elle, court depuis la première série cochée
+  eq('C19 première saisie', C.act(doc, 'Lun', { t: 'checkin', note: 3 }, '2026-12-07', T0 - 45 * MIN), true);
+  eq('C19 la séance a commencé, pas encore son horloge', [doc.week.sessions.Lun.state, doc.week.sessions.Lun.date, doc.week.sessions.Lun.startedAt, doc.week.sessions.Lun.lastAt], ['active', '2026-12-07', null, undefined]);
+  // Paliers cochés : le déroulé avance ; on peut sauter des paliers, ou passer l'échauffement
+  C.act(doc, 'Lun', { t: 'warm', key: 'squat_hb|volume', k: 0, on: true }, '2026-12-07', T0);
+  v = C.sessionCalc(doc, 'Lun').view;
+  eq('C19 palier coché : le suivant, et l\'horloge part', [v.next.id, v.next.load, v.next.reps, doc.week.sessions.Lun.startedAt, doc.week.sessions.Lun.lastAt], ['x0-warm-1', 45, 5, T0, T0]);
+  C.act(doc, 'Lun', { t: 'warm', key: 'squat_hb|volume', k: 3, on: true }, '2026-12-07', T0 + 4 * MIN);
+  eq('C19 palier 4 coché directement : les précédents ne sont plus proposés', C.sessionCalc(doc, 'Lun').view.next.id, 'x0-warm-4');
+  C.act(doc, 'Lun', { t: 'warm', key: 'squat_hb|volume', skip: true }, '2026-12-07', T0 + 4 * MIN);
+  eq('C19 échauffement passé : le top set', C.sessionCalc(doc, 'Lun').view.next.id, 'x0-top');
+  C.act(doc, 'Lun', { t: 'warm', key: 'squat_hb|volume', skip: false }, '2026-12-07', T0 + 4 * MIN);
+  // Top set coché : c'était le RPE prévu
+  C.act(doc, 'Lun', { t: 'top', key: 'squat_hb|volume', status: 'as_planned' }, '2026-12-07', T0 + 12 * MIN);
+  v = C.sessionCalc(doc, 'Lun').view;
+  eq('C19 top set coché : plus d\'échauffement, la back-off', [v.next.id, v.next.kind, v.next.load, v.next.reps, v.next.rpe, v.next.pos, v.next.of, v.items[0].top.rest], ['x0-bo-0', 'backoff', 107.5, 7, 6, 1, 2, 210]);
+  // Plus dur d'un RPE : le repos s'allonge (RPE 8 : 4 min au squat)
+  C.act(doc, 'Lun', { t: 'top', key: 'squat_hb|volume', status: 'harder', gap: 1 }, '2026-12-07', T0 + 12 * MIN);
+  v = C.sessionCalc(doc, 'Lun').view;
+  eq('C19 top set plus dur : repos plus long', [v.items[0].top.obs.rpe, v.items[0].top.rest], [8, 240]);
+  C.act(doc, 'Lun', { t: 'top', key: 'squat_hb|volume', status: 'as_planned' }, '2026-12-07', T0 + 12 * MIN);
+  C.act(doc, 'Lun', { t: 'bo', key: 'squat_hb|volume', k: 0, s: 'ok' }, '2026-12-07', T0 + 17 * MIN);
+  C.act(doc, 'Lun', { t: 'bo', key: 'squat_hb|volume', k: 1, s: 'ok' }, '2026-12-07', T0 + 21 * MIN);
+  v = C.sessionCalc(doc, 'Lun').view;
+  eq('C19 exercice fini : échauffement du suivant', [v.next.id, v.next.name, v.resolved], ['x1-warm-0', 'Bench compétition', 3]);
+  // Réglage des repos de l'athlète
+  C.updateProfile(doc, { rest: 'long' });
+  eq('C19 repos longs : × 1,2', [C.sessionCalc(doc, 'Lun').view.items[1].top.rest, C.optOf(doc).rest], [210, 'long']);
+  C.updateProfile(doc, { rest: 'court' });
+  eq('C19 réglage inconnu ignoré', doc.profile.rest, 'long');
+  C.updateProfile(doc, { rest: 'normal', sound: false, vibrate: false });
+  eq('C19 signaux de fin de repos réglables', [doc.profile.rest, doc.profile.sound, doc.profile.vibrate], ['normal', false, false]);
+  C.act(doc, 'Lun', { t: 'top', key: 'bench|volume', status: 'as_planned' }, '2026-12-07', T0 + 33 * MIN);
+  C.act(doc, 'Lun', { t: 'bo', key: 'bench|volume', k: 0, s: 'ok' }, '2026-12-07', T0 + 37 * MIN);
+  C.act(doc, 'Lun', { t: 'bo', key: 'bench|volume', k: 1, s: 'ok' }, '2026-12-07', T0 + 41 * MIN);
+  // Renforcement : une coche par série
+  C.act(doc, 'Lun', { t: 'acc', accId: 'row_chest', load: 24 }, '2026-12-07', T0 + 42 * MIN);
+  C.act(doc, 'Lun', { t: 'acc', accId: 'row_chest', sets: 1 }, '2026-12-07', T0 + 44 * MIN);
+  v = C.sessionCalc(doc, 'Lun').view;
+  eq('C19 renforcement : 1 série sur 2 cochée', [v.acc[0].done, v.acc[0].state, v.acc[0].rows.map(function (r) { return r.state; }), v.next.id, v.next.load, v.next.reps, v.resolved], [1, 'todo', ['done', 'todo'], 'acc-row_chest-s1', 24, 10, 7]);
+  C.act(doc, 'Lun', { t: 'acc', accId: 'row_chest', sets: 2 }, '2026-12-07', T0 + 47 * MIN);
+  C.act(doc, 'Lun', { t: 'acc', accId: 'leg_curl', sets: 2 }, '2026-12-07', T0 + 51 * MIN);
+  v = C.sessionCalc(doc, 'Lun').view;
+  eq('C19 toutes les séries cochées : l\'exercice progresse', [v.acc[0].state, v.acc[0].change, v.acc[1].done, v.acc[1].state, v.next.id, v.next.rest], ['done', 'reps_up', 2, 'todo', 'acc-leg_curl-s2', 0]);
+  eq('C19 dernière série de la séance : pas de repos après', [v.steps.length, v.acc[1].rows[2].rest, v.allDone], [1, 0, false]);
+  // Fin de séance avec une série de renforcement en moins : l'exercice ne progresse pas, le rythme n'est pas appris
+  let out = C.finishSession(doc, 'Lun', T0 + 90 * MIN);
+  eq('C19 séance incomplète : renforcement inchangé, durée réelle jusqu\'à la dernière coche', [out.rec.acc.map(function (a) { return a.accId + ':' + a.sets + ':' + a.change; }), out.rec.minutes, out.rec.work, doc.pace],
+    [['row_chest:2:reps_up', 'leg_curl:2:partial'], 51, 10, 1]);
+  eq('C19 renforcement partiel : la cible ne monte pas', [doc.acc.leg_curl.target, doc.acc.row_chest.target, doc.acc.row_chest.load], [null, 11, 24]);
+  // Réouverture, dernière série cochée : la séance est complète, le rythme s'apprend
+  C.reopenSession(doc);
+  C.act(doc, 'Lun', { t: 'acc', accId: 'leg_curl', sets: 3 }, '2026-12-07', T0 + 60 * MIN);
+  v = C.sessionCalc(doc, 'Lun').view;
+  eq('C19 séance complète', [v.complete, v.allDone, v.steps.length, v.next], [true, true, 0, null]);
+  const est = C.sessionCalc(doc, 'Lun').eff.estimate;
+  out = C.finishSession(doc, 'Lun', T0 + 61 * MIN);
+  near('C19 rythme appris (learnPace) : 60 min pour ' + est.toFixed(1) + ' estimées', doc.pace, +P.learnPace(1, est, 60).toFixed(3), 1e-9);
+  ok('C19 rythme plus lent que la référence', doc.pace > 1 && out.rec.minutes === 60, [doc.pace, out.rec.minutes]);
+  ok('C19 les durées affichées suivent le rythme', C.overview(doc, '2026-12-08').sessions[1].minutes === Math.round(P.sessionMinutes(P.weekSessions(C.params(doc, 0))[1], { E: doc.st.E, opt: C.optOf(doc), ratios: doc.st.ratios, pace: doc.pace })) &&
+    C.overview(doc, '2026-12-08').sessions[1].minutes > 33, C.overview(doc, '2026-12-08').sessions[1].minutes);
+  C.reopenSession(doc);
+  eq('C19 réouverture : rythme d\'avant la séance', doc.pace, 1);
+  C.finishSession(doc, 'Lun', T0 + 61 * MIN);
+  eq('C19 après la séance du jour : tableau de bord', C.overview(doc, '2026-12-07').landing, null);
+
+  // --- Séance commencée par une série de travail : elle a débuté avant, le temps de l'échauffement
+  const T1 = T0 + 24 * 60 * MIN;
+  const lead = C.sessionCalc(doc, 'Mar').view.items[0].leadIn;
+  ok('C19 échauffement + première série : entre 8 et 14 min', lead > 8 * 60 && lead < 14 * 60, lead);
+  const key = C.sessionCalc(doc, 'Mar').view.items[0].key;
+  C.act(doc, 'Mar', { t: 'top', key: key, status: 'as_planned' }, '2026-12-08', T1);
+  eq('C19 début de séance antidaté', [doc.week.sessions.Mar.state, doc.week.sessions.Mar.startedAt, doc.week.sessions.Mar.lastAt], ['active', T1 - Math.round(lead * 1000 * doc.pace), T1]);
+  eq('C19 annuler une coche ne déplace pas la fin de séance', [C.act(doc, 'Mar', { t: 'top', key: key, status: null }, '2026-12-08', T1 + 5 * MIN), doc.week.sessions.Mar.lastAt], [true, T1]);
+  eq('C19 saisie refusée : rien ne change', [C.act(doc, 'Lun', { t: 'top', key: 'squat_hb|volume', status: 'failed' }, '2026-12-08', T1), C.act(doc, 'Mar', { t: 'inconnu' }, '2026-12-08', T1)], [false, false]);
+  // Une autre séance commencée termine celle en cours
+  const T2 = T1 + 24 * 60 * MIN;
+  C.act(doc, 'Mer', { t: 'checkin', note: 4 }, '2026-12-09', T2);
+  eq('C19 une seule séance en cours', [doc.week.sessions.Mar.state, doc.week.sessions.Mer.state, C.overview(doc, '2026-12-09').landing], ['done', 'active', 'Mer']);
+  // Note de forme d'abord, puis une série de travail cochée sans passer par l'échauffement : début antidaté de la même façon
+  const vW = C.sessionCalc(doc, 'Mer').view, sW = vW.steps.filter(function (x) { return x.kind !== 'warmup'; })[0], leadW = vW.items[sW.i].leadIn;
+  C.act(doc, 'Mer', sW.kind === 'top' || sW.kind === 'single' ? { t: 'top', key: sW.key, status: 'as_planned' } : { t: 'set', key: sW.key, li: sW.li, k: sW.k, s: 'ok' }, '2026-12-09', T2 + 50 * MIN);
+  eq('C19 note de forme, puis série de travail : la durée part de l\'échauffement', [leadW > 0, doc.week.sessions.Mer.startedAt, doc.week.sessions.Mer.lastAt], [true, T2 + 50 * MIN - Math.round(leadW * 1000 * doc.pace), T2 + 50 * MIN]);
+
+  // --- Document d'une version précédente : les réglages de la v0.7 sont complétés
+  const old = C.clone(doc);
+  delete old.pace; delete old.profile.rest; delete old.profile.sound; delete old.profile.vibrate;
+  const up = C.load(old);
+  eq('C19 document complété au chargement', [up.pace, up.profile.rest, up.profile.sound, up.profile.vibrate], [1, 'normal', true, true]);
+  // Ancienne saisie du renforcement (✓ sur l'exercice entier) : toujours comprise
+  doc = C.create(profile());
+  C.startSession(doc, 'Lun', '2026-12-07', 0);
+  C.input(doc, 'Lun', { t: 'acc', accId: 'row_chest', res: 'done' });
+  v = C.sessionCalc(doc, 'Lun').view;
+  eq('C19 ✓ sur l\'exercice : toutes ses séries', [v.acc[0].state, v.acc[0].done, v.resolved], ['done', 2, 2]);
+  C.input(doc, 'Lun', { t: 'acc', accId: 'row_chest', res: null });
+  eq('C19 annulation : aucune série', [C.sessionCalc(doc, 'Lun').view.acc[0].done, doc.week.sessions.Lun.acc.row_chest.sets], [0, 0]);
+  C.input(doc, 'Lun', { t: 'acc', accId: 'row_chest', res: 'skip' });
+  eq('C19 exercice passé', [C.sessionCalc(doc, 'Lun').view.acc[0].state, C.sessionCalc(doc, 'Lun').view.acc[0].rows.map(function (r) { return r.state; })], ['skipped', ['skipped', 'skipped']]);
 });
 
 // ---------- C18. Version installable : le cache hors ligne contient tous les fichiers de l'app, sous une version à jour

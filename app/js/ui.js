@@ -1,6 +1,7 @@
 // Interface mobile de Coach Powerlifting. Aucune règle d'entraînement ici : l'écran affiche ce que calcule le coach
-// (coach.js, au-dessus du moteur) et lui transmet les gestes de l'athlète. Cinq pages (Aujourd'hui, Programme,
-// Progression, Historique, Profil), une vue Séance guidée, et l'inscription au premier lancement.
+// (coach.js, au-dessus du moteur) et lui transmet les gestes de l'athlète. L'app s'ouvre sur la séance à faire : une coche
+// par série, qui lance le chrono du repos prescrit. Autour, cinq pages (Aujourd'hui, Programme, Progression, Historique,
+// Profil), et l'inscription au premier lancement.
 (function () {
   'use strict';
   const P = window.PLEngine, C = window.PLCoach, Store = window.PLStore;
@@ -97,6 +98,9 @@
   // =====================================================================================================
   const ROUTES = ['aujourdhui', 'seance', 'programme', 'progression', 'historique', 'profil'];
   const app = { doc: null, today: todayISO(), route: 'aujourdhui', day: null, open: {}, tmp: {}, waiting: false, last: null, onb: null, sync: null };
+  // Réglages d'interface. bounce : délai (ms) pendant lequel un second toucher au même endroit est ignoré ;
+  // landMs : absence (ms) au bout de laquelle l'app, de retour au premier plan, se rouvre sur la séance à faire.
+  const UI = { bounce: 350, landMs: 20 * 60000 };
 
   // auto : enregistrement que l'app fait d'elle-même (changement de semaine), pas une saisie de l'athlète
   function save(auto) { if (app.doc) Store.save(app.doc, auto === true); }
@@ -123,25 +127,53 @@
   function fromHash() {
     const r = location.hash.replace('#', '');
     app.route = ROUTES.indexOf(r) >= 0 ? r : 'aujourdhui';
-    if (app.route === 'seance' && !app.day) app.day = activeDay();     // page rechargée en pleine séance
+    if (app.route === 'seance' && !app.day) app.day = activeDay() || (app.doc ? C.overview(app.doc, app.today).landing : null);     // page rechargée sur la séance
     if (app.route === 'seance' && !app.day) app.route = 'aujourdhui';
+  }
+  // L'app s'ouvre sur la séance à faire (coach : landing) : celle en cours, sinon celle du jour, sinon la plus ancienne en
+  // retard. Pas de bouton « Commencer » : la première série cochée commence la séance. Le bouton Retour du téléphone
+  // ramène au tableau de bord. Un jour de repos, ou la séance du jour faite, l'app s'ouvre sur le tableau de bord.
+  function land() {
+    if (!app.doc) return false;
+    const day = C.overview(app.doc, app.today).landing;
+    if (!day || (app.route === 'seance' && app.day === day)) return false;
+    try { if (location.hash !== '#aujourdhui') history.replaceState(null, '', '#aujourdhui'); } catch (e) { /* adresse figée : sans effet sur l'app */ }
+    app.day = day; app.route = 'seance'; app.open = {}; app.tmp = {};
+    if (location.hash !== '#seance') { skipHash = true; location.hash = 'seance'; }
+    return true;
+  }
+  function openDay(day) {
+    closeSheet();
+    if (app.day !== day) { app.open = {}; app.tmp = {}; }
+    go('seance', day);
   }
   // Après un geste, la page est redessinée : l'élément touché doit rester sous le doigt, même si ce qui est au-dessus
   // change de hauteur (un exercice terminé se replie). On note où il était, render() l'y remet.
   let anchor = null;
   function mark(e) {
+    // Un chrono repris après un rechargement n'a pas encore de son : le premier geste l'ouvre
+    if (e.type === 'click' && rest && !rest.fired && (!audio || audio.state === 'suspended')) audioOn();
     const chain = [];
     let el = e.target;
+    if (el && el.closest && el.closest('#dock')) { anchor = null; return; }      // la barre du bas est fixe : rien à garder en place
     while (el && el.nodeType === 1 && el !== document.body && chain.length < 8) { if (el.id) chain.push({ id: el.id, top: el.getBoundingClientRect().top }); el = el.parentElement; }
     anchor = chain.length ? chain : null;
     setTimeout(function () { anchor = null; }, 0);
   }
 
   // ---------- Feuille (bas d'écran) et message bref
-  let sheetEl = null, toastTimer = null;
-  function closeSheet() { if (sheetEl) { sheetEl.remove(); sheetEl = null; } }
-  function openSheet(build) {
+  let sheetEl = null, sheetAfter = null, toastTimer = null;
+  function closeSheet() {
+    if (!sheetEl) return;
+    sheetEl.remove(); sheetEl = null;
+    const after = sheetAfter;
+    sheetAfter = null;
+    if (after) after();
+  }
+  // after : appelée quand la feuille se ferme, quelle que soit la façon
+  function openSheet(build, after) {
     closeSheet();
+    sheetAfter = after || null;
     const old = document.querySelector('.toast');
     if (old) old.remove();
     const box = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', tabindex: '-1' });
@@ -163,6 +195,8 @@
     if (old) old.remove();
     clearTimeout(toastTimer);
     const t = h('div', { class: 'toast', role: 'status' }, msg);
+    const dock = document.getElementById('dock');
+    if (dock) t.style.bottom = (dock.offsetHeight + 12) + 'px';                   // au-dessus de la barre de séance
     document.body.appendChild(t);
     toastTimer = setTimeout(function () { t.remove(); }, 3200);
   }
@@ -185,6 +219,7 @@
     anchor = null;
     root.textContent = '';
     stopClock();
+    restCheck();
     // Même page qu'avant : on garde la position (et l'élément touché reste à sa place) ; autre page : retour en haut
     const settle = function (key) {
       if (app.last === key) {
@@ -202,10 +237,11 @@
     if (!app.doc) { add(root, onboarding()); settle('onb|' + app.onb.step); return; }
     const doc = app.doc;
     if (app.route === 'seance') {
+      // La séance s'affiche dès qu'elle est à faire : elle commence à la première série cochée
       const S = app.day ? doc.week.sessions[app.day] : null;
-      const calc = S && S.state === 'active' ? C.sessionCalc(doc, app.day) : null;
-      if (!calc) { app.route = 'aujourdhui'; app.day = null; }
-      else { add(root, sessionPage(calc.view, S)); startClock(); }
+      const calc = app.day && (!S || S.state === 'todo' || S.state === 'active') ? C.sessionCalc(doc, app.day) : null;
+      if (!calc || (calc.view.special && calc.view.special !== 'meet')) { app.route = 'aujourdhui'; app.day = null; }
+      else add(root, sessionPage(calc.view, S || { state: 'todo', checkin: null, items: {}, acc: {}, painNow: {}, painNew: [] }));
     }
     if (app.route !== 'seance') {
       keepAwake(false);
@@ -219,7 +255,15 @@
           icon(t[2]), t[0] === 'aujourdhui' && unseen && app.route !== 'aujourdhui' ? h('span', { class: 'dot' }) : null, h('span', null, t[1]));
       }))));
     }
-    settle(app.route + '|' + (app.route === 'seance' ? app.day : ''));
+    const key = app.route + '|' + (app.route === 'seance' ? app.day : ''), fresh = app.last !== key;
+    settle(key);
+    if (app.route === 'seance') {
+      // La prochaine série à l'écran : après un geste dans la barre du bas, ou en rouvrant une séance déjà entamée
+      const want = app.tmp.reveal;
+      app.tmp.reveal = null;
+      reveal(typeof want === 'string' ? want : want || (fresh && pageResumed) ? pageStep : null);
+    }
+    if (rest) startClock();
   }
 
   // =====================================================================================================
@@ -289,7 +333,7 @@
         o.comp ? h('label', { class: 'field' }, h('span', null, 'Date de la compétition'),
           h('input', { id: 'onb-compdate', type: 'date', value: o.compDate, min: C.addDays(app.today, 14), onchange: function (e) { set('compDate', e.target.value); } })) : null,
         o.comp ? h('p', { class: 'note' }, 'Le plan se termine par la réalisation, l\'affûtage et le jour J. Sans compétition, les cycles de 8 à 12 semaines s\'enchaînent.') : null,
-        h('div', { class: 'banner' }, h('p', null, h('b', null, 'Ensuite, tout est automatique. '), 'Tu ouvres l\'app, tu fais la séance affichée, tu dis si le top set était comme prévu, plus facile ou plus dur. Les charges, les deloads et les cycles suivent.')));
+        h('div', { class: 'banner' }, h('p', null, h('b', null, 'Ensuite, tout est automatique. '), 'Tu ouvres l\'app : ta séance est là. Tu coches chaque série faite au RPE prévu, le chrono de repos part tout seul. Si c\'était plus facile ou plus dur, tu le dis en un geste : les charges, les deloads et les cycles suivent.')));
     }
     const next = function () {
       if (o.step < 3) { o.step++; render(); return; }
@@ -349,31 +393,6 @@
       h('span', { class: 'ex-sub' }, s.acc.map(function (a) { return a.name + ' ' + a.sets + ' × ' + (a.reps[0] === a.reps[1] ? a.reps[0] : a.reps[0] + '–' + a.reps[1]); }).join(' · '))));
     return h('ul', { class: 'plan-list' }, li);
   }
-  // Commencer une séance. S'il reste une séance plus tôt dans la semaine, l'athlète choisit : la rattraper, ou la passer
-  // (son mouvement Lourd est alors reporté par le moteur sur une séance qui reste, peut-être celle-ci).
-  function startDay(day, force) {
-    const doc = app.doc, idx = P.DAY_INDEX[day], now = doc.week.sessions[day];
-    const late = force || (now && now.state === 'active') ? [] : C.overview(doc, app.today).sessions.filter(function (s) { return s.state === 'todo' && P.DAY_INDEX[s.day] < idx; });
-    if (late.length) {
-      const names = late.map(function (s) { return s.dayLong.toLowerCase(); }), target = C.DAY_LONG[day].toLowerCase();
-      const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' et ' + names[names.length - 1] : names[0];
-      openSheet(function () {
-        return [h('h2', null, names.length > 1 ? 'Séances pas encore faites' : 'Séance de ' + names[0] + ' pas faite'),
-          h('p', { class: 'note' }, (names.length > 1 ? 'Celles de ' + list + '. Tu peux les rattraper dans l\'ordre' : 'Tu peux la faire maintenant') + ', ou passer directement à celle de ' + target +
-            ' : dans ce cas le mouvement Lourd d\'une séance passée est reporté sur une séance qui reste quand c\'est possible, et le reste est abandonné.'),
-          h('div', { class: 'actions' },
-            h('button', { class: 'btn block', id: 'late-do', onclick: function () { startDay(late[0].day, true); } }, 'Faire la séance de ' + names[0]),
-            h('button', { class: 'btn block ghost', id: 'late-skip', onclick: function () { late.forEach(function (s) { C.skipSession(app.doc, s.day); }); startDay(day, true); } }, 'Passer ' + list + ', faire ' + target),
-            h('button', { class: 'btn block quiet', id: 'late-cancel', onclick: closeSheet }, 'Annuler'))];
-      });
-      return;
-    }
-    C.startSession(doc, day, app.today, Date.now());
-    save();
-    app.open = {}; app.tmp = {};
-    closeSheet();
-    go('seance', day);
-  }
   function sessionSheet(s) {
     const doc = app.doc, S = doc.week.sessions[s.day];
     openSheet(function () {
@@ -397,7 +416,7 @@
       if (s.special !== 'meet') out.push(planList(s, true), h('p', { class: 'note' }, 'Environ ' + s.minutes + ' min.'));
       else out.push(h('p', { class: 'note' }, 'Jour J : tes essais, calculés en direct d\'après le précédent.'));
       out.push(h('div', { class: 'actions' },
-        h('button', { class: 'btn block', id: 'sheet-start', onclick: function () { startDay(s.day); } }, s.state === 'active' ? 'Reprendre la séance' : 'Commencer cette séance'),
+        h('button', { class: 'btn block', id: 'sheet-start', onclick: function () { openDay(s.day); } }, s.state === 'active' ? 'Reprendre la séance' : 'Ouvrir cette séance'),
         s.state === 'todo' && s.special !== 'meet' ? h('button', { class: 'btn block ghost', id: 'sheet-skip', onclick: function () { closeSheet(); commit(function () { C.skipSession(app.doc, s.day); }); toast('Séance passée.'); } }, 'Passer cette séance') : null,
         h('button', { class: 'btn block quiet', id: 'sheet-close', onclick: closeSheet }, 'Fermer')));
       return out;
@@ -497,19 +516,13 @@
     const nm = ov.started ? ov.weekName.split(' · ') : ['Bientôt'];
     out.push(h('div', { id: 'today-head' }, h('p', { class: 'eyebrow' }, cap(dLong(app.today))), h('h2', null, nm[0]), nm.length > 1 ? h('p', { class: 'h-sub' }, nm.slice(1).join(' · ')) : null));
 
-    // Bilans et messages non lus
+    // Question du deload : à trancher avant la première séance de la semaine
     if (doc.pending && doc.pending.push) {
-      out.push(h('div', { class: 'card event hero', id: 'push-card' }, h('h3', null, 'Tout est au vert'),
-        h('p', null, 'Aucun signal de fatigue sur le bloc. Tu peux refaire la semaine la plus dure une fois de plus avant ton deload, ou prendre le deload prévu.'),
+      out.push(h('div', { class: 'card event hero', id: 'push-card' }, h('h3', null, 'Tout est au vert'), h('p', null, PUSH_TEXT),
         h('div', { class: 'row' },
-          h('button', { class: 'btn grow soft', id: 'push-yes', onclick: function () { const r = commit(function () { return C.answerPush(app.doc, true); }); toast(r.applied ? 'Deload repoussé d\'une semaine.' : 'La semaine a déjà commencé : deload gardé.'); } }, 'Une semaine de plus'),
-          h('button', { class: 'btn grow ghost', id: 'push-no', onclick: function () { commit(function () { C.answerPush(app.doc, false); }); } }, 'Deload prévu'))));
+          h('button', { class: 'btn grow soft', id: 'push-yes', onclick: function () { pushAnswer(true); } }, 'Une semaine de plus'),
+          h('button', { class: 'btn grow ghost', id: 'push-no', onclick: function () { pushAnswer(false); } }, 'Deload prévu'))));
     }
-    doc.events.filter(function (e) { return !e.seen; }).slice(-4).reverse().forEach(function (ev) {
-      out.push(h('div', { class: 'card event', id: 'event-' + ev.id },
-        h('div', { class: 'row' }, h('span', { class: 'eyebrow grow' }, 'Automatique'), h('button', { class: 'x', type: 'button', 'aria-label': 'Fermer ce message', id: 'event-close-' + ev.id, onclick: function () { commit(function () { C.seen(app.doc, ev.id); }); } }, '×')),
-        eventBody(ev)));
-    });
 
     // Avant le début du programme
     if (!ov.started) {
@@ -536,28 +549,27 @@
         const main = !ov.doneToday || !!active;
         out.push(h('div', { class: 'card hero', id: 'focus-session' },
           h('p', { class: 'eyebrow' }, label),
-          focus.special === 'meet' ? [h('h3', null, 'Jour de compétition'), h('p', { class: 'note' }, 'Tes essais sont calculés en direct, d\'après le précédent.')] : [planList(focus, true), h('p', { class: 'note' }, 'Environ ' + focus.minutes + ' min, échauffements compris.')],
+          focus.special === 'meet' ? [h('h3', null, 'Jour de compétition'), h('p', { class: 'note' }, 'Tes essais sont calculés en direct, d\'après le précédent.')] : [planList(focus, true), h('p', { class: 'note' }, 'Environ ' + focus.minutes + ' min, échauffements et repos compris.')],
           !focus.today && !active && !focus.late && !ov.doneToday ? h('p', { class: 'note' }, 'Repos aujourd\'hui. Tu peux aussi la faire maintenant.') : null,
-          h('button', { class: 'btn block big' + (main ? '' : ' ghost'), id: 'start-session', onclick: function () { startDay(focus.day); } }, active ? 'Reprendre la séance' : main ? 'Commencer la séance' : 'Faire aussi celle-ci aujourd\'hui'),
+          h('button', { class: 'btn block big' + (main ? '' : ' ghost'), id: 'start-session', onclick: function () { openDay(focus.day); } }, active ? 'Reprendre la séance' : main ? 'Ouvrir la séance' : 'Faire aussi celle-ci aujourd\'hui'),
           focus.late && !active ? h('button', { class: 'btn block quiet', id: 'skip-late', onclick: function () { commit(function () { C.skipSession(app.doc, focus.day); }); toast('Séance passée.'); } }, 'Passer cette séance') : null));
       }
       out.push(h('div', null, h('p', { class: 'eyebrow', style: 'margin-bottom:8px' }, 'Semaine ' + (ov.w + 1) + ' · ' + ov.done + ' / ' + ov.count + ' séances'), weekStrip(ov)));
     }
 
-    // Poids du matin. La pesée s'enregistre sans redessiner la page : le clic qui suit la saisie n'est pas perdu.
-    const sum = C.summary(doc, app.today), wToday = doc.weighIns.filter(function (x) { return x.date === app.today; })[0];
+    // Bilans et messages non lus (en tête de séance, ils tiennent sur une ligne ; ici, en entier)
+    doc.events.filter(function (e) { return !e.seen; }).slice(-4).reverse().forEach(function (ev) {
+      out.push(h('div', { class: 'card event', id: 'event-' + ev.id },
+        h('div', { class: 'row' }, h('span', { class: 'eyebrow grow' }, 'Automatique'), h('button', { class: 'x', type: 'button', 'aria-label': 'Fermer ce message', id: 'event-close-' + ev.id, onclick: function () { commit(function () { C.seen(app.doc, ev.id); }); } }, '×')),
+        eventBody(ev)));
+    });
+
+    // Poids du matin
+    const sum = C.summary(doc, app.today);
     out.push(h('div', { class: 'card', id: 'weigh-card' },
       h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('p', { class: 'eyebrow' }, 'Poids du matin'), h('p', { class: 'small muted', id: 'weigh-line' }, weighLine(sum.weight))),
-        h('input', { id: 'weigh-input', class: 'inp num', style: 'width:104px', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'kg', 'aria-label': 'Poids du matin en kilos', value: wToday ? kg(wToday.kg) : '',
-          onchange: function (e) {
-            const v = parseNum(e.target.value), okv = v != null && v > 20 && v < 400;
-            C.logWeight(app.doc, app.today, okv ? v : null); save();
-            if (!okv) e.target.value = '';
-            const line = document.getElementById('weigh-line');
-            if (line) line.textContent = weighLine(C.summary(app.doc, app.today).weight);
-            toast(okv ? 'Pesée enregistrée.' : 'Pesée du jour effacée.');
-          } })),
+        weighInput(104)),
       sum.weight.notes && sum.weight.notes.length ? h('p', { class: 'small' }, sum.weight.notes.map(nutText).join(' ')) : null));
 
     // e1RM
@@ -586,22 +598,124 @@
   // =====================================================================================================
   // Séance
   // =====================================================================================================
-  let clock = null, wake = null;
+  // ---------- Chrono de repos. Chaque série cochée le lance pour la durée que le moteur prescrit après elle (§9.8).
+  // Ce n'est pas une donnée d'entraînement : il vit sur cet appareil, hors du document ({ w, day, id : la série qui l'a
+  // lancé, from, sec, adj : secondes ajoutées ou retirées, fired : fin signalée }), et survit au rechargement de la page.
+  const REST_KEY = 'coach-pl:v1:rest', REST_STALE = 3 * 3600 * 1000, REST_HIDE = 1800;
+  let rest = null, clock = null, wake = null, audio = null, beeps = null;
+  function restSave() {
+    try { if (rest) localStorage.setItem(REST_KEY, JSON.stringify(rest)); else localStorage.removeItem(REST_KEY); } catch (e) { /* sans stockage, le chrono vit le temps de la page */ }
+  }
+  function restLoad() {
+    try {
+      const r = JSON.parse(localStorage.getItem(REST_KEY) || 'null');
+      rest = r && r.id && r.day && r.from > 0 && r.sec > 0 ? { w: r.w, day: r.day, id: String(r.id), from: +r.from, sec: +r.sec, adj: +r.adj || 0, fired: !!r.fired } : null;
+    } catch (e) { rest = null; }
+  }
+  function restLeft() { return rest ? rest.sec + rest.adj - (Date.now() - rest.from) / 1000 : 0; }
+  function restStop() { if (!rest) return; rest = null; restSave(); arm(); }
+  function restStart(id, sec) {
+    if (!(sec > 0)) { restStop(); return; }
+    rest = { w: app.doc.w, day: app.day, id: id, from: Date.now(), sec: sec, adj: 0, fired: false };
+    restSave(); arm();
+  }
+  // Le chrono ne vaut que pour la séance en cours de la semaine en cours
+  function restCheck() {
+    if (!rest) return;
+    const S = app.doc && app.doc.week.sessions[rest.day], age = Date.now() - rest.from;
+    if (!app.doc || rest.w !== app.doc.w || !S || S.state !== 'active' || age > REST_STALE || age < -60000) restStop();
+  }
+  // Fin du repos : deux bips et une vibration (réglables dans le Profil). Les bips sont programmés sur l'horloge audio dès
+  // que le chrono part : un minuteur de page peut être ralenti quand l'écran s'éteint. La sortie son ne s'ouvre que dans
+  // un geste de l'athlète (la coche).
+  function audioOn() {
+    if (!app.doc || app.doc.profile.sound === false) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audio) audio = new AC();
+      if (audio.state === 'suspended') audio.resume().then(arm, function () {});
+    } catch (e) { audio = null; }
+  }
+  function arm() {
+    if (beeps) { beeps.forEach(function (o) { try { o.stop(); o.disconnect(); } catch (e) { /* déjà arrêté */ } }); beeps = null; }
+    if (!rest || rest.fired || !audio || audio.state !== 'running' || !app.doc || app.doc.profile.sound === false) return;
+    const left = restLeft();
+    if (left <= 0) return;
+    try {
+      const t0 = audio.currentTime + left;
+      beeps = [0, 0.3].map(function (dt) {
+        const o = audio.createOscillator(), g = audio.createGain(), t = t0 + dt;
+        o.type = 'sine'; o.frequency.value = 880;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+        o.connect(g); g.connect(audio.destination);
+        o.start(t); o.stop(t + 0.25);
+        return o;
+      });
+    } catch (e) { beeps = null; }
+  }
+  function buzz(pattern) {
+    try { if (app.doc && app.doc.profile.vibrate !== false && navigator.vibrate) navigator.vibrate(pattern); } catch (e) { /* pas de vibreur */ }
+  }
+  function fmtClock(s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + pad(s % 60); }
+  function paintRest() {
+    if (!rest) return;
+    const left = restLeft(), el = document.getElementById('rest');
+    if (left <= 0 && !rest.fired) {
+      rest.fired = true; restSave();
+      if (left > -5 && document.visibilityState === 'visible') buzz([220, 120, 220]);   // remarqué bien après : plus la peine
+    }
+    if (left < -REST_HIDE) { restStop(); if (el) el.remove(); return; }
+    if (!el) return;
+    const over = left <= 0, total = rest.sec + rest.adj;
+    el.className = 'rest' + (over ? ' over' : '');
+    document.getElementById('rest-lbl').textContent = over ? 'Repos terminé' : 'Repos';
+    document.getElementById('rest-time').textContent = over ? '+' + fmtClock(-left) : fmtClock(Math.ceil(left));
+    document.getElementById('rest-bar').style.width = (over || !(total > 0) ? 100 : Math.max(0, Math.min(100, 100 * (1 - left / total)))) + '%';
+  }
   function stopClock() { if (clock) { clearInterval(clock); clock = null; } }
   function startClock() {
     stopClock();
-    const paint = function () {
-      const el = document.getElementById('rest-timer');
-      if (!el) return;
-      const from = app.tmp.restFrom;
-      if (!from) { el.textContent = 'Repos —'; el.className = 'timer'; return; }
-      const s = Math.max(0, Math.floor((Date.now() - from) / 1000));
-      el.textContent = 'Repos ' + Math.floor(s / 60) + ':' + pad(s % 60);
-      el.className = 'timer run';
-    };
-    paint();
-    clock = setInterval(paint, 1000);
+    if (!rest) return;
+    paintRest();
+    clock = setInterval(function () { if (rest) paintRest(); else stopClock(); }, 250);
   }
+  function restRow() {
+    const shift = function (d) { return function () { if (!rest) return; rest.adj += d; if (restLeft() > 0) rest.fired = false; restSave(); arm(); paintRest(); }; };
+    return h('div', { class: 'rest', id: 'rest', role: 'timer' },
+      h('div', { class: 'rest-track', 'aria-hidden': 'true' }, h('i', { id: 'rest-bar' })),
+      h('div', { class: 'rest-clock' }, h('span', { class: 'eyebrow', id: 'rest-lbl' }, 'Repos'), h('output', { id: 'rest-time' }, fmtClock(Math.ceil(Math.max(0, restLeft()))))),
+      h('button', { type: 'button', id: 'rest-minus', 'aria-label': '15 secondes de repos en moins', onclick: shift(-15) }, '−15'),
+      h('button', { type: 'button', id: 'rest-plus', 'aria-label': '15 secondes de repos en plus', onclick: shift(15) }, '+15'),
+      h('button', { type: 'button', id: 'rest-skip', 'aria-label': 'Arrêter le chrono', onclick: function () { restStop(); render(); } }, '✕'));
+  }
+  // Séries de la séance, par identifiant : le repos prescrit après chacune, et si elle est cochée
+  function rowsOf(v) {
+    const m = {};
+    (v.items || []).forEach(function (V) {
+      const px = 'x' + V.i + '-';
+      (V.warmup || []).forEach(function (w, k) { m[px + 'warm-' + k] = { rest: w.rest, done: !!V.warmDone[k] }; });
+      if (V.top) m[px + 'top'] = { rest: V.top.rest, done: V.top.state === 'done' };
+      if (V.bo) V.bo.rows.forEach(function (r) { m[px + 'bo-' + r.k] = { rest: r.rest, done: r.state === 'done' }; });
+      V.groups.forEach(function (g) { g.rows.forEach(function (r) { m[px + 'set-' + g.li + '-' + r.k] = { rest: r.rest, done: r.state === 'done' }; }); });
+      if (V.opener) m[px + 'opener'] = { rest: V.opener.rest, done: V.opener.state === 'done' };
+      if (V.mock) m[px + 'mock'] = { rest: V.mock.rest, done: V.mock.done.length > 0 };
+    });
+    (v.acc || []).forEach(function (a) { a.rows.forEach(function (r) { m['acc-' + a.accId + '-s' + r.k] = { rest: r.rest, done: r.state === 'done' }; }); });
+    return m;
+  }
+  // À chaque affichage de la séance : la série qui vient d'être cochée lance le chrono ; sinon le chrono en cours suit sa
+  // série (annulée : il s'arrête ; notée plus dure : le repos s'allonge sans repartir de zéro)
+  function syncRest(v, S) {
+    const rows = rowsOf(v), t = app.tmp.tick;
+    app.tmp.tick = null;
+    if (t) { const r = rows[t]; if (r && r.done && S.state === 'active') restStart(t, r.rest); return; }
+    if (!rest || rest.day !== v.day || rest.w !== v.w) return;
+    const r = rows[rest.id];
+    if (!r || !r.done || !(r.rest > 0)) { restStop(); return; }
+    if (r.rest !== rest.sec) { rest.sec = r.rest; if (restLeft() > 0) rest.fired = false; restSave(); arm(); }
+  }
+
   // Écran allumé pendant la séance. Là où ce n'est pas permis (dans un artefact), on ne le demande pas, ou une seule fois.
   let wakeAsked = false, wakeOff = false;
   function keepAwake(on) {
@@ -616,13 +730,75 @@
       if (!on && wake) { wake.release().catch(function () {}); wake = null; }
     } catch (e) { /* écran allumé : confort seulement */ }
   }
-  // Une saisie de séance. L'exercice touché reste ouvert ; les autres reprennent leur état automatique
-  // (le premier exercice non terminé est ouvert, les exercices terminés sont repliés).
-  function act(a, rest) {
-    if (a.key) { Object.keys(app.open).forEach(function (k) { if (k !== a.key) delete app.open[k]; }); app.open[a.key] = true; }
-    if (rest) app.tmp.restFrom = Date.now();
-    commit(function () { C.input(app.doc, app.day, a); });
+
+  // ---------- Saisies
+  // Il n'y a pas de bouton « Commencer » : la première saisie commence la séance (C.act). Avant elle, ce qui change le
+  // contenu de la séance doit être tranché (question du deload, séances en retard), et une seule séance est en cours.
+  const PUSH_TEXT = 'Aucun signal de fatigue sur le bloc. Tu peux refaire la semaine la plus dure une fois de plus avant ton deload, ou prendre le deload prévu.';
+  function pushAnswer(yes, after) {
+    const r = commit(function () { return C.answerPush(app.doc, yes); });
+    if (yes) toast(r.applied ? 'Deload repoussé d\'une semaine.' : 'La semaine a déjà commencé : deload gardé.');
+    else if (after) after();
   }
+  function pushSheet(after) {
+    openSheet(function () {
+      return [h('h2', null, 'Tout est au vert'), h('p', { class: 'note' }, PUSH_TEXT),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn block soft', id: 'push-yes', onclick: function () { closeSheet(); pushAnswer(true); } }, 'Une semaine de plus'),
+          h('button', { class: 'btn block ghost', id: 'push-no', onclick: function () { closeSheet(); pushAnswer(false, after); } }, 'Deload prévu'))];
+    });
+  }
+  function dayList(days) {
+    const names = days.map(function (d) { return C.DAY_LONG[d].toLowerCase(); });
+    return names.length > 1 ? names.slice(0, -1).join(', ') + ' et ' + names[names.length - 1] : names[0];
+  }
+  // Séances prévues plus tôt dans la semaine et pas encore faites : les rattraper dans l'ordre, ou les passer (le mouvement
+  // Lourd d'une séance passée est alors reporté par le moteur sur une séance qui reste, peut-être celle-ci).
+  function lateSheet(day, late) {
+    const list = dayList(late), first = C.DAY_LONG[late[0]].toLowerCase(), target = C.DAY_LONG[day].toLowerCase(), many = late.length > 1;
+    openSheet(function () {
+      return [h('h2', null, many ? 'Séances pas encore faites' : 'Séance de ' + first + ' pas faite'),
+        h('p', { class: 'note' }, (many ? 'Celles de ' + list + '. Tu peux les rattraper dans l\'ordre' : 'Tu peux la faire maintenant') + ', ou passer directement à celle de ' + target +
+          ' : dans ce cas le mouvement Lourd d\'une séance passée est reporté sur une séance qui reste quand c\'est possible, et le reste est abandonné.'),
+        h('div', { class: 'actions' },
+          h('button', { class: 'btn block', id: 'late-do', onclick: function () { openDay(late[0]); } }, 'Faire la séance de ' + first),
+          h('button', { class: 'btn block ghost', id: 'late-skip', onclick: function () { closeSheet(); commit(function () { late.forEach(function (d) { C.skipSession(app.doc, d); }); }); toast((many ? 'Séances passées' : 'Séance passée') + ' : celle de ' + target + ' est à jour.'); } }, 'Passer ' + list + ', faire ' + target),
+          h('button', { class: 'btn block quiet', id: 'late-cancel', onclick: closeSheet }, 'Annuler'))];
+    });
+  }
+  function ready(retry) {
+    const doc = app.doc, S = doc.week.sessions[app.day];
+    if (S && S.state === 'active') return true;
+    if (doc.pending && doc.pending.push) { pushSheet(retry); return false; }
+    const late = C.before(doc, app.day);
+    if (late.length) { lateSheet(app.day, late); return false; }
+    const other = activeDay();
+    if (other && other !== app.day) {
+      confirmSheet({ title: 'Séance de ' + C.DAY_LONG[other].toLowerCase() + ' en cours', text: 'Elle sera terminée avec ce qui est déjà coché, puis celle-ci commence.', yesLabel: 'Terminer l\'autre séance', noLabel: 'Annuler',
+        yes: function () { C.finishSession(app.doc, other, Date.now()); restStop(); save(); retry(); } });
+      return false;
+    }
+    return true;
+  }
+  // Deux touchers coup sur coup au même endroit ne cochent pas deux séries, et ne décochent pas celle qu'on vient de cocher
+  let lastTick = -1e9;
+  function bounced(peek) {
+    const t = performance.now(), b = t - lastTick < UI.bounce;
+    if (!b && !peek) lastTick = t;
+    return b;
+  }
+  // Une saisie de séance. o.tick : identifiant de la série cochée (elle lance le chrono de repos). o.dock : geste fait
+  // depuis la barre du bas (les exercices reprennent leur état automatique : celui de la prochaine série est ouvert) ;
+  // sinon l'exercice touché reste ouvert.
+  function act(a, o) {
+    o = o || {};
+    if (!ready(function () { act(a, o); })) return;
+    if (o.tick) { audioOn(); buzz(12); app.tmp.tick = o.tick; app.tmp.focus = a.t === 'acc' ? 'acc:' + a.accId : a.key ? 'x:' + a.key : null; }
+    if (o.dock) app.open = {};
+    else if (a.key) { Object.keys(app.open).forEach(function (k) { if (k !== a.key) delete app.open[k]; }); app.open[a.key] = true; }
+    commit(function () { C.act(app.doc, app.day, a, app.today, Date.now()); });
+  }
+  function tickAct(a, id, dock) { if (!bounced()) act(a, { tick: id, dock: !!dock }); }
   const ZONE_TEXT = {
     red: 'Journée rouge : RPE −0,5 et 7 au plus, séries au minimum, une série de renforcement en moins.',
     orange: 'Journée orange : RPE −0,5 et une série de moins par mouvement principal.',
@@ -631,10 +807,6 @@
   };
   const RULE_TEXT = { 2: 'Top set plus dur que prévu : une back-off de moins.', 3: 'Top set à la limite : une seule back-off, à −10 %.', 4: 'Top set plus facile : back-offs recalculées plus lourdes.', 5: 'Top set raté : la back-off est facultative.' };
   const PASS_TEXT = { opener_hard: 'Ouverture déjà dure : on s\'arrête là pour ce lift.', second_hard: '2e essai au-dessus de RPE 8 : pas de 3e essai.', missed: 'Essai raté : on s\'arrête là pour ce lift.', too_close: 'L\'essai suivant serait trop proche du précédent.', no_rpe: 'Sans RPE, pas d\'essai de plus.', done: 'Les trois essais sont faits.' };
-  function hasWork(S) {
-    return Object.keys(S.items || {}).some(function (k) { const x = S.items[k]; return (x.top && x.top.status) || (x.bo && x.bo.length) || x.opener || (x.mock && x.mock.length) || (x.sets && Object.keys(x.sets).some(function (li) { return (x.sets[li] || []).length; })); }) ||
-      Object.keys(S.acc || {}).some(function (k) { return S.acc[k].res; });
-  }
   function itemDone(V, S) {
     if (V.stopped) return true;
     if (V.top && V.top.state === 'todo') return false;
@@ -648,6 +820,26 @@
     openSheet(function () {
       return [h('h2', null, title), h('div', { class: 'actions' }, opts.map(function (o) { return h('button', { class: 'btn block ghost', id: 'more-' + o[0], onclick: function () { closeSheet(); fn(o[0]); } }, o[1]); }),
         h('button', { class: 'btn block quiet', id: 'more-cancel', onclick: closeSheet }, 'Annuler'))];
+    });
+  }
+  // Autres réponses qu'une coche, depuis la ligne de la série ou depuis la barre du bas
+  function topMore(V, id) {
+    setMoreSheet(V.top.line.kind === 'single' ? 'Ce single était…' : 'Ce top set était…', [['easier', 'Plus facile que prévu'], ['harder', 'Plus dur que prévu'], ['failed', 'Raté']],
+      function (x) { app.tmp.loadEdit = null; app.tmp.reveal = 'x' + V.i + '-topset'; act({ t: 'top', key: V.key, status: x, gap: null, repsDone: null }, { tick: id }); });
+  }
+  function boMore(key, k, id, dock) {
+    setMoreSheet('Cette back-off…', [['easier', 'Plus facile que prévu'], ['harder', 'Plus dure (1 RPE au-dessus)'], ['limit', 'À la limite (2 RPE au-dessus)'], ['failed', 'Ratée'], ['skip', 'Pas faite']],
+      function (x) { if (dock) app.tmp.reveal = true; act({ t: 'bo', key: key, k: k, s: x }, { tick: x === 'skip' ? null : id, dock: dock }); });
+  }
+  function lineMore(key, li, k, id, dock) {
+    setMoreSheet('Cette série…', [['failed', 'Ratée'], ['skip', 'Pas faite']],
+      function (x) { if (dock) app.tmp.reveal = true; act({ t: 'set', key: key, li: li, k: k, s: x }, { tick: x === 'failed' ? id : null, dock: dock }); });
+  }
+  function accMore(a, dock) {
+    setMoreSheet(a.name, [['reps', 'Autres reps que prévu'], ['skip', 'Pas fait aujourd\'hui']], function (x) {
+      if (x === 'reps') { app.tmp.accDetail = a.accId; app.tmp.reveal = 'acc-' + a.accId; render(); return; }
+      if (dock) app.tmp.reveal = true;
+      act({ t: 'acc', accId: a.accId, res: 'skip' }, { dock: dock });
     });
   }
   function painSheet(V) {
@@ -666,25 +858,27 @@
     };
     draw();
   }
-  // Une série à valider : o = { id, label, sub, state, mark, onOk, onMore, onUndo }
+
+  // ---------- Exercices
+  // Une série à cocher : o = { id, label, sub, state, mark, bad, onOk, onMore, onUndo }. La coche vaut « faite, au RPE prévu ».
   function setRow(o) {
     const kids = [h('div', { class: 'lbl' }, o.label, o.sub ? h('small', null, o.sub) : null)];
     if (o.state === 'todo') {
-      kids.push(h('button', { class: 'ok', type: 'button', id: o.id + '-ok', onclick: o.onOk }, '✓ Fait'));
       if (o.onMore) kids.push(h('button', { class: 'more', type: 'button', id: o.id + '-more', 'aria-label': 'Autre réponse', onclick: o.onMore }, '···'));
+      kids.push(h('button', { class: 'ok', type: 'button', id: o.id + '-ok', 'aria-label': 'Série faite', onclick: o.onOk }, '✓'));
     } else if (o.state === 'done' || o.state === 'skipped') {
-      kids.push(h('span', { class: 'mark' }, o.mark || (o.state === 'done' ? '✓' : 'pas faite')));
-      if (o.onUndo) kids.push(h('button', { class: 'undo', type: 'button', id: o.id + '-undo', onclick: o.onUndo }, 'annuler'));
-    } else kids.push(h('span', { class: 'mark muted' }, o.state === 'locked' ? 'après le top set' : 'arrêtée'));
+      if (o.onUndo) kids.push(h('button', { class: 'undo', type: 'button', id: o.id + '-undo', onclick: function () { if (!bounced(true)) o.onUndo(); } }, 'annuler'));
+      kids.push(h('span', { class: 'mark' + (o.bad ? ' bad' : '') }, o.mark || (o.state === 'done' ? '✓' : 'pas faite')));
+    } else kids.push(h('span', { class: 'mark' }, o.state === 'locked' ? 'après le top set' : 'arrêtée'));
     return h('div', { class: 'set ' + o.state, id: o.id }, kids);
   }
   const BO_MARK = { ok: '✓', easier: '✓ facile', harder: '✓ dure', limit: '✓ à la limite', failed: 'ratée', skip: 'pas faite' };
-  // Le top set : la charge, les disques, et la validation en un geste (aucune réponse présélectionnée)
+  // Le top set : la charge, les disques, et la validation. Une coche s'il était au RPE prévu ; sinon l'écart, en un geste aussi.
   function topBlock(V) {
     const T = V.top, line = T.line, inp = T.inp, key = V.key, px = 'x' + V.i + '-', lift = LIFT[V.lift].toLowerCase();
     const setTop = function (patch) {
       const cur = inp || {};
-      act(Object.assign({ t: 'top', key: key, status: cur.status, gap: cur.gap, repsDone: cur.repsDone, technique: cur.technique, sticking: cur.sticking }, patch), !inp);
+      act(Object.assign({ t: 'top', key: key, status: cur.status, gap: cur.gap, repsDone: cur.repsDone, technique: cur.technique, sticking: cur.sticking }, patch), { tick: inp ? null : px + 'top' });
     };
     const out = [h('div', { class: 'presc' }, h('div', { class: 'big-num' }, kg(line.load), h('small', null, 'kg')),
       h('div', { class: 'what' }, h('b', null, '1 × ' + line.reps + (line.reps > 1 ? ' reps' : ' rep')), ' · RPE ' + rp(line.rpe), T.control ? ' · single de contrôle' : T.kind === 'calib' ? ' · calibration' : '')),
@@ -700,11 +894,18 @@
             h('button', { class: 'link', type: 'button', id: px + 'load-reset', onclick: function () { app.tmp.loadEdit = null; act({ t: 'load', key: key, load: null }); } }, 'revenir à la charge prévue'))
         : h('button', { class: 'link', type: 'button', id: px + 'load-edit', onclick: function () { app.tmp.loadEdit = key; render(); } }, 'Changer la charge'));
     }
-    const sub = { as_planned: 'RPE ' + rp(line.rpe), easier: 'il en restait plus', harder: 'il en restait moins', failed: 'reps manquées' };
-    out.push(h('div', { class: 'valid', role: 'group', 'aria-label': 'Comment était le top set ?' }, [['as_planned', 'Comme prévu'], ['easier', 'Plus facile'], ['harder', 'Plus dur'], ['failed', 'Raté']].map(function (b) {
-      return h('button', { type: 'button', class: 'v-' + b[0], id: px + 'top-' + b[0], 'aria-pressed': String(!!inp && inp.status === b[0]),
-        onclick: function () { if (inp && inp.status === b[0]) return; app.tmp.loadEdit = null; setTop({ status: b[0], gap: null, repsDone: null }); } }, b[1], h('small', null, sub[b[0]]));
-    })));
+    const pick = function (st) {
+      return function () {
+        if (inp ? inp.status === st : bounced()) return;
+        app.tmp.loadEdit = null; setTop({ status: st, gap: null, repsDone: null });
+      };
+    };
+    const pressed = function (st) { return String(!!inp && inp.status === st); };
+    out.push(h('div', { class: 'valid' + (inp ? ' answered' : ''), role: 'group', 'aria-label': 'Comment était le top set ?' },
+      h('button', { type: 'button', class: 'v-as_planned', id: px + 'top-as_planned', 'aria-pressed': pressed('as_planned'), onclick: pick('as_planned') }, '✓ Fait', h('small', null, 'à RPE ' + rp(line.rpe) + ', comme prévu')),
+      [['easier', 'Plus facile', 'plus de marge'], ['harder', 'Plus dur', 'moins de marge'], ['failed', 'Raté', 'reps manquées']].map(function (b) {
+        return h('button', { type: 'button', class: 'v-' + b[0], id: px + 'top-' + b[0], 'aria-pressed': pressed(b[0]), onclick: pick(b[0]) }, b[1], h('small', null, b[2]));
+      })));
     if (!inp) return h('div', { class: 'topset', id: px + 'topset' }, out);
     if (inp.status === 'easier') out.push(h('div', null, h('p', { class: 'ask' }, 'De combien ? (facultatif)'),
       h('div', { class: 'chips' }, [[1, '1 rep de plus possible'], [2, '2 reps'], [3, '3 ou plus']].map(function (g) { return chip(g[1], inp.gap === g[0], function () { setTop({ gap: inp.gap === g[0] ? null : g[0] }); }, px + 'gap-' + g[0]); }))));
@@ -724,7 +925,7 @@
       ? 'e1RM ' + lift + ' confirmé : ' + nf(T.after, 1) + ' kg.'
       : ['e1RM ' + lift + ' : ', h('b', null, nf(T.before, 1) + ' → ' + nf(T.after, 1) + ' kg'), ' (', h('span', { class: 'delta ' + (d > 0 ? 'up' : 'down') }, signed(d, 1)), ')', T.outlier ? ' · écart inhabituel, pris en compte prudemment' : '']));
     if (T.repeatedFail) out.push(h('p', { class: 'small' }, 'Deuxième échec en deux semaines sur ce créneau : le coach le note comme un signal technique.'));
-    out.push(h('button', { class: 'link', type: 'button', id: px + 'top-undo', onclick: function () { act({ t: 'top', key: key, status: null }); } }, 'Annuler la validation'));
+    out.push(h('button', { class: 'link', type: 'button', id: px + 'top-undo', onclick: function () { if (!bounced(true)) act({ t: 'top', key: key, status: null }); } }, 'Annuler la validation'));
     return h('div', { class: 'topset', id: px + 'topset' }, out);
   }
   function boBlock(V) {
@@ -737,9 +938,10 @@
         chip('Une série à ' + kg(line.load) + ' kg', B.choice === 'one', function () { act({ t: 'bochoice', key: key, choice: 'one' }); }, px + 'bo-one')));
     }
     out.push(h('div', { class: 'sets' }, B.rows.map(function (r) {
-      return setRow({ id: px + 'bo-' + r.k, state: B.locked && r.state === 'todo' ? 'locked' : r.state, label: h('b', null, line.reps + ' reps · ' + kg(r.load) + ' kg'), sub: 'Série ' + (r.k + 1) + ' sur ' + B.rows.length + ' · RPE ' + rp(line.rpe),
-        mark: BO_MARK[r.s], onOk: function () { act({ t: 'bo', key: key, k: r.k, s: 'ok' }, true); },
-        onMore: function () { setMoreSheet('Cette back-off…', [['easier', 'Plus facile que prévu'], ['harder', 'Plus dure (1 RPE au-dessus)'], ['limit', 'À la limite (2 RPE au-dessus)'], ['failed', 'Ratée'], ['skip', 'Pas faite']], function (s) { act({ t: 'bo', key: key, k: r.k, s: s }, s !== 'skip'); }); },
+      const id = px + 'bo-' + r.k;
+      return setRow({ id: id, state: B.locked && r.state === 'todo' ? 'locked' : r.state, label: h('b', null, line.reps + ' reps · ' + kg(r.load) + ' kg'), sub: 'Série ' + (r.k + 1) + ' sur ' + B.rows.length + ' · RPE ' + rp(line.rpe),
+        mark: BO_MARK[r.s], bad: r.s === 'failed', onOk: function () { tickAct({ t: 'bo', key: key, k: r.k, s: 'ok' }, id); },
+        onMore: function () { boMore(key, r.k, id, false); },
         onUndo: function () { act({ t: 'bo', key: key, k: r.k, s: null }); } });
     })));
     if (B.stop && B.stop.reason === 'rpe') out.push(h('div', { class: 'banner warn', id: px + 'bo-stopped' }, h('p', null, h('b', null, 'On arrête les back-offs ici. '), 'Cette série était bien au-dessus du RPE prévu : en ajouter coûterait plus qu\'elles ne rapportent.'),
@@ -752,11 +954,12 @@
     const title = l.kind === 'deload' ? 'Deload' : l.kind === 'backoff' || l.kind === 'pct' ? 'Séries légères' : 'Séries';
     if (V.top || V.opener || V.groups.length > 1) out.push(h('p', { class: 'sub-h' }, title));
     out.push(h('div', { class: 'sets' }, g.rows.map(function (r) {
-      return setRow({ id: px + 'set-' + g.li + '-' + r.k, state: r.state,
+      const id = px + 'set-' + g.li + '-' + r.k;
+      return setRow({ id: id, state: r.state,
         label: h('b', null, l.reps + (l.reps > 1 ? ' reps' : ' rep') + ' · ' + kg(l.load) + ' kg'), sub: 'Série ' + (r.k + 1) + ' sur ' + g.rows.length + (l.rpe != null ? ' · RPE ' + rp(l.rpe) : l.pctLabel ? ' · ' + l.pctLabel : ''),
-        mark: r.s === 'failed' ? 'ratée' : r.s === 'skip' ? 'pas faite' : '✓',
-        onOk: function () { act({ t: 'set', key: key, li: g.li, k: r.k, s: 'ok' }, true); },
-        onMore: function () { setMoreSheet('Cette série…', [['failed', 'Ratée'], ['skip', 'Pas faite']], function (s) { act({ t: 'set', key: key, li: g.li, k: r.k, s: s }, s === 'failed'); }); },
+        mark: r.s === 'failed' ? 'ratée' : r.s === 'skip' ? 'pas faite' : '✓', bad: r.s === 'failed',
+        onOk: function () { tickAct({ t: 'set', key: key, li: g.li, k: r.k, s: 'ok' }, id); },
+        onMore: function () { lineMore(key, g.li, r.k, id, false); },
         onUndo: function () { act({ t: 'set', key: key, li: g.li, k: r.k, s: null }); } });
     })));
     if (g.canFeel && g.done > 0 && !V.stopped) {
@@ -813,11 +1016,13 @@
         V.stopped === 'athlete' ? h('button', { class: 'btn sm ghost', id: px + 'unstop', onclick: function () { act({ t: 'stop', key: key, on: false }); } }, 'Reprendre l\'exercice') : null,
         V.stopped === 'pain' ? h('button', { class: 'btn sm ghost', id: px + 'unpain', onclick: function () { act({ t: 'pain', zone: painRec.zone, key: key, score: null }); } }, 'Annuler la douleur') : null));
     } else if (painRec) body.push(h('p', { class: 'small' }, 'Douleur notée : ' + painRec.score + '/10 (' + (C.ZONES[painRec.zone] || '').toLowerCase() + ').'));
-    // Échauffement et série témoin
+    // Échauffement (chaque palier se coche, et lance son repos) et série témoin
     if (V.warmup && V.warmup.length && !V.stopped) {
       body.push(h('p', { class: 'sub-h' }, 'Échauffement'),
         h('div', { class: 'warm' }, V.warmup.map(function (w, k) {
-          return h('button', { type: 'button', id: px + 'warm-' + k, class: w.witness ? 'wit' : '', 'aria-pressed': String(!!V.warmDone[k]), onclick: function () { act({ t: 'warm', key: key, k: k, on: !V.warmDone[k] }); } },
+          const id = px + 'warm-' + k, on = !!V.warmDone[k];
+          return h('button', { type: 'button', id: id, class: w.witness ? 'wit' : '', 'aria-pressed': String(on),
+            onclick: function () { if (!on) tickAct({ t: 'warm', key: key, k: k, on: true }, id); else if (!bounced(true)) act({ t: 'warm', key: key, k: k, on: false }); } },
             (w.bar ? 'barre' : kg(w.load)) + ' × ' + w.reps + (w.repsTo ? '–' + w.repsTo : '') + (w.witness ? ' · témoin' : ''));
         })));
       const wit = V.warmup.filter(function (w) { return w.witness; })[0];
@@ -830,13 +1035,13 @@
     if (V.top) { if (V.warmup && V.warmup.length && !V.stopped) body.push(h('p', { class: 'sub-h' }, V.top.line.kind === 'single' ? 'Single' : 'Top set')); body.push(topBlock(V)); }
     if (V.bo) body.push(boBlock(V));
     if (V.opener) {
-      const O = V.opener, oin = O.inp, made = !!oin && oin.made !== false;
-      body.push(h('div', { class: 'topset', id: px + 'opener' },
+      const O = V.opener, oin = O.inp, made = !!oin && oin.made !== false, oid = px + 'opener';
+      body.push(h('div', { class: 'topset', id: oid },
         h('div', { class: 'presc' }, h('div', { class: 'big-num' }, kg(O.line.load), h('small', null, 'kg')), h('div', { class: 'what' }, h('b', null, 'Ouverture · 1 rep'), ' · comme en compétition')),
         barView(O.line.load),
         V.stopped ? h('p', { class: 'note' }, 'Non fait.') : h('div', { class: 'row' },
-          h('button', { class: 'btn grow' + (oin && !made ? ' ghost' : ''), id: px + 'opener-made', 'aria-pressed': String(made), onclick: function () { act({ t: 'opener', key: key, made: true, rpe: made ? oin.rpe : null }, !oin); } }, made ? '✓ Réussie' : 'Réussie'),
-          h('button', { class: 'btn grow ghost', id: px + 'opener-missed', 'aria-pressed': String(!!oin && !made), onclick: function () { act({ t: 'opener', key: key, made: false, rpe: 10 }, !oin); } }, oin && !made ? '✗ Ratée' : 'Ratée')),
+          h('button', { class: 'btn grow' + (oin && !made ? ' ghost' : ''), id: px + 'opener-made', 'aria-pressed': String(made), onclick: function () { act({ t: 'opener', key: key, made: true, rpe: made ? oin.rpe : null }, { tick: oin ? null : oid }); } }, made ? '✓ Réussie' : 'Réussie'),
+          h('button', { class: 'btn grow ghost', id: px + 'opener-missed', 'aria-pressed': String(!!oin && !made), onclick: function () { act({ t: 'opener', key: key, made: false, rpe: 10 }, { tick: oin ? null : oid }); } }, oin && !made ? '✗ Ratée' : 'Ratée')),
         made && !V.stopped ? [h('p', { class: 'ask' }, 'À quel RPE ?'), rpeChips(px + 'opener-rpe', oin.rpe, function (r) { act({ t: 'opener', key: key, made: true, rpe: r }); }, [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5])] : null,
         O.check && (!made || oin.rpe != null) ? h('p', { class: 'result' }, O.check.changed ? ['Ouverture abaissée à ', h('b', null, kg(O.check.opener) + ' kg'), O.check.reason === 'missed' ? ' (ratée aujourd\'hui).' : O.check.reason === 'hard' ? ' (trop dure aujourd\'hui : −5 %).' : ' (un peu trop dure : −2,5 kg).'] : ['Ouverture confirmée : ', h('b', null, kg(O.check.opener) + ' kg'), '.']) : null,
         oin && !V.stopped ? h('button', { class: 'link', type: 'button', id: px + 'opener-undo', onclick: function () { act({ t: 'opener', key: key, made: null, rpe: null }); } }, 'Annuler la validation') : null));
@@ -844,7 +1049,7 @@
     if (V.mock && !V.stopped) {
       const M = V.mock, sIt = S.items[key] || {};
       body.push(attemptsBlock({ id: 'mock-' + V.i, planned: M.planned, done: M.done, next: M.next, pass: M.pass, end: !!sIt.mockEnd,
-        onAdd: function (a) { act({ t: 'mock', key: key, attempts: M.done.concat([a]) }, true); },
+        onAdd: function (a) { act({ t: 'mock', key: key, attempts: M.done.concat([a]) }, { tick: px + 'mock' }); },
         onUndo: function () { act({ t: 'mock', key: key, attempts: M.done.slice(0, -1) }); },
         onEnd: function () { act({ t: 'mock', key: key, attempts: M.done, end: true }); } }));
       if (sIt.mockEnd && M.next) body.push(h('p', { class: 'small' }, 'Lift arrêté ici.'));
@@ -858,54 +1063,167 @@
   }
   const ACC_CHANGE = { reps_up: 'Prochaine fois : une rep de plus par série.', load_up: 'Toutes les séries en haut de plage : charge en hausse la prochaine fois.', load_down: 'Sous la plage : charge un peu plus légère la prochaine fois.',
     range_up: 'Bravo : le haut de plage monte d\'une rep.', level_up: 'Niveau suivant débloqué pour les tractions.', level_down: 'Retour au niveau précédent pour les tractions.', below_range: 'Sous la plage : on remonte d\'une rep par séance.', assist: 'Sous la plage : aide-toi d\'un élastique.', max: 'Au maximum prévu : on garde.' };
+  // Renforcement : une pastille par série, aux reps visées. Toutes cochées, l'exercice progresse (double progression).
   function accCard(v) {
     if (!v.acc || !v.acc.length) return null;
     const rows = v.acc.map(function (a) {
       const inp = a.inp || {}, id = 'acc-' + a.accId;
       const range = a.reps[0] === a.reps[1] ? String(a.reps[0]) : a.reps[0] + '–' + a.reps[1];
       const kids = [h('div', { class: 'row' },
-        h('div', { class: 'grow' }, h('h3', null, a.name), h('p', { class: 'small muted' }, a.sets + ' × ' + range + ' reps · ' + a.rir + ' rep' + (a.rir > 1 ? 's' : '') + ' en réserve' + (a.frozen || a.reps[0] === a.reps[1] ? '' : ' · vise ' + a.target) + (a.pain ? ' · adapté (douleur)' : ''))),
+        h('div', { class: 'grow' }, h('h3', null, a.name), h('p', { class: 'small muted' }, a.sets + ' × ' + range + ' reps · ' + reserve(a.rir) + (a.frozen || a.reps[0] === a.reps[1] ? '' : ' · vise ' + a.target) + (a.pain ? ' · adapté (douleur)' : ''))),
         a.noLoad ? null : h('label', { class: 'row', style: 'gap:6px' },
-          // La charge s'enregistre sans redessiner la page : le clic qui suit la saisie n'est pas perdu
-          h('input', { id: id + '-load', class: 'inp num', style: 'width:84px;min-height:44px', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '—', 'aria-label': 'Charge pour ' + a.name, disabled: a.state !== 'todo', value: a.load == null ? '' : kg(a.load),
+          // La charge s'enregistre sans redessiner la page (le clic qui suit la saisie n'est pas perdu), et sans commencer la séance
+          h('input', { id: id + '-load', class: 'inp num', style: 'width:84px;min-height:44px', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '—', 'aria-label': 'Charge pour ' + a.name, disabled: a.state === 'stopped' || a.state === 'skipped', value: a.load == null ? '' : kg(a.load),
             onchange: function (e) { C.input(app.doc, app.day, { t: 'acc', accId: a.accId, load: parseNum(e.target.value) }); save(); } }),
           h('span', { class: 'small muted' }, a.unit || 'kg')))];
-      if (a.state === 'todo') {
-        if (app.tmp.accDetail === a.accId) {
-          const reps = (inp.reps && inp.reps.length === a.sets ? inp.reps : Array.apply(null, Array(a.sets)).map(function () { return a.target; })).slice();
-          kids.push(h('div', { class: 'row wrap' }, reps.map(function (r, k) {
-            return h('div', { class: 'stepper' },
-              h('button', { type: 'button', id: id + '-r' + k + '-minus', 'aria-label': 'Série ' + (k + 1) + ' : une rep de moins', onclick: function () { reps[k] = Math.max(0, r - 1); act({ t: 'acc', accId: a.accId, reps: reps }); } }, '−'),
-              h('output', null, r + ' reps'),
-              h('button', { type: 'button', id: id + '-r' + k + '-plus', 'aria-label': 'Série ' + (k + 1) + ' : une rep de plus', onclick: function () { reps[k] = r + 1; act({ t: 'acc', accId: a.accId, reps: reps }); } }, '+'));
-          })), h('div', { class: 'row' },
-            h('button', { class: 'btn sm grow', id: id + '-detail-ok', onclick: function () { app.tmp.accDetail = null; act({ t: 'acc', accId: a.accId, res: 'reps', reps: reps }, true); } }, 'Valider ces reps'),
-            h('button', { class: 'btn sm ghost', id: id + '-detail-cancel', onclick: function () { app.tmp.accDetail = null; render(); } }, 'Annuler')));
-        } else kids.push(h('div', { class: 'row' },
-          h('button', { class: 'btn sm grow', id: id + '-ok', onclick: function () { act({ t: 'acc', accId: a.accId, res: 'done' }, true); } }, '✓ Fait'),
-          h('button', { class: 'btn sm ghost', id: id + '-detail', onclick: function () { app.tmp.accDetail = a.accId; render(); } }, 'Autres reps'),
-          h('button', { class: 'btn sm ghost', id: id + '-skip', 'aria-label': a.name + ' : pas fait', onclick: function () { act({ t: 'acc', accId: a.accId, res: 'skip' }); } }, '✗')));
-      } else {
+      if (a.state === 'stopped') kids.push(h('p', { class: 'small' }, 'Coupé, faute de temps.'));
+      else if (inp.res === 'reps' || inp.res === 'skip') {
         kids.push(h('div', { class: 'row' },
-          h('p', { class: 'small grow' }, a.state === 'done' ? h('b', null, '✓ Fait' + (inp.res === 'reps' && inp.reps ? ' : ' + inp.reps.join(', ') + ' reps' : '') + '. ') : a.state === 'skipped' ? 'Pas fait. ' : 'Coupé, faute de temps. ', a.state === 'done' && a.change && ACC_CHANGE[a.change] ? ACC_CHANGE[a.change] : ''),
-          a.state === 'done' || a.state === 'skipped' ? h('button', { class: 'link', type: 'button', id: id + '-undo', onclick: function () { act({ t: 'acc', accId: a.accId, res: null }); } }, 'annuler') : null));
+          h('p', { class: 'small grow' }, inp.res === 'skip' ? 'Pas fait. ' : [h('b', null, '✓ Fait' + (inp.reps ? ' : ' + inp.reps.join(', ') + ' reps' : '') + '. '), a.change && ACC_CHANGE[a.change] ? ACC_CHANGE[a.change] : '']),
+          h('button', { class: 'link', type: 'button', id: id + '-undo', onclick: function () { act({ t: 'acc', accId: a.accId, res: null }); } }, 'annuler')));
+      } else if (app.tmp.accDetail === a.accId) {
+        const reps = (inp.reps && inp.reps.length === a.sets ? inp.reps : Array.apply(null, Array(a.sets)).map(function () { return a.target; })).slice();
+        kids.push(h('div', { class: 'row wrap' }, reps.map(function (r, k) {
+          return h('div', { class: 'stepper' },
+            h('button', { type: 'button', id: id + '-r' + k + '-minus', 'aria-label': 'Série ' + (k + 1) + ' : une rep de moins', onclick: function () { reps[k] = Math.max(0, r - 1); act({ t: 'acc', accId: a.accId, reps: reps }); } }, '−'),
+            h('output', null, r + ' reps'),
+            h('button', { type: 'button', id: id + '-r' + k + '-plus', 'aria-label': 'Série ' + (k + 1) + ' : une rep de plus', onclick: function () { reps[k] = r + 1; act({ t: 'acc', accId: a.accId, reps: reps }); } }, '+'));
+        })), h('div', { class: 'row' },
+          h('button', { class: 'btn sm grow', id: id + '-detail-ok', onclick: function () { app.tmp.accDetail = null; tickAct({ t: 'acc', accId: a.accId, res: 'reps', reps: reps }, id + '-s' + (a.sets - 1)); } }, 'Valider ces reps'),
+          h('button', { class: 'btn sm ghost', id: id + '-detail-cancel', onclick: function () { app.tmp.accDetail = null; render(); } }, 'Annuler')));
+      } else {
+        kids.push(h('div', { class: 'acc-sets', role: 'group', 'aria-label': 'Séries de ' + a.name }, a.rows.map(function (r) {
+          const on = r.state === 'done', sid = id + '-s' + r.k;
+          return h('button', { class: 'n', type: 'button', id: sid, 'aria-pressed': String(on), 'aria-label': 'Série ' + (r.k + 1) + (on ? ' : faite' : ''),
+            onclick: function () {
+              if (!on) tickAct({ t: 'acc', accId: a.accId, sets: r.k + 1 }, sid);
+              else if (r.k === a.done - 1 && !bounced(true)) act({ t: 'acc', accId: a.accId, sets: r.k });        // la dernière cochée se décoche
+            } }, on ? '✓' : String(r.k + 1));
+        }), h('button', { class: 'more', type: 'button', id: id + '-more', 'aria-label': a.name + ' : autre réponse', onclick: function () { accMore(a, false); } }, '···')));
+        if (a.state === 'done' && a.change && ACC_CHANGE[a.change]) kids.push(h('p', { class: 'small' }, ACC_CHANGE[a.change]));
       }
       return h('div', { class: 'acc-item', id: id }, kids);
     });
     return h('section', { class: 'card', id: 'acc-card' }, h('p', { class: 'eyebrow' }, 'Renforcement'), h('div', null, rows));
   }
+
+  // ---------- Barre du bas : le repos en cours, la prochaine série et sa coche
+  // La prochaine série est la première à faire dans l'ordre de la séance (coach : steps) ; si l'athlète a coché ailleurs
+  // (un autre exercice d'abord), elle suit l'exercice qu'il vient de toucher tant qu'il lui reste des séries.
+  function stepGroup(s) { return s.kind === 'accessory' ? 'acc:' + s.accId : 'x:' + s.key; }
+  function dockStep(v) {
+    const f = app.tmp.focus, steps = v.steps || [];
+    return (f && steps.filter(function (s) { return stepGroup(s) === f; })[0]) || steps[0] || null;
+  }
+  // L'élément de la page qui porte cette série
+  function stepEl(s) {
+    if (s.kind === 'top' || s.kind === 'single') return 'x' + s.i + '-topset';
+    if (s.kind === 'mock') return 'mock-' + s.i + '-next';
+    return s.id;
+  }
+  function reserve(rir) { return rir + (String(rir) === '1' ? ' rep' : ' reps') + ' en réserve'; }
+  function stepLabel(s) {
+    const n = s.of > 1 ? ' ' + s.pos + '/' + s.of : '';
+    switch (s.kind) {
+      case 'warmup': return 'Échauffement' + n + (s.witness ? ' · témoin' : '');
+      case 'top': return 'Top set';
+      case 'single': return s.control ? 'Single de contrôle' : 'Single';
+      case 'backoff': return 'Back-off' + n;
+      case 'opener': return 'Ouverture';
+      case 'mock': return 'Essai ' + s.pos;
+      default: return 'Série' + n;
+    }
+  }
+  function stepLoad(s) {
+    const reps = '× ' + s.reps + (s.repsTo ? '–' + s.repsTo : '');
+    if (s.kind === 'warmup' && s.bar) return ['Barre', reps];
+    if (s.kind === 'accessory') return s.noLoad || s.load == null ? [s.reps + ' reps'] : [s.unit === 'cran' ? 'Cran ' + kg(s.load) : kg(s.load) + ' ' + (s.unit || 'kg'), reps];
+    return [kg(s.load) + ' kg', reps];
+  }
+  // La série telle que prévue : une coche
+  function stepAct(s) {
+    switch (s.kind) {
+      case 'warmup': return { t: 'warm', key: s.key, k: s.k, on: true };
+      case 'top': case 'single': return { t: 'top', key: s.key, status: 'as_planned' };
+      case 'backoff': return { t: 'bo', key: s.key, k: s.k, s: 'ok' };
+      case 'opener': return { t: 'opener', key: s.key, made: true, rpe: null };
+      case 'accessory': return { t: 'acc', accId: s.accId, sets: s.k + 1 };
+      default: return { t: 'set', key: s.key, li: s.li, k: s.k, s: 'ok' };
+    }
+  }
+  function stepTick(s) {
+    if (bounced()) return;
+    if (s.locked) { toast('Valide d\'abord le top set.'); return; }
+    if (s.kind === 'mock') {      // un essai réussi : son RPE est demandé dans la carte de l'exercice
+      app.tmp.attempt = 'mock-' + s.i; app.open = {}; app.open[s.key] = true; app.tmp.reveal = 'mock-' + s.i + '-next';
+      render();
+      return;
+    }
+    if (s.kind === 'top' || s.kind === 'single') app.tmp.loadEdit = null;
+    app.tmp.reveal = s.kind === 'opener' ? s.id : true;
+    act(stepAct(s), { tick: s.id, dock: s.kind !== 'opener' });
+  }
+  function stepMore(s, v) {
+    const V = s.kind === 'accessory' ? null : v.items[s.i];
+    if (s.kind === 'warmup') return setMoreSheet('Échauffement', [['step', 'Passer ce palier'], ['all', 'Passer tout l\'échauffement']], function (x) {
+      app.tmp.reveal = true;
+      act(x === 'all' ? { t: 'warm', key: s.key, skip: true } : { t: 'warm', key: s.key, k: s.k, on: true }, { dock: true });
+    });
+    if (s.kind === 'top' || s.kind === 'single') return topMore(V, s.id);
+    if (s.kind === 'backoff') return boMore(s.key, s.k, s.id, true);
+    if (s.kind === 'accessory') return accMore(s, true);
+    if (s.kind === 'opener') return setMoreSheet('Cette ouverture…', [['missed', 'Ratée']], function () { app.tmp.reveal = s.id; act({ t: 'opener', key: s.key, made: false, rpe: 10 }, { tick: s.id }); });
+    if (s.kind === 'mock') return setMoreSheet('Cet essai…', [['missed', 'Raté']], function () { app.tmp.reveal = 'card-' + s.i; act({ t: 'mock', key: s.key, attempts: V.mock.done.concat([{ load: s.load, made: false, rpe: 10 }]) }, { tick: s.id }); });
+    return lineMore(s.key, s.li, s.k, s.id, true);
+  }
+  function finishBtn(v, cls) { return h('button', { class: cls, type: 'button', id: 'finish-session', onclick: function () { finish(v); } }, 'Terminer la séance'); }
+  function dockBar(v, S, s) {
+    const started = S.state === 'active';
+    if (v.special === 'meet') return started ? h('div', { class: 'dock', id: 'dock' }, h('div', { class: 'dock-row' }, finishBtn(v, 'btn big' + (v.complete ? '' : ' ghost')))) : null;
+    const kids = [];
+    if (rest && rest.day === v.day && rest.w === v.w) kids.push(restRow());
+    if (s) {
+      const acc = s.kind === 'accessory', rpeSet = s.rpe != null && (s.kind === 'top' || s.kind === 'single' || s.kind === 'backoff');
+      const tail = s.rpe != null ? 'RPE ' + rp(s.rpe) : s.pctLabel ? s.pctLabel : acc ? reserve(s.rir) : s.kind === 'mock' || s.kind === 'opener' ? 'comme en compétition' : '';
+      const ps = acc || (s.kind === 'warmup' && s.bar) ? null : platesPerSide(s.load);
+      const more = s.kind === 'warmup' ? ['Passer', 'Passer ce palier ou tout l\'échauffement'] : rpeSet ? ['Autre RPE', 'Série plus facile, plus dure ou ratée'] : s.kind === 'mock' || s.kind === 'opener' ? ['Raté', 'Essai raté'] : ['···', 'Autre réponse'];
+      kids.push(h('div', { class: 'next', id: 'dock-next' },
+        h('p', { class: 'eyebrow', id: 'dock-what' }, h('span', { class: 'what-name' }, s.name), h('span', { class: 'what-step' }, '· ' + stepLabel(s))),
+        h('div', { class: 'dock-row' },
+          h('div', { class: 'next-info' },
+            h('p', { class: 'next-load', id: 'dock-load' }, stepLoad(s).map(function (x) { return h('span', null, x); }), tail ? h('small', null, tail) : null),
+            ps ? h('p', { class: 'bar-txt', id: 'dock-plates' }, ps.length ? [h('span', { class: 'pre' }, 'Par '), 'côté : ' + ps.map(kg).join(' · ')] : 'Barre à vide (20 kg)') : null),
+          h('button', { class: 'more', type: 'button', id: 'dock-more', 'aria-label': more[1], onclick: function () { stepMore(s, v); } }, more[0]),
+          h('button', { class: 'tick', type: 'button', id: 'dock-ok', 'aria-label': (s.kind === 'mock' ? 'Essai réussi' : 'Série faite') + (s.rpe != null ? ' à RPE ' + rp(s.rpe) : ''), onclick: function () { stepTick(s); } },
+            h('span', { 'aria-hidden': 'true' }, '✓'), h('small', null, s.kind === 'mock' || s.kind === 'opener' ? 'Réussi' : 'Fait')))));
+    } else if (started) kids.push(h('div', { class: 'dock-row' }, finishBtn(v, 'btn big' + (v.complete ? '' : ' ghost'))));
+    return kids.length ? h('div', { class: 'dock', id: 'dock', role: 'region', 'aria-label': 'Repos et série suivante' }, kids) : null;
+  }
+  // Après un geste dans la barre du bas, ce qu'il concerne doit être à l'écran, entre l'en-tête et la barre
+  function reveal(id) {
+    const el = id && document.getElementById(id);
+    if (!el || !el.getClientRects().length) return;
+    const head = document.querySelector('.top'), dock = document.getElementById('dock');
+    const top = (head ? head.getBoundingClientRect().bottom : 0) + 10, bottom = (dock ? dock.getBoundingClientRect().top : window.innerHeight) - 10;
+    const b = el.getBoundingClientRect();
+    if (b.top >= top && b.bottom <= bottom) return;
+    window.scrollBy(0, b.height >= bottom - top ? b.top - top : b.top - top - (bottom - top - b.height) / 2);
+  }
+
   function finish(view) {
     const doIt = function () {
       const out = C.finishSession(app.doc, app.day, Date.now());
+      restStop();
       save(); keepAwake(false);
       app.day = null; app.tmp = {}; app.open = {};
       go('aujourdhui');
       if (!out) return;
       openSheet(function () {
         const r = out.rec, kids = [h('p', { class: 'eyebrow' }, 'Séance terminée'), h('h2', null, r.work > 0 ? 'Bien joué' : 'Séance fermée')];
+        if (r.work > 0 && r.minutes >= 10) kids.push(h('p', { class: 'note', id: 'summary-time' }, r.minutes + ' min · ' + r.work + ' série' + (r.work > 1 ? 's' : '')));
         if (r.work > 0) kids.push(h('p', { class: 'eyebrow' }, 'Tes max estimés après cette séance (kg)'), eDelta(r.dE));
         if (out.acc.length) kids.push(h('ul', { class: 'small', style: 'margin:0;padding-left:18px' }, out.acc.map(function (a) { return h('li', null, a.name + ' : ' + (ACC_CHANGE[a.change] || '').replace(/^Prochaine fois : /, '').toLowerCase()); })));
-        if (out.nudge.length) kids.push(h('div', { class: 'banner' }, 'Ça fait 6 top sets « comme prévu » de suite au ' + out.nudge.map(function (l) { return LIFT[l].toLowerCase(); }).join(' et au ') + '. Si c\'était un peu plus facile ou plus dur, dis-le : c\'est ce retour qui fait bouger tes charges.'));
+        if (out.nudge.length) kids.push(h('div', { class: 'banner' }, 'Ça fait 6 top sets « comme prévu » de suite au ' + out.nudge.map(function (l) { return LIFT[l].toLowerCase(); }).join(' et au ') + '. Si c\'était un peu plus facile ou plus dur, dis-le (« Autre RPE ») : c\'est ce retour qui fait bouger tes charges.'));
         out.pain.forEach(function (p) {
           if (p.consult) kids.push(h('div', { class: 'banner bad' }, p.label + ' : douleur forte ou qui dure. Fais-toi examiner par un professionnel de santé avant de recharger.'));
           else if (p.stop) kids.push(h('div', { class: 'banner warn' }, p.label + ' : le coach allège les mouvements concernés tant que la douleur reste à 4 ou plus.'));
@@ -917,25 +1235,75 @@
       });
     };
     const left = view.total - view.resolved;
-    if (left > 0 && view.special !== 'meet') confirmSheet({ title: 'Terminer maintenant ?', text: 'Il reste ' + left + ' série' + (left > 1 ? 's' : '') + ' ou exercice' + (left > 1 ? 's' : '') + ' à valider. Ce qui n\'est pas validé compte comme non fait.', yesLabel: 'Terminer la séance', noLabel: 'Continuer la séance', yes: doIt });
+    if (left > 0 && view.special !== 'meet') confirmSheet({ title: 'Terminer maintenant ?', text: 'Il reste ' + left + ' série' + (left > 1 ? 's' : '') + ' à cocher. Ce qui n\'est pas coché compte comme non fait.', yesLabel: 'Terminer la séance', noLabel: 'Continuer la séance', yes: doIt });
     else doIt();
   }
+  // En tête de séance : ce qu'il y a à lire ou à trancher, une ligne chacun (le détail s'ouvre en feuille)
+  function noticeRow(id, text, go, fn, warn) {
+    return h('button', { class: 'notice' + (warn ? ' warn' : ''), type: 'button', id: id, onclick: fn }, h('span', { class: 'grow' }, text), h('span', { class: 'go' }, go + ' ›'));
+  }
+  // Bilans non lus : la feuille montre les trois plus récents ; fermée, ils sont lus (ils restent dans l'Historique)
+  function eventsSheet(list) {
+    openSheet(function () {
+      return [h('p', { class: 'eyebrow' }, 'Automatique'),
+        list.slice(0, 3).map(function (ev) { return h('div', { class: 'event stack' }, eventBody(ev)); }),
+        list.length > 3 ? h('p', { class: 'small muted' }, 'Les plus anciens sont dans l\'Historique, onglet Bilans.') : null,
+        h('div', { class: 'actions' }, h('button', { class: 'btn block', id: 'event-ok', onclick: closeSheet }, 'OK'))];
+    }, function () { if (app.doc) { list.forEach(function (ev) { C.seen(app.doc, ev.id); }); save(); } render(); });
+  }
+  function notices(S) {
+    const doc = app.doc, out = [];
+    if (S.state !== 'active') {
+      if (doc.pending && doc.pending.push) out.push(noticeRow('notice-push', 'Tout est au vert : une semaine de plus avant ton deload ?', 'Choisir', function () { pushSheet(null); }));
+      const late = C.before(doc, app.day);
+      if (late.length) out.push(noticeRow('notice-late', (late.length > 1 ? 'Séances de ' + dayList(late) + ' pas encore faites' : 'Séance de ' + dayList(late) + ' pas encore faite'), 'Choisir', function () { lateSheet(app.day, late); }, true));
+    }
+    const unseen = doc.events.filter(function (e) { return !e.seen; }).reverse();
+    if (unseen.length) out.push(noticeRow('notice-events', eventBody(unseen[0])[0].textContent + (unseen.length > 1 ? ' · et ' + (unseen.length - 1) + ' autre' + (unseen.length > 2 ? 's' : '') + ' à lire' : ''), 'Voir', function () { eventsSheet(unseen); }));
+    return out.length ? h('div', { class: 'notices', id: 'notices' }, out) : null;
+  }
+  // Pesée du jour : enregistrée sans redessiner la page (le clic qui suit la saisie n'est pas perdu)
+  function weighChange(e) {
+    const v = parseNum(e.target.value), okv = v != null && v > 20 && v < 400;
+    C.logWeight(app.doc, app.today, okv ? v : null); save();
+    if (!okv) e.target.value = '';
+    const line = document.getElementById('weigh-line');
+    if (line) line.textContent = weighLine(C.summary(app.doc, app.today).weight);
+    toast(okv ? 'Pesée enregistrée.' : 'Pesée du jour effacée.');
+  }
+  function weighInput(width) {
+    const w = app.doc.weighIns.filter(function (x) { return x.date === app.today; })[0];
+    return h('input', { id: 'weigh-input', class: 'inp num', style: 'width:' + width + 'px', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: 'kg', 'aria-label': 'Poids du matin en kilos', value: w ? kg(w.kg) : '', onchange: weighChange });
+  }
+  let pageStep = null, pageResumed = false;
   function sessionPage(v, S) {
-    const day = app.day;
-    keepAwake(true);
+    const doc = app.doc, day = app.day, started = S.state === 'active', meet = v.special === 'meet';
+    keepAwake(started);
+    if (!meet) syncRest(v, S);
+    const step = meet ? null : dockStep(v);
+    pageStep = step ? stepEl(step) : null;
+    pageResumed = started && C.hasWork(S);
     const head = h('header', { class: 'top' },
-      h('button', { class: 'back', type: 'button', id: 'session-back', 'aria-label': 'Retour', onclick: function () { go('aujourdhui'); } }, icon('back')),
+      h('button', { class: 'back', type: 'button', id: 'session-back', 'aria-label': 'Retour au tableau de bord', onclick: function () { go('aujourdhui'); } }, icon('back')),
       h('h1', null, v.dayLong),
-      h('button', { class: 'timer', type: 'button', id: 'rest-timer', 'aria-label': 'Minuteur de repos : toucher pour le relancer', onclick: function () { app.tmp.restFrom = Date.now(); startClock(); } }, 'Repos —'));
+      h('span', { class: 'tag', id: 'session-count', 'aria-label': v.resolved + ' séries faites sur ' + v.total }, v.resolved + ' / ' + v.total));
     const out = [];
-    out.push(h('div', null, h('div', { class: 'row' }, h('p', { class: 'eyebrow grow' }, v.weekName), h('p', { class: 'eyebrow num', id: 'session-count' }, v.resolved + ' / ' + v.total)),
+    out.push(h('div', null, h('p', { class: 'eyebrow' }, v.weekName),
       h('div', { class: 'progress', style: 'margin-top:6px' }, h('i', { style: 'width:' + (v.total ? Math.round(100 * v.resolved / v.total) : 0) + '%' }))));
+    // Séance d'un autre jour que celui-ci (en retard, ou faite en avance) : le dire, pour qu'on ne la prenne pas pour celle du jour
+    const ov = C.overview(doc, app.today);
+    if (!meet && !started && ov.calW === ov.w && ov.dayName !== day) {
+      out.push(h('p', { class: 'small', id: 'session-when' }, P.DAY_INDEX[day] < P.DAY_INDEX[ov.dayName]
+        ? 'Séance de ' + C.DAY_LONG[day].toLowerCase() + ', pas encore faite : fais-la aujourd\'hui, ou passe-la en bas de page.'
+        : 'Séance prévue ' + C.DAY_LONG[day].toLowerCase() + ' : tu peux la faire en avance.'));
+    }
+    out.push(notices(S));
 
-    if (v.special === 'meet') {
+    if (meet) {
       out.push(h('div', { class: 'banner' }, h('p', null, h('b', null, 'Jour J. '), 'Annonce ton ouverture, puis entre chaque essai : le coach calcule le suivant d\'après le RPE du précédent.')));
       v.meet.forEach(function (m) {
         const body = attemptsBlock({ id: 'meet-' + m.lift, planned: m.planned, done: m.done, next: m.next, pass: m.pass, end: false,
-          onAdd: function (a) { act({ t: 'meet', lift: m.lift, attempts: m.done.concat([a]) }, true); },
+          onAdd: function (a) { act({ t: 'meet', lift: m.lift, attempts: m.done.concat([a]) }); },
           onUndo: function () { act({ t: 'meet', lift: m.lift, attempts: m.done.slice(0, -1) }); } });
         if (!m.done.length) {
           body.push(h('label', { class: 'field' }, h('span', null, 'Heure de ton premier passage (facultatif)'),
@@ -946,15 +1314,18 @@
       });
       if (v.meetTotal) out.push(h('div', { class: 'card center hero', id: 'meet-total' }, h('p', { class: 'eyebrow' }, 'Total'), h('div', { class: 'big-num' }, kg(v.meetTotal), h('small', null, 'kg'))));
     } else {
-      // Forme du jour : avant la première série validée
-      if (!hasWork(S)) {
+      // Avant la première série : forme du jour, et la pesée si elle manque (l'app s'ouvre ici, plus sur le tableau de bord)
+      if (!C.hasWork(S)) {
+        const weighed = doc.weighIns.some(function (x) { return x.date === app.today; });
         out.push(h('section', { class: 'card', id: 'checkin-card' }, h('p', { class: 'eyebrow' }, 'Forme du jour (facultatif)'),
           h('div', { class: 'seg', id: 'checkin', role: 'group', 'aria-label': 'Note de forme de 1 à 5' }, [1, 2, 3, 4, 5].map(function (n) {
             return h('button', { type: 'button', id: 'checkin-' + n, 'aria-pressed': String(S.checkin === n), onclick: function () { act({ t: 'checkin', note: S.checkin === n ? null : n }); } }, String(n));
           })),
           h('p', { class: 'small muted' }, S.checkin ? ZONE_TEXT[v.zone] : '1 : épuisé · 3 : normal · 5 : en pleine forme. La séance s\'adapte.'),
           v.swap ? h('div', { class: 'banner warn' }, h('p', null, 'La séance de ' + C.DAY_LONG[v.swap.day].toLowerCase() + ' est plus légère : tu peux la faire aujourd\'hui à la place.'),
-            h('button', { class: 'btn sm ghost', id: 'swap-session', onclick: function () { const to = v.swap.day; if (!C.swapSession(app.doc, day, to, app.today, Date.now())) return; save(); app.open = {}; app.day = to; render(); toast('Séances échangées.'); } }, 'Échanger les deux séances')) : null));
+            h('button', { class: 'btn sm ghost', id: 'swap-session', onclick: function () { const to = v.swap.day; if (!C.swapSession(app.doc, day, to, app.today, Date.now())) return; save(); app.open = {}; app.day = to; render(); toast('Séances échangées.'); } }, 'Échanger les deux séances')) : null,
+          !weighed || app.tmp.weighed === app.today ? h('label', { class: 'row', id: 'weigh-row' }, h('span', { class: 'grow small' }, 'Poids du matin (facultatif)'), weighInput(96)) : null));
+        if (!weighed) app.tmp.weighed = app.today;
       } else if (S.checkin) out.push(h('p', { class: 'small muted' }, 'Forme ' + S.checkin + '/5 · ' + ZONE_TEXT[v.zone]));
       // Douleurs suivies
       if (v.painAsk.length) {
@@ -966,18 +1337,20 @@
       // Manque de temps
       if (v.trim) out.push(h('div', { class: 'banner', id: 'trim-banner' }, h('p', null, h('b', null, 'Séance raccourcie : ' + v.trim.after + ' min'), ' au lieu de ' + v.trim.before + '. ' + (v.trim.fits ? 'Les top sets sont gardés, le reste est allégé.' : 'Impossible de faire plus court sans toucher aux top sets.')),
         h('button', { class: 'btn sm ghost', id: 'trim-off', onclick: function () { act({ t: 'minutes', minutes: null }); } }, 'Revenir à la séance complète')));
-      else out.push(h('div', { class: 'row' }, h('p', { class: 'small muted grow' }, 'Environ ' + v.minutes + ' min.'),
+      else out.push(h('div', { class: 'row' }, h('p', { class: 'small muted grow', id: 'session-time' }, 'Environ ' + v.minutes + ' min, échauffements et repos compris.'),
         h('button', { class: 'link accent', type: 'button', id: 'trim-open', onclick: function () {
           openSheet(function () { return [h('h2', null, 'Peu de temps ?'), h('p', { class: 'note' }, 'Dis combien de temps tu as. Le coach coupe dans l\'ordre : technique, back-offs, renforcement. Jamais les top sets.'),
             h('div', { class: 'chips' }, [20, 30, 40, 50, 60, 75].filter(function (m) { return m < v.minutesFull; }).map(function (m) { return chip(m + ' min', false, function () { closeSheet(); act({ t: 'minutes', minutes: m }); }, 'trim-' + m); })),
             h('div', { class: 'actions' }, h('button', { class: 'btn block ghost', id: 'trim-cancel', onclick: closeSheet }, 'Annuler'))]; });
         } }, 'Peu de temps ?')));
-      const cur = (v.items.filter(function (V) { return !itemDone(V, S); })[0] || {}).key;
+      const cur = step && step.key ? step.key : (v.items.filter(function (V) { return !itemDone(V, S); })[0] || {}).key;
       v.items.forEach(function (V) { out.push(exerciseCard(V, S, cur)); });
       out.push(accCard(v));
+      // Fin de page : terminer avant d'avoir tout coché, ou passer une séance pas encore commencée
+      if (started && step) out.push(finishBtn(v, 'btn block ghost'));
+      else if (!started) out.push(h('button', { class: 'btn block quiet', type: 'button', id: 'skip-session', onclick: function () { C.skipSession(app.doc, day); save(); go('aujourdhui'); toast('Séance passée.'); } }, 'Passer cette séance'));
     }
-    return [head, h('main', { class: 'focus', id: 'page-seance' }, out),
-      h('div', { class: 'dock' }, h('div', null, h('button', { class: 'btn big' + (v.complete ? '' : ' ghost'), id: 'finish-session', onclick: function () { finish(v); } }, 'Terminer la séance')))];
+    return [head, h('main', { class: 'focus', id: 'page-seance' }, out), dockBar(v, S, step)];
   }
 
   // =====================================================================================================
@@ -1158,7 +1531,8 @@
             h('span', { class: 'color ' + C.blockClass({ block: r.block, peak: r.peak }) }), h('span', { class: 'n' }, 'S' + (r.w + 1), h('small', null, dShort(r.date))),
             h('span', { class: 'name' }, C.DAY_LONG[r.day], h('small', null, tops.length ? tops.map(function (x) { return (LIFT[P.EXERCISES[x.exId].lift] || '').charAt(0) + ' ' + kg(x.load); }).join(' · ') : r.special === 'meet' ? 'compétition' : r.work + ' séries')),
             h('span', { class: 'delta num' }, r.dE.some(function (d) { return Math.abs(d) >= 0.05; }) ? signed(r.dE.reduce(function (a, b) { return a + b; }, 0), 1) : '')),
-          isOpen ? h('div', { class: 'body' }, recordBody(r), eDelta(r.dE), r.checkin ? h('p', { class: 'small muted' }, 'Forme ' + r.checkin + '/5.') : null) : null));
+          isOpen ? h('div', { class: 'body' }, recordBody(r), eDelta(r.dE),
+            r.checkin || r.minutes >= 10 ? h('p', { class: 'small muted' }, [r.checkin ? 'Forme ' + r.checkin + '/5' : null, r.minutes >= 10 ? 'durée ' + r.minutes + ' min' : null].filter(Boolean).join(' · ') + '.') : null) : null));
       });
       if (recs.length > n) out.push(h('button', { class: 'btn ghost', id: 'hist-more', onclick: function () { app.tmp.histN = n + 30; render(); } }, 'Voir plus'));
     } else {
@@ -1249,6 +1623,17 @@
       seg('priority', [['auto', 'Auto'], ['none', 'Aucun'], ['squat', 'Squat'], ['bench', 'Bench'], ['deadlift', 'Dead.']], p.priority || 'auto', function (v) { up({ priority: v }); }),
       h('p', { class: 'small muted' }, s.priority.lift ? 'En ce moment : ' + LIFT[s.priority.lift].toLowerCase() + (s.priority.info && s.priority.info.why && s.priority.info.why.length && (p.priority || 'auto') === 'auto' ? ' (' + whyText(s.priority.info.why) + ')' : '') + '. Il reçoit un peu plus de travail.' : 'Aucun lift ne ressort : volume égal partout.')));
 
+    // Chrono de repos : la longueur des repos prescrits (§9.8), et le signal de fin
+    const accOf = function (type) { return Object.keys(P.ACCESSORIES).filter(function (k) { return P.ACCESSORIES[k].type === type; })[0]; };
+    const restKey = p.rest || 'normal', restMin = function (line, ctx) { return rp(Math.round(P.restFor(line, Object.assign({ opt: { rest: restKey } }, ctx)) / 30) / 2); };
+    out.push(h('div', { class: 'card', id: 'rest-card' },
+      h('p', { class: 'ask' }, 'Repos entre les séries'),
+      seg('restlen', [['short', 'Courts'], ['normal', 'Normaux'], ['long', 'Longs']], restKey, function (v) { up({ rest: v }); }),
+      h('p', { class: 'small muted', id: 'rest-hint' }, 'Le chrono part à chaque série cochée : ' + restMin({ kind: 'top', rpe: 8 }, { lift: 'squat' }) + ' min après un top set à RPE 8, ' +
+        restMin({ kind: 'backoff', rpe: 7 }, { lift: 'squat' }) + ' min après une back-off, ' + restMin({ kind: 'accessory' }, { accId: accOf('isolation') }) + ' à ' + restMin({ kind: 'accessory' }, { accId: accOf('compound') }) + ' min au renforcement. Série plus dure que prévu : il s\'allonge tout seul.'),
+      h('label', { class: 'switch' }, h('input', { type: 'checkbox', id: 'rest-sound', checked: p.sound !== false, onchange: function (e) { const on = e.target.checked; up({ sound: on }); if (on) audioOn(); arm(); } }), h('span', null, 'Son à la fin du repos')),
+      h('label', { class: 'switch' }, h('input', { type: 'checkbox', id: 'rest-vibrate', checked: p.vibrate !== false, onchange: function (e) { up({ vibrate: e.target.checked }); } }), h('span', null, 'Vibration à la fin du repos (si le téléphone le permet)'))));
+
     // Points faibles
     out.push(h('p', { class: 'sec' }, 'Points faibles'));
     out.push(h('div', { class: 'card', id: 'weak-card' }, h('p', { class: 'small muted' }, 'Facultatif. Ils orientent le choix des variantes à chaque fin de cycle, avec ce que tu notes après un top set dur.'),
@@ -1307,8 +1692,10 @@
   function boot() {
     const raw = Store.start();
     app.doc = raw ? C.load(raw) : null;
-    fromHash();
+    restLoad();
     tick();
+    fromHash();
+    if (app.route === 'aujourdhui') land();
     // Dans un artefact, sans copie locale : on attend la copie du compte avant de proposer une inscription
     app.waiting = !app.doc && Store.hosted();
     render();
@@ -1321,6 +1708,7 @@
         if (!d) return;
         app.doc = d; app.onb = null; app.tmp = {}; app.open = {};
         closeSheet(); tick();
+        if (!had && app.route === 'aujourdhui') land();                 // premier affichage sur cet appareil : comme à l'ouverture
         toast(tab ? 'Mis à jour depuis un autre onglet.' : had ? 'Mis à jour depuis ton autre appareil.' : 'Données retrouvées dans ton compte.');
       } else if (had) {
         app.doc = null; app.onb = null; app.day = null; app.tmp = {}; app.open = {};
@@ -1338,12 +1726,16 @@
     document.addEventListener('click', mark, true);
     document.addEventListener('change', mark, true);
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sheetEl) closeSheet(); });
+    let hiddenAt = 0;
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState !== 'visible') { Store.flush(); return; }
-      const before = app.today, w = app.doc ? app.doc.w : null;
+      if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); Store.flush(); return; }
+      const before = app.today, w = app.doc ? app.doc.w : null, away = hiddenAt ? Date.now() - hiddenAt : 0;
+      hiddenAt = 0;
       tick();
-      if (app.today !== before || (app.doc && app.doc.w !== w)) render();
-      if (app.route === 'seance') keepAwake(true);
+      // De retour après une vraie absence (un autre jour, ou plus de 20 min) : comme à l'ouverture, l'app montre la séance à faire
+      const back = !!app.doc && !sheetEl && (app.today !== before || away >= UI.landMs) && land();
+      if (back || app.today !== before || (app.doc && app.doc.w !== w)) render();
+      else if (rest) { paintRest(); arm(); }                           // le chrono a tourné pendant l'absence
       // Un autre appareil, ou un autre onglet, a peut-être enregistré entre-temps
       Store.wake().catch(function () {});
     });
@@ -1352,6 +1744,6 @@
       try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) { /* hors ligne indisponible : l'app marche quand même */ }
     }
   }
-  window.PLApp = { app: app, render: render, tick: tick };
+  window.PLApp = { app: app, render: render, tick: tick, ui: UI };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

@@ -1,8 +1,8 @@
 // Test de bout en bout : l'app dans un navigateur au format téléphone (Chromium piloté par Playwright).
 //   node app/test/e2e.js [dossier où enregistrer des captures d'écran]
-// L'athlète de référence s'inscrit, fait ses séances, valide ses séries ; les semaines passent (l'horloge du navigateur est
-// pilotée par le test). On vérifie ce que l'app affiche et enregistre, qu'aucune page ne déborde de l'écran, et qu'aucune
-// erreur n'apparaît dans la console. Les vues rares (mock meet, ouvertures, jour J) sont ouvertes sur un document préparé
+// L'athlète de référence s'inscrit, ouvre l'app (elle s'ouvre sur sa séance), coche ses séries (le chrono de repos part) ;
+// les semaines passent (l'horloge du navigateur est pilotée par le test). On vérifie ce que l'app affiche et enregistre,
+// qu'aucune page ne déborde de l'écran, et qu'aucune erreur n'apparaît dans la console. Les vues rares (mock meet, ouvertures, jour J) sont ouvertes sur un document préparé
 // par le coach, hors navigateur.
 'use strict';
 const http = require('http');
@@ -106,11 +106,17 @@ function watch(page, errors) {
   page.on('console', function (m) { if (m.type() === 'error' && !/fonts\.(googleapis|gstatic)/.test(m.text() + ' ' + (m.location().url || ''))) errors.push('console : ' + m.text()); });
 }
 async function setDate(page, iso, hhmm) { await page.clock.setFixedTime(new Date(iso + 'T' + (hhmm || '18:00') + ':00+01:00')); }
-async function reopen(page, iso) { await setDate(page, iso); await page.reload(); await page.waitForSelector('#app > *'); }
+// Les gestes du test s'enchaînent plus vite qu'un pouce : l'anti-double-toucher est coupé, sauf là où on le vérifie
+async function calm(page) { await page.evaluate(function () { window.PLApp.ui.bounce = 0; }); }
+async function reopen(page, iso) { await setDate(page, iso); await page.reload(); await page.waitForSelector('#app > *'); await calm(page); }
 async function stored(page) { return page.evaluate(function (k) { const x = JSON.parse(localStorage.getItem(k) || 'null'); return x ? x.doc : null; }, KEY); }
 async function inject(page, doc) { await page.evaluate(function (a) { localStorage.setItem(a[0], JSON.stringify({ rev: 1, savedAt: 0, doc: a[1] })); }, [KEY, doc]); }
 async function tab(page, name) { await page.click('#tab-' + name); await page.waitForSelector('#page-' + name); }
 async function text(page, sel) { return (await page.innerText(sel)).replace(/ /g, ' '); }
+async function flat(page, sel) { return (await page.innerText(sel)).replace(/\s+/g, ' ').trim(); }
+function clock(sec) { return Math.floor(sec / 60) + ':' + (sec % 60 < 10 ? '0' : '') + (sec % 60); }
+// Depuis la séance, retour au tableau de bord (là où sont les onglets)
+async function home(page) { if (await page.$('#page-seance')) await page.click('#session-back'); await page.waitForSelector('#page-aujourdhui'); }
 let shot = 0;
 async function snap(page, name) {
   if (!SHOTS) return;
@@ -141,19 +147,17 @@ async function layout(page, name) {
   await snap(page, name.replace(/[^a-z0-9]+/gi, '-').toLowerCase());
   return r.text;
 }
-// Fait la séance ouverte : valide tout « comme prévu » (top sets, back-offs, séries, renforcement)
+// Fait la séance ouverte : une coche par série, depuis la barre du bas (« faite, au RPE prévu »)
 async function doSession(page) {
-  for (let guard = 0; guard < 300; guard++) {
-    const id = await page.evaluate(function () {
-      const vis = function (el) { return !!el && el.offsetParent !== null; };
-      const pick = function (sel) { return Array.prototype.filter.call(document.querySelectorAll(sel), vis)[0]; };
-      let el = pick('.ex:not(.closed) .set.todo .ok');
-      if (!el) { const t = Array.prototype.filter.call(document.querySelectorAll('.ex:not(.closed) .topset'), function (x) { return vis(x) && !x.querySelector('.result') && x.querySelector('.valid'); })[0]; el = t && t.querySelector('.v-as_planned'); }
-      if (!el) el = pick('#acc-card button[id$="-ok"]');
-      return el ? el.id : null;
-    });
-    if (!id) break;
-    await page.click('[id="' + id + '"]');
+  await calm(page);
+  let last = null, same = 0;
+  for (let guard = 0; guard < 400; guard++) {
+    if (!(await page.$('#dock-ok'))) break;
+    const cur = (await flat(page, '#dock-next')) + ' | ' + (await flat(page, '#session-count'));
+    same = cur === last ? same + 1 : 0;
+    if (same > 2) break;
+    last = cur;
+    await page.click('#dock-ok');
   }
 }
 async function openCard(page, i) { if (await page.$('#card-' + i + '.closed')) await page.click('#ex-' + i); }
@@ -179,6 +183,12 @@ async function finishSession(page) {
     // =================================================================================================
     const ctx = await browser.newContext(phone);
     await fonts(ctx);
+    await ctx.addInitScript(function () {
+      window.__vib = []; window.__ac = []; window.__osc = 0;
+      try { Object.defineProperty(navigator, 'vibrate', { configurable: true, value: function (p) { window.__vib.push(p); return true; } }); } catch (e) { /* pas de vibreur à observer */ }
+      const AC = window.AudioContext;
+      if (AC) window.AudioContext = class extends AC { constructor() { super(); window.__ac.push(this); } createOscillator() { window.__osc++; return super.createOscillator(); } };
+    });
     const page = await ctx.newPage();
     watch(page, errors);
     await setDate(page, '2026-12-07');
@@ -237,30 +247,101 @@ async function finishSession(page) {
     has('A2 semaine affichée', await text(page, '#today-head'), 'semaine 1 sur 3');
     has('A2 max estimés', await text(page, '#e1rm-card'), '170,0');
 
-    // ---- A3. Séance du lundi : tout « comme prévu »
+    // ---- A3. Séance du lundi : une coche par série, et le chrono de repos part tout seul
     await page.click('#start-session');
     await page.waitForSelector('#page-seance');
-    has('A3 charge du top set', await text(page, '#x0-topset'), fr(refV.items[0].top.line.load));
+    const it0 = refV.items[0], nW = it0.warmup.length;
+    has('A3 charge du top set', await text(page, '#x0-topset'), fr(it0.top.line.load));
     ok('A3 aucune réponse présélectionnée', (await page.$$('#x0-topset .valid button[aria-pressed="true"]')).length === 0);
-    ok('A3 back-offs verrouillées avant le top set', (await page.$$('#card-0 .set.locked')).length === refV.items[0].bo.rows.length);
+    ok('A3 back-offs verrouillées avant le top set', (await page.$$('#card-0 .set.locked')).length === it0.bo.rows.length);
     has('A3 échauffement affiché', await text(page, '#card-0 .warm'), 'barre × 8');
+    has('A3 barre du bas : la première série à faire', await flat(page, '#dock-what'), it0.name + ' · Échauffement 1/' + nW);
+    has('A3 barre du bas : ce qu\'il y a à faire', await flat(page, '#dock-load'), 'Barre × 8');
+    ok('A3 pas de chrono avant la première coche', await page.$('#rest') === null);
+    ok('A3 ouvrir la séance ne la commence pas', ((await stored(page)).week.sessions.Lun || { state: 'todo' }).state === 'todo');
     await layout(page, 'A3 seance debut');
     await page.click('#checkin-3');
-    await page.click('#x0-warm-0');
-    await page.click('#x0-top-as_planned');
+    // Première coche : la série est faite, la séance commence, le chrono part pour le repos prescrit après elle
+    const T0 = new Date('2026-12-07T18:00:00+01:00').getTime();
+    const at = async function (sec) { await page.clock.setFixedTime(new Date(T0 + sec * 1000)); await page.waitForTimeout(350); };
+    await page.click('#dock-ok');
+    doc = await stored(page);
+    ok('A3 la première coche commence la séance', doc.week.sessions.Lun.state === 'active' && doc.week.sessions.Lun.startedAt === T0, doc.week.sessions.Lun);
+    ok('A3 palier d\'échauffement coché', (await page.getAttribute('#x0-warm-0', 'aria-pressed')) === 'true');
+    has('A3 chrono lancé, au repos prescrit', await flat(page, '#rest'), 'Repos ' + clock(it0.warmup[0].rest));
+    has('A3 barre du bas : la série suivante', await flat(page, '#dock-what'), 'Échauffement 2/' + nW);
+    has('A3 barre du bas : sa charge', await flat(page, '#dock-load'), fr(it0.warmup[1].load) + ' kg × ' + it0.warmup[1].reps);
+    const snd = await page.evaluate(function () { return { n: window.__ac.length, state: window.__ac[0] ? window.__ac[0].state : null, osc: window.__osc }; });
+    ok('A3 fin de repos : deux bips programmés dès la coche', snd.n === 1 && (snd.state !== 'running' || snd.osc >= 2), snd);
+    ok('A3 la coche fait vibrer le téléphone', (await page.evaluate(function () { return window.__vib.length; })) === 1);
+    await layout(page, 'A3 chrono de repos');
+    await at(20);
+    ok('A3 le chrono décompte', (await flat(page, '#rest-time')) === clock(it0.warmup[0].rest - 20), await flat(page, '#rest-time'));
+    await page.click('#rest-plus');
+    ok('A3 quinze secondes de plus', (await flat(page, '#rest-time')) === clock(it0.warmup[0].rest - 5), await flat(page, '#rest-time'));
+    await page.click('#rest-minus');
+    ok('A3 quinze secondes de moins', (await flat(page, '#rest-time')) === clock(it0.warmup[0].rest - 20), await flat(page, '#rest-time'));
+    await at(it0.warmup[0].rest + 1);
+    has('A3 repos terminé : le chrono le dit et compte le dépassement', await flat(page, '#rest'), 'Repos terminé +0:01');
+    ok('A3 repos terminé : la barre change de couleur', await page.$('#rest.over') !== null);
+    ok('A3 repos terminé : vibration', JSON.stringify(await page.evaluate(function () { return window.__vib[window.__vib.length - 1]; })) === '[220,120,220]');
+    await layout(page, 'A3 repos termine');
+    // Deuxième palier, puis la page est rechargée en plein repos : le chrono et la séance reprennent où ils en étaient
+    await page.click('#dock-ok');
+    await at(it0.warmup[0].rest + 26);
+    await page.reload();
+    await page.waitForSelector('#page-seance');
+    ok('A3 chrono gardé après rechargement', (await flat(page, '#rest-time')) === clock(it0.warmup[1].rest - 25), await flat(page, '#rest-time'));
+    has('A3 la barre du bas reprend à la bonne série', await flat(page, '#dock-what'), 'Échauffement 3/' + nW);
+    // Deux touchers coup sur coup ne cochent qu'une série
+    await page.evaluate(function () { document.getElementById('dock-ok').click(); document.getElementById('dock-ok').click(); });
+    ok('A3 deux touchers coup sur coup : une seule série cochée', (await page.$$('#card-0 .warm button[aria-pressed="true"]')).length === 3);
+    await calm(page);
+    for (let k = 3; k < nW; k++) await page.click('#dock-ok');
+    has('A3 après l\'échauffement : le top set, sa charge, son RPE', await flat(page, '#dock-next'), 'Top set ' + fr(it0.top.line.load) + ' kg × ' + it0.top.line.reps + ' RPE ' + fr(it0.top.line.rpe));
+    has('A3 disques à charger, par côté', await flat(page, '#dock-plates'), 'Par côté : 25');
+    has('A3 repos avant le top set', await flat(page, '#rest'), 'Repos ' + clock(it0.warmup[nW - 1].rest));
+    await layout(page, 'A3 avant le top set');
+    // La coche du top set : fait, au RPE prévu
+    await page.click('#dock-ok');
     has('A3 e1RM confirmé', await text(page, '#x0-result'), 'confirmé : 170,0 kg');
-    ok('A3 back-offs débloquées', (await page.$$('#card-0 .set.todo')).length === refV.items[0].bo.rows.length);
-    has('A3 minuteur de repos lancé', await text(page, '#rest-timer'), 'Repos 0:0');
+    ok('A3 top set coché « comme prévu »', (await page.getAttribute('#x0-top-as_planned', 'aria-pressed')) === 'true');
+    ok('A3 back-offs débloquées', (await page.$$('#card-0 .set.todo')).length === it0.bo.rows.length);
+    has('A3 repos après le top set', await flat(page, '#rest'), 'Repos ' + clock(it0.top.rest));
+    has('A3 barre du bas : première back-off', await flat(page, '#dock-what'), 'Back-off 1/' + it0.bo.rows.length);
     await layout(page, 'A3 top set valide');
+    // Annuler arrête le chrono ; la coche de la carte fait la même chose que celle de la barre du bas
+    await page.click('#x0-top-undo');
+    ok('A3 validation annulée : plus de chrono', await page.$('#rest') === null && (await page.$$('#x0-topset .valid button[aria-pressed="true"]')).length === 0);
+    await page.click('#x0-top-as_planned');
+    has('A3 coche dans la carte : le chrono repart', await flat(page, '#rest'), 'Repos ' + clock(it0.top.rest));
+    await page.click('#rest-skip');
+    ok('A3 chrono arrêté à la main', await page.$('#rest') === null);
+    await page.click('#x0-bo-0-ok');
+    ok('A3 back-off cochée dans la liste', await page.$('#x0-bo-0.done') !== null);
+    has('A3 son repos', await flat(page, '#rest'), 'Repos ' + clock(it0.bo.rows[0].rest));
     await doSession(page);
     const total = refV.total;
-    has('A3 toutes les séries validées', await text(page, '#session-count'), total + ' / ' + total);
+    has('A3 toutes les séries cochées', await text(page, '#session-count'), total + ' / ' + total);
+    ok('A3 plus rien à cocher : la barre du bas propose de terminer', await page.$('#dock-ok') === null && await page.$('#dock #finish-session') !== null);
+    ok('A3 pas de repos après la dernière série', await page.$('#rest') === null);
+    // Renforcement : une pastille par série ; la dernière cochée se décoche
+    const aL = refV.acc[refV.acc.length - 1], aLast = 'acc-' + aL.accId + '-s' + (aL.sets - 1);
+    ok('A3 pastilles du renforcement cochées', (await page.$$('#acc-card .acc-sets .n[aria-pressed="true"]')).length === refV.acc.reduce(function (n, a) { return n + a.sets; }, 0));
+    await page.click('[id="' + aLast + '"]');
+    has('A3 dernière pastille décochée', await text(page, '#session-count'), (total - 1) + ' / ' + total);
+    has('A3 la barre du bas la repropose', await flat(page, '#dock-what'), aL.name + ' · Série ' + aL.sets + '/' + aL.sets);
+    await at(52 * 60);
+    await page.click('[id="' + aLast + '"]');
+    has('A3 pastille recochée', await text(page, '#session-count'), total + ' / ' + total);
     await layout(page, 'A3 seance complete');
     let sum = await finishSession(page);
     has('A3 résumé de fin de séance', sum, 'BIEN JOUÉ');
+    has('A3 durée réelle de la séance', sum, '52 min · ' + total + ' séries');
     doc = await stored(page);
     ok('A3 séance au journal', doc.log.length === 1 && doc.log[0].day === 'Lun' && doc.log[0].work > 0, doc.log.length);
     ok('A3 le journal a toutes les séries', doc.log[0].sets.length >= refV.items.length);
+    ok('A3 durée au journal, et rythme de l\'athlète appris', doc.log[0].minutes === 52 && doc.pace < 1 && doc.pace > 0.95, [doc.log[0].minutes, doc.pace]);
 
     // ---- A4. Après la séance
     await page.waitForSelector('#done-today');
@@ -268,6 +349,12 @@ async function finishSession(page) {
     has('A4 séance du jour faite', t, 'Séance du jour faite');
     ok('A4 lundi coché dans la semaine', await page.$('#strip-Lun.done') !== null);
     has('A4 prochaine séance proposée', await text(page, '#focus-session'), 'PROCHAINE SÉANCE · MARDI');
+    await page.click('#start-session');
+    await page.waitForSelector('#page-seance');
+    has('A4 séance d\'un autre jour : la page le dit', await text(page, '#session-when'), 'Séance prévue mardi');
+    await layout(page, 'A4 seance du lendemain');
+    await home(page);
+    ok('A4 l\'ouvrir ne l\'a pas commencée', ((await stored(page)).week.sessions.Mar || { state: 'todo' }).state === 'todo');
     await page.click('#strip-Lun');
     has('A4 détail de la séance faite', await text(page, '.sheet'), 'comme prévu');
     await layout(page, 'A4 feuille seance faite');
@@ -299,6 +386,20 @@ async function finishSession(page) {
     await tab(page, 'profil');
     t = await layout(page, 'A5 profil');
     has('A5 plan vérifié', t, 'plan vérifié');
+    const hint0 = await text(page, '#rest-hint');
+    await page.click('#restlen-long');
+    doc = await stored(page);
+    ok('A5 repos longs enregistrés, et expliqués', doc.profile.rest === 'long' && (await page.getAttribute('#restlen-long', 'aria-pressed')) === 'true' && (await text(page, '#rest-hint')) !== hint0, [doc.profile.rest, await text(page, '#rest-hint')]);
+    await page.locator('#rest-vibrate').uncheck();
+    await page.locator('#rest-sound').uncheck();
+    doc = await stored(page);
+    ok('A5 son et vibration coupés', doc.profile.vibrate === false && doc.profile.sound === false, doc.profile);
+    await layout(page, 'A5 profil repos');
+    await page.locator('#rest-vibrate').check();
+    await page.locator('#rest-sound').check();
+    await page.click('#restlen-normal');
+    doc = await stored(page);
+    ok('A5 réglages des repos remis', doc.profile.rest === 'normal' && doc.profile.vibrate === true && doc.profile.sound === true, doc.profile);
 
     // ---- A6. Rechargement : tout est gardé
     await reopen(page, '2026-12-07');
@@ -307,9 +408,21 @@ async function finishSession(page) {
     await page.waitForSelector('#done-today');
     ok('A6 état gardé après rechargement', (await stored(page)).log.length === 1);
 
-    // ---- A7. Mardi : une séance avec des écarts
+    // ---- A7. Mardi : l'app s'ouvre sur la séance du jour ; une séance avec des écarts
     await reopen(page, '2026-12-08');
-    has('A7 séance du mardi proposée', await text(page, '#focus-session'), 'SÉANCE DU JOUR');
+    ok('A7 l\'app s\'ouvre directement sur la séance du jour', await page.$('#page-seance') !== null);
+    has('A7 celle de mardi', await text(page, '.top h1'), 'Mardi');
+    ok('A7 séance du jour : pas de mention d\'un autre jour', await page.$('#session-when') === null);
+    await layout(page, 'A7 ouverture sur la seance');
+    // La pesée du matin se saisit là, sans commencer la séance
+    await page.locator('#weigh-input').fill('82,1');
+    await page.locator('#weigh-input').blur();
+    doc = await stored(page);
+    ok('A7 pesée saisie depuis la séance', doc.weighIns.some(function (w) { return w.date === '2026-12-08' && w.kg === 82.1; }) && (doc.week.sessions.Mar || { state: 'todo' }).state === 'todo', doc.weighIns);
+    // Le tableau de bord reste à un geste, et ramène à la séance
+    await home(page);
+    has('A7 tableau de bord : séance du jour', await text(page, '#focus-session'), 'SÉANCE DU JOUR');
+    await layout(page, 'A7 tableau de bord avant la seance');
     await page.click('#start-session');
     await page.waitForSelector('#page-seance');
     await page.click('#checkin-2');
@@ -352,14 +465,24 @@ async function finishSession(page) {
     await layout(page, 'A7 feuille douleur');
     await page.click('#pain-ok');
     has('A7 exercice arrêté pour douleur', await text(page, '#card-0'), 'Douleur 5/10');
-    // Renforcement : reps détaillées
-    const accId = await page.evaluate(function () { const b = document.querySelector('#acc-card button[id$="-detail"]'); return b ? b.id.replace(/-detail$/, '') : null; });
+    // Renforcement : d'autres reps que prévu, derrière « ··· »
+    const accId = await page.evaluate(function () { const b = document.querySelector('#acc-card button[id$="-more"]'); return b ? b.id.replace(/-more$/, '') : null; });
     if (ok('A7 renforcement présent', !!accId)) {
-      await page.click('[id="' + accId + '-detail"]');
+      await page.click('[id="' + accId + '-more"]');
+      await layout(page, 'A7 feuille renforcement');
+      await page.click('#more-reps');
       await page.click('[id="' + accId + '-r0-minus"]');
       await layout(page, 'A7 renforcement reps');
       await page.click('[id="' + accId + '-detail-ok"]');
       has('A7 renforcement validé avec ses reps', await text(page, '[id="' + accId + '"]'), 'Fait :');
+    }
+    // Depuis la barre du bas : une série pas faite, derrière « ··· »
+    if (await page.$('#dock-more')) {
+      const before = await flat(page, '#dock-what');
+      await page.click('#dock-more');
+      await layout(page, 'A7 feuille autre reponse depuis la barre');
+      await page.click((await page.$('#more-skip')) ? '#more-skip' : '#more-cancel');
+      ok('A7 série passée depuis la barre du bas : la suivante est proposée', !(await page.$('#dock-what')) || (await flat(page, '#dock-what')) !== before, before);
     }
     await doSession(page);
     sum = await finishSession(page);
@@ -368,30 +491,51 @@ async function finishSession(page) {
     ok('A7 e1RM corrigé à la baisse après l\'échec', doc.log[1].dE[P.LIFTS.indexOf(tueLift)] < 0, doc.log[1].dE);
     ok('A7 douleur suivie', Object.keys(doc.pain).some(function (z) { return doc.pain[z].active; }), doc.pain);
 
-    // ---- A8. Lundi suivant : la semaine se ferme toute seule
+    // ---- A8. Lundi suivant : la semaine s'est fermée toute seule, le bilan attend en tête de la séance du jour
     await reopen(page, '2026-12-14');
-    t = await layout(page, 'A8 bilan de semaine');
-    has('A8 bilan de la semaine 1', t, 'Bilan de la semaine 1');
+    ok('A8 l\'app s\'ouvre sur la séance du lundi', await page.$('#page-seance') !== null);
+    t = await layout(page, 'A8 seance et bilan de semaine');
+    has('A8 bilan à lire annoncé sur une ligne', await text(page, '#notice-events'), 'Bilan');
     has('A8 semaine 2 en cours', t, 'semaine 2 sur');
     doc = await stored(page);
     ok('A8 la semaine a avancé', doc.w === 1 && doc.eHist.length >= 1, doc.w);
-    const evId = doc.events.filter(function (e) { return e.type === 'week'; })[0].id;
-    await page.click('#event-close-' + evId);
-    ok('A8 bilan fermé', await page.$('#event-' + evId) === null);
+    await page.click('#notice-events');
+    has('A8 le bilan de la semaine 1 s\'ouvre en feuille', await text(page, '.sheet'), 'Bilan de la semaine 1');
+    has('A8 avec son détail', await text(page, '.sheet'), 'e1RM sur la semaine');
+    await layout(page, 'A8 feuille bilan de semaine');
+    await page.click('#event-ok');
+    ok('A8 bilan lu : sa ligne disparaît', await page.$('#notice-events') === null && (await stored(page)).events.every(function (e) { return e.seen === true; }));
 
     // ---- A9. Mercredi : deux séances en retard, l'athlète passe à celle du jour
     await reopen(page, '2026-12-16');
-    await page.click('#start-session');
-    await page.waitForSelector('#late-skip');
-    has('A9 séances en retard signalées', await text(page, '.sheet'), 'lundi et mardi');
+    ok('A9 l\'app s\'ouvre sur la séance du jour', await page.$('#page-seance') !== null);
+    has('A9 celle de mercredi', await text(page, '.top h1'), 'Mercredi');
+    has('A9 séances en retard signalées en tête', await text(page, '#notice-late'), 'lundi et mardi');
+    await page.click('#notice-late');
+    await page.waitForSelector('#late-do');
+    has('A9 le choix : rattraper ou passer', await text(page, '.sheet'), 'lundi et mardi');
     await layout(page, 'A9 feuille seances en retard');
+    await page.click('#late-do');
+    await page.waitForSelector('#session-when');
+    has('A9 rattraper : la séance de lundi s\'ouvre, et le dit', await text(page, '#session-when'), 'Séance de lundi, pas encore faite');
+    await layout(page, 'A9 seance en retard');
+    await home(page);
+    await page.click('#start-session');                               // la séance du jour
+    await page.waitForSelector('#page-seance');
+    has('A9 retour à la séance du jour', await text(page, '.top h1'), 'Mercredi');
+    // Sans avoir tranché, la première coche redemande
+    await page.click('#dock-ok');
+    await page.waitForSelector('#late-skip');
     await page.click('#late-skip');
     await page.waitForSelector('#page-seance');
+    doc = await stored(page);
+    ok('A9 lundi et mardi passés, rien de coché', doc.week.sessions.Lun.state === 'skipped' && doc.week.sessions.Mar.state === 'skipped' && (doc.week.sessions.Mer || { state: 'todo' }).state === 'todo', doc.week.sessions);
+    ok('A9 plus de séance en retard à trancher', await page.$('#notice-late') === null);
     await layout(page, 'A9 seance avec douleur suivie');
     ok('A9 douleur suivie redemandée', await page.$('#pain-card') !== null);
     await page.click('#pain-card .chip');                              // 0 sur 10
     doc = await stored(page);
-    ok('A9 lundi et mardi passés', doc.week.sessions.Lun.state === 'skipped' && doc.week.sessions.Mar.state === 'skipped');
+    ok('A9 la réponse commence la séance', doc.week.sessions.Mer.state === 'active');
     // Une back-off à la limite : on arrête les back-offs, ou on continue plus léger
     const wi = C.sessionCalc(doc, 'Mer').view.items.filter(function (it) { return it.bo && it.bo.rows.length >= 2 && !it.stopped; })[0].i;
     await openCard(page, wi);
@@ -411,11 +555,22 @@ async function finishSession(page) {
 
     // ---- A10. Trois semaines plus tard : semaine close, puis absence
     await reopen(page, '2027-01-04');
+    await page.waitForSelector('#page-seance');
     t = await layout(page, 'A10 retour apres absence');
-    has('A10 absence signalée', t, 'Absence de 2 semaines');
+    has('A10 bilans à lire annoncés en tête de séance, sur une seule ligne', await text(page, '#notice-events'), 'à lire');
+    ok('A10 une seule ligne', (await page.$$('#notices .notice')).length === 1);
     doc = await stored(page);
     ok('A10 plan valide au retour', C.validate(doc).errors.length === 0, C.validate(doc).errors);
     ok('A10 e1RM de reprise abaissés', doc.st.E.squat < 170 * 0.96, doc.st.E);
+    // Passer la séance sans la commencer, puis la remettre
+    await page.click('#skip-session');
+    await page.waitForSelector('#page-aujourdhui');
+    ok('A10 séance passée d\'un geste', (await stored(page)).week.sessions.Lun.state === 'skipped');
+    t = await layout(page, 'A10 tableau de bord au retour');
+    has('A10 absence signalée (tableau de bord : les bilans en entier)', t, 'Absence de 2 semaines');
+    await page.click('#strip-Lun');
+    await page.click('#sheet-unskip');
+    ok('A10 séance remise', (await stored(page)).week.sessions.Lun.state === 'todo');
     await tab(page, 'historique');
     await page.click('#hist-tab-events');
     await layout(page, 'A10 bilans');
@@ -473,6 +628,7 @@ async function finishSession(page) {
     await page.emulateMedia({ colorScheme: 'dark' });
     ok('A13 thème sombre', (await page.evaluate(function () { return getComputedStyle(document.body).backgroundColor; })) === 'rgb(17, 19, 21)');
     await layout(page, 'A13 aujourdhui sombre');
+    if (await page.$('#start-session')) { await page.click('#start-session'); await page.waitForSelector('#page-seance'); await layout(page, 'A13 seance sombre'); await home(page); }
     await tab(page, 'progression');
     await layout(page, 'A13 progression sombre');
     await page.emulateMedia({ colorScheme: 'light' });
@@ -497,18 +653,32 @@ async function finishSession(page) {
     await reopen(pb, day);
 
     // ---- B1. Mock meet
-    has('B1 mock meet proposé', await text(pb, '#focus-session'), 'Mock');
-    await pb.click('#start-session');
     await pb.waitForSelector('#page-seance');
+    has('B1 l\'app s\'ouvre sur le mock meet', await text(pb, '#page-seance'), 'Mock meet');
     await layout(pb, 'B1 mock meet');
     const mv = C.sessionCalc(await stored(pb), C.dayName(d2, day)).view;
     const mi = mv.items.filter(function (it) { return it.mock; })[0];
+    await openCard(pb, mi.i);
     has('B1 ouverture prévue', await text(pb, '#mock-' + mi.i + '-next'), fr(mi.mock.next.load));
-    await pb.click('#mock-' + mi.i + '-made');
+    // Depuis la barre du bas : l'échauffement se passe d'un geste, puis l'essai réussi demande son RPE
+    if (mv.steps[0].kind === 'warmup' && mv.steps[0].i === mi.i) {
+      await pb.click('#dock-more');
+      await pb.click('#more-step');
+      has('B1 un palier passé : le suivant', await flat(pb, '#dock-what'), 'Échauffement 2/');
+      ok('B1 passer un palier ne lance pas le chrono', await pb.$('#rest') === null);
+      await pb.click('#dock-more');
+      await layout(pb, 'B1 feuille passer l echauffement');
+      await pb.click('#more-all');
+    }
+    has('B1 barre du bas : premier essai', await flat(pb, '#dock-next'), 'Essai 1 ' + fr(mi.mock.next.load) + ' kg');
+    has('B1 barre du bas : réussi ou raté', await flat(pb, '#dock-next'), 'Raté');
+    await pb.click('#dock-ok');
     await layout(pb, 'B1 mock rpe');
     await pb.click('[id="mock-' + mi.i + '-rpe-8"]');
     let after = C.sessionCalc(await stored(pb), C.dayName(d2, day)).view.items[mi.i].mock;
     ok('B1 premier essai enregistré', after.done.length === 1 && !!after.next, after);
+    has('B1 repos entre deux essais : long, comme en compétition', await flat(pb, '#rest'), 'Repos ' + clock(after.rest));
+    ok('B1 six minutes aux réglages de départ', after.rest === 360, after.rest);
     has('B1 deuxième essai calculé', await text(pb, '#mock-' + mi.i + '-next'), fr(after.next.load));
     await pb.click('#mock-' + mi.i + '-made');
     await pb.click('[id="mock-' + mi.i + '-rpe-9"]');
@@ -524,8 +694,8 @@ async function finishSession(page) {
     ok('B2 le coach arrive aux ouvertures', day < comp, day);
     await inject(pb, d2);
     await reopen(pb, day);
-    await pb.click('#start-session');
     await pb.waitForSelector('#page-seance');
+    ok('B2 le chrono du mock meet ne suit pas dans une autre séance', await pb.$('#rest') === null);
     const ov = C.sessionCalc(await stored(pb), C.dayName(d2, day)).view;
     const oi = ov.items.filter(function (it) { return it.opener; })[0];
     await openCard(pb, oi.i);
@@ -544,6 +714,8 @@ async function finishSession(page) {
     C.advance(d2, comp);
     await inject(pb, d2);
     await reopen(pb, comp);
+    ok('B3 le jour J, l\'app s\'ouvre sur la compétition', (await pb.waitForSelector('#meet-card-squat', { timeout: 5000 }).catch(function () { return null; })) !== null);
+    await home(pb);
     t = await layout(pb, 'B3 aujourdhui jour J');
     has('B3 jour de compétition annoncé', t, 'Jour de compétition');
     await pb.click('#start-session');
@@ -571,6 +743,8 @@ async function finishSession(page) {
     // Le lundi suivant : retour aux cycles
     await reopen(pb, C.addDays(comp, 2));
     t = await layout(pb, 'B3 apres la competition');
+    await home(pb);
+    await layout(pb, 'B3 tableau de bord apres la competition');
     const d4 = await stored(pb);
     ok('B3 après la compétition : nouveau cycle, plan valide', d4.comp === null && C.validate(d4).errors.length === 0 && d4.plan[d4.w].block !== 'COMP', d4.plan.slice(d4.w, d4.w + 4).map(C.weekShort));
     await ctxB.close();
@@ -590,6 +764,8 @@ async function finishSession(page) {
     await pc.goto(web.url);
     await inject(pc, d5);
     await reopen(pc, '2027-10-04');
+    if (ok('C l\'app s\'ouvre sur la séance du jour', await pc.$('#page-seance') !== null)) await layout(pc, 'C seance apres 10 mois');
+    await home(pc);
     t = await layout(pc, 'C aujourdhui apres 10 mois');
     await tab(pc, 'programme');
     await layout(pc, 'C programme');
@@ -611,9 +787,16 @@ async function finishSession(page) {
     await pc.setViewportSize({ width: 320, height: 640 });
     await tab(pc, 'aujourdhui');
     await layout(pc, 'C aujourdhui 320');
-    await pc.click('#start-session').catch(function () {});
-    if (await pc.$('#late-skip')) await pc.click('#late-skip');
-    if (ok('C séance ouverte sur écran étroit', await pc.$('#page-seance') !== null)) { await layout(pc, 'C seance 320'); await pc.click('#session-back'); }
+    await pc.click('#start-session');
+    if (ok('C séance ouverte sur écran étroit', (await pc.waitForSelector('#page-seance', { timeout: 5000 }).catch(function () { return null; })) !== null)) {
+      await layout(pc, 'C seance 320');
+      await pc.click('#dock-ok');                                      // la barre du bas avec le chrono, sur l'écran le plus étroit
+      if (await pc.$('#push-no')) await pc.click('#push-no');
+      if (ok('C chrono lancé sur écran étroit', (await pc.waitForSelector('#rest', { timeout: 5000 }).catch(function () { return null; })) !== null)) await layout(pc, 'C seance 320 chrono');
+      await pc.click('#dock-more');
+      if (await pc.$('.sheet')) { await layout(pc, 'C feuille 320'); await pc.click('#more-cancel'); }
+      await home(pc);
+    }
     await tab(pc, 'programme');
     await layout(pc, 'C programme 320');
     await tab(pc, 'progression');
@@ -623,6 +806,9 @@ async function finishSession(page) {
     await pc.setViewportSize({ width: 820, height: 1180 });
     await tab(pc, 'aujourdhui');
     await layout(pc, 'C aujourdhui tablette');
+    await pc.click('#start-session');
+    await pc.waitForSelector('#page-seance');
+    await layout(pc, 'C seance tablette');
     await ctxC.close();
 
     // =================================================================================================
@@ -703,6 +889,8 @@ async function finishSession(page) {
     await inject(A.page, d6);
     await reopen(A.page, '2026-12-16');
     await until('E1 la copie du téléphone est dans le compte', function () { return !!acc('state') && acc('state').n === n6 && !!acc('log-0'); });
+    ok('E1 le téléphone s\'ouvre sur la séance du jour', await A.page.$('#page-seance') !== null);
+    await home(A.page);
     await tab(A.page, 'profil');
     t = await layout(A.page, 'E profil version artefact');
     has('E1 Profil : enregistré dans le compte', t, 'dans ton compte Claude');
@@ -712,15 +900,12 @@ async function finishSession(page) {
     const B = await hosted('b');
     await setDate(B.page, '2026-12-16');
     await B.page.goto(web.url + 'artefact');
-    await B.page.waitForSelector('#page-aujourdhui');
+    await B.page.waitForSelector('#page-seance');
     has('E2 message', await toastOf(B.page, 'retrouvées'), 'Données retrouvées dans ton compte');
-    ok('E2 le deuxième téléphone a tout le journal', (await stored(B.page)).log.length === n6);
-    await layout(B.page, 'E aujourdhui deuxieme telephone');
+    ok('E2 le deuxième téléphone a tout le journal, et s\'ouvre lui aussi sur la séance du jour', (await stored(B.page)).log.length === n6);
+    await layout(B.page, 'E seance deuxieme telephone');
 
     // ---- E3. Séance faite sur le deuxième téléphone : elle arrive dans le compte, puis sur le premier
-    await B.page.click('#start-session');
-    if (await B.page.$('#late-skip')) await B.page.click('#late-skip');
-    await B.page.waitForSelector('#page-seance');
     await doSession(B.page);
     await finishSession(B.page);
     await until('E3 la séance est dans le compte', function () { return acc('state').n === n6 + 1; });
@@ -733,11 +918,8 @@ async function finishSession(page) {
     // ---- E4. Le lendemain, sans réseau : séance sur le premier téléphone, pesée sur le second entre-temps
     await wake(A.page, '2026-12-17');
     await wake(B.page, '2026-12-17');
-    await A.page.waitForSelector('#start-session');
+    ok('E4 un autre jour : au retour sur l\'app, la séance du jour', (await A.page.waitForSelector('#page-seance', { timeout: 5000 }).catch(function () { return null; })) !== null && (await B.page.waitForSelector('#page-seance', { timeout: 5000 }).catch(function () { return null; })) !== null);
     net.a = false;
-    await A.page.click('#start-session');
-    if (await A.page.$('#late-skip')) await A.page.click('#late-skip');
-    await A.page.waitForSelector('#page-seance');
     await doSession(A.page);
     await finishSession(A.page);
     ok('E4 séance enregistrée sur le téléphone sans réseau', (await stored(A.page)).log.length === n6 + 2 && acc('state').n === n6 + 1);
@@ -745,8 +927,7 @@ async function finishSession(page) {
     await A.page.waitForFunction(function () { return document.getElementById('data-card').textContent.indexOf('pas pu être mise à jour') >= 0; }, null, { timeout: 8000 }).catch(function () {});
     has('E4 Profil : la copie du compte attend', await text(A.page, '#data-card'), 'n\'a pas pu être mise à jour');
     await layout(A.page, 'E profil sans reseau');
-    await tab(B.page, 'aujourdhui');
-    await B.page.locator('#weigh-input').fill('81,9');
+    await B.page.locator('#weigh-input').fill('81,9');                 // pesée du matin, depuis la séance
     await B.page.locator('#weigh-input').blur();
     await until('E4 la pesée du second téléphone est dans le compte', function () { return JSON.parse(acc('state').json).weighIns.some(function (w) { return w.kg === 81.9; }); });
     net.a = true;
@@ -789,14 +970,13 @@ async function finishSession(page) {
     watch(f2, errors);
     await setDate(f2, '2026-12-16');
     await f2.goto(web.url);
-    await f2.waitForSelector('#page-aujourdhui');
+    await f2.waitForSelector('#page-seance');
+    await home(f2);
     await f2.locator('#weigh-input').fill('81,7');
     await f2.locator('#weigh-input').blur();
     has('F message dans l\'onglet resté ouvert', await toastOf(f1, 'onglet'), 'Mis à jour depuis un autre onglet');
     ok('F l\'onglet resté ouvert a la pesée', await f1.evaluate(function () { return window.PLApp.app.doc.weighIns.some(function (w) { return w.kg === 81.7; }); }));
-    await f1.click('#start-session');
-    if (await f1.$('#late-skip')) await f1.click('#late-skip');
-    await f1.waitForSelector('#page-seance');
+    ok('F l\'onglet resté ouvert est toujours sur la séance', await f1.$('#page-seance') !== null);
     await doSession(f1);
     await finishSession(f1);
     doc = await stored(f1);

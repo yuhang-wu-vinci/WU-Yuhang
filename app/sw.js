@@ -3,7 +3,7 @@
 // coup (jamais un mélange d'ancien et de nouveau code). VERSION est l'empreinte des fichiers : elle se recalcule avec
 // `node app/test/pack.js --write`, et les tests échouent si elle n'est plus à jour.
 // La version publiée comme artefact claude.ai n'utilise pas ce fichier.
-const VERSION = 'c79f3ddff47c';
+const VERSION = 'af0110dfe011';
 const SHELL = 'coach-pl-' + VERSION;
 const FONTS = 'coach-pl-fonts';
 const FILES = [

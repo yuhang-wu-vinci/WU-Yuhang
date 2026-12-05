@@ -1,12 +1,15 @@
-// Orchestrateur de l'app (« coach ») : il enchaîne les fonctions pures du moteur (engine.js, spécification v0.6) dans le
+// Orchestrateur de l'app (« coach ») : il enchaîne les fonctions pures du moteur (engine.js, spécification v0.7) dans le
 // temps réel. Le moteur sait calculer une semaine, valider une série, décider en fin de semaine ou faire un bilan de
 // cycle ; le coach sait quel jour on est, quelle séance vient, ce qui a été fait, et il appelle la bonne fonction au bon
 // moment (boucle automatique, §3 de la spécification) :
 //   inscription      create            plan (buildPlan), lift prioritaire (detectPriority), calendrier (placeDeloads)
 //   séance du jour   sessionCalc       weekSessions → sessionToday (check-in, série témoin) → sessionWarmups → trimSession
-//   série validée    input, sessionCalc applyTopSetKF, backoffAfter, backoffCheck, applyStraightSet (rejoués depuis l'état
-//                                      du début de séance : une erreur de saisie se corrige)
-//   fin de séance    finishSession     état du moteur, buffers (applyBackoffs), renforcement (accessoryNext), douleur, journal
+//   série validée    act, sessionCalc   applyTopSetKF, backoffAfter, backoffCheck, applyStraightSet (rejoués depuis l'état
+//                                      du début de séance : une erreur de saisie se corrige) ; la première série cochée
+//                                      commence la séance ; chaque série porte son repos (restFor) et le déroulé dit
+//                                      laquelle vient ensuite (steps)
+//   fin de séance    finishSession     état du moteur, buffers (applyBackoffs), renforcement (accessoryNext), douleur,
+//                                      journal, rythme de l'athlète (learnPace)
 //   fin de semaine   advance           fatigueSignals → weeklyDecision → deload repoussé (canPushDeload) → weekKF
 //   semaine perdue   advance           lostWeek, absence, repriseE1rm
 //   fin de cycle     runCycleReview    cycleReview, detectPriority, weakPoints, rotateVariants, markNewVariants, cycle suivant
@@ -29,6 +32,7 @@
   // Reprise (§14) : une semaine sans entraînement → e1RM × 0,97 ; 14 jours ou plus → × 0,95. Un deload sauté seul est un
   // deload passif (§7.10) : rien.
   const IDLE = { one: P.REPRISE.lostWeek, two: P.REPRISE.absence };
+  const REST_KEYS = ['short', 'normal', 'long'];
 
   // ---------- Dates : un jour est un entier, jour 0 = lundi de la 1re semaine du plan (comme dans le moteur)
   function clone(x) { return x == null ? x : JSON.parse(JSON.stringify(x)); }
@@ -50,8 +54,12 @@
   }
   function optOf(doc, st) {
     const p = doc.profile;
-    return { inc: p.inc, buffer: 0.02, delta: 1, buffers: (st || doc.st).buffers || {}, equipment: p.equipment || [], pullups: { weighted: !!p.pullupsWeighted } };
+    return { inc: p.inc, buffer: 0.02, delta: 1, buffers: (st || doc.st).buffers || {}, equipment: p.equipment || [], pullups: { weighted: !!p.pullupsWeighted },
+      rest: REST_KEYS.indexOf(p.rest) >= 0 ? p.rest : 'normal' };
   }
+  // Durées (§14) : le déroulé réel de la séance, au rythme appris de l'athlète (learnPace)
+  function paceOf(doc) { return doc.pace > 0 ? doc.pace : P.PACE.def; }
+  function timeOf(doc, p) { return { E: p.E, opt: p.opt, ratios: p.ratios, pace: paceOf(doc) }; }
   function phaseOf(doc, w) { return P.phaseAt(doc.timeline, 7 * Math.max(0, w)); }
   function rateOf(doc, w) {
     let r = null;
@@ -89,11 +97,13 @@
   function weekShort(wk) {
     if (wk.off) return 'REPOS';
     if (wk.peak) return { R1: 'RÉAL', R2: 'MOCK', R3: 'RÉAL', TAPER: 'AFF.', COMP: 'COMP.' }[wk.peak];
+    if (wk.post) return 'RÉCUP';
     return { ACC: 'ACC', TRANS: 'TRANS', INT: 'INT', DELOAD: 'DELOAD', CALIB: 'INTRO', OFF: 'REPOS' }[wk.block];
   }
   function weekName(wk) {
     if (wk.off) return wk.absence ? 'Absence' : wk.block === 'DELOAD' ? 'Deload passif (sans salle)' : 'Semaine sans salle';
     if (wk.peak) return { R1: 'Réalisation · singles @ 8', R2: 'Réalisation · mock meet', R3: 'Réalisation · derniers singles', TAPER: 'Affûtage · ouvertures', COMP: 'Semaine de compétition' }[wk.peak];
+    if (wk.post) return 'Transition · récupération après la compétition';
     if (wk.block === 'DELOAD') return wk.reactive ? 'Deload réactif' : 'Deload' + (wk.prevBlock ? ' après ' + P.BLOCKS[wk.prevBlock].label.toLowerCase() : '');
     if (wk.block === 'CALIB') return 'Semaine d\'introduction';
     const base = P.BLOCKS[wk.block].label;
@@ -172,8 +182,9 @@
     return P.buildPlan(Object.assign({ goal: 'offseason' }, o));
   }
   function appendCycle(doc) {
-    const w0 = doc.plan.length;
-    setPlan(doc, doc.plan.concat(P.buildPlan({ goal: 'offseason', phase: phaseOf(doc, w0), level: doc.profile.level })));
+    const w0 = doc.plan.length, last = doc.plan[w0 - 1];
+    const afterMeet = !!last && last.block === 'COMP' && !last.off;
+    setPlan(doc, doc.plan.concat(P.buildPlan({ goal: 'offseason', phase: phaseOf(doc, w0), level: doc.profile.level, afterMeet: afterMeet })));
   }
 
   // ---------- Lift prioritaire (§6.4) : détecté par le moteur, le choix de l'athlète l'emporte
@@ -294,13 +305,14 @@
       schema: SCHEMA, config: P.CONFIG_VERSION, start: mondayOf(o.start),
       profile: { sex: o.sex === 'F' ? 'F' : 'M', level: level, tpl: [3, 4, 5].indexOf(+o.tpl) >= 0 ? +o.tpl : 5, inc: normInc(o.inc),
         equipment: (o.equipment || []).slice(), pullupsWeighted: !!o.pullupsWeighted, priority: o.priority || 'auto', weak: clone(o.weak || {}),
-        bodyweight: o.bodyweight ? +o.bodyweight : null, classLimit: o.classLimit ? +o.classLimit : null, weighIn: o.weighIn === '24h' ? '24h' : '2h', certainty: certainty },
+        bodyweight: o.bodyweight ? +o.bodyweight : null, classLimit: o.classLimit ? +o.classLimit : null, weighIn: o.weighIn === '24h' ? '24h' : '2h', certainty: certainty,
+        rest: REST_KEYS.indexOf(o.rest) >= 0 ? o.rest : 'normal', sound: o.sound !== false, vibrate: o.vibrate !== false },
       E0: clone(E),
       timeline: [{ start: 0, type: phase, targetRate: o.targetRate != null ? +o.targetRate : RATE_DEFAULT[phase] }],
       comp: o.comp ? { date: o.comp } : null, calendar: [], plan: [], w: 0, tplNext: null,
       st: { E: E, ratios: {}, prev: {}, lastComp: {}, buffers: {}, log: [], streak: {}, tech: {}, fails: {}, prevStraight: {},
         kf: P.kalmanInit(E, { level: level, phase: phase, calib: certainty !== 'known' }) },
-      learn: { multiplier: { squat: 1, bench: 1, deadlift: 1 }, volumeOffset: zeros(), rpeBonus: zeros() },
+      learn: { multiplier: { squat: 1, bench: 1, deadlift: 1 }, volumeOffset: zeros(), rpeBonus: zeros() }, pace: P.PACE.def,
       variants: { variants: {}, retired: {} }, acc: {}, pain: {},
       flags: { aggressive: false, techCap: {}, priorityLift: null, priorityInfo: null, nutNotes: [] },
       cycle: newCycle(1, E, true, {}), block: null, wave: null, prevScore: 0, week: newWeek(), idle: { n: 0, f: 1 }, away: null, pre: null,
@@ -677,12 +689,15 @@
     t0.items.forEach(function (it, i) { const f = S.items[keys[i]] && S.items[keys[i]].witness; if (f) wit[it.exId] = f; });
     const ses = P.sessionToday(Object.assign({}, p, { day: day, checkin: checkin, witness: wit }));
     view.zone = ses.zone; view.zoneLabel = P.ZONE_LABEL[ses.zone]; view.checkin = S.checkin || null; view.swap = ses.swap || null;
-    view.minutesFull = Math.round(P.sessionMinutes(ses));
+    // Durée (§14, v0.7) : le déroulé réel (échauffements, séries, repos prescrits), au rythme appris de l'athlète
+    const tOpt = timeOf(doc, p), flow = P.sessionSteps(ses, tOpt);
+    eff.estimate = flow.reduce(function (a, x) { return a + x.exec + x.rest; }, 0) / 60;
+    view.minutesFull = Math.round(eff.estimate * tOpt.pace);
     // Manque de temps (§14) : séance coupée dans l'ordre du moteur
     let trimmed = null;
     const cutItem = {}, cutAcc = {};
     if (S.minutes) {
-      const tr = P.trimSession(ses, S.minutes);
+      const tr = P.trimSession(ses, S.minutes, tOpt);
       trimmed = {};
       let j = 0;
       ses.items.forEach(function (it, i) {
@@ -697,8 +712,13 @@
     let st = doc.st;
     const painStop = {};
     (S.painNew || []).forEach(function (r) { if (r.score >= P.PAIN.stop && r.key) painStop[r.key] = r; });
-    let total = 0, resolved = 0;
-    const count = function (state) { total++; if (state !== 'todo') resolved++; if (state === 'done') eff.work++; };
+    let total = 0, resolved = 0, doneRows = 0, hasMock = false;
+    const count = function (state) { total++; if (state !== 'todo') resolved++; if (state === 'done') { eff.work++; doneRows++; } };
+    // Déroulé (v0.7) : chaque série comptée, dans l'ordre de la séance. Le repos prescrit après elle (§9.8) dépend de ce
+    // qui reste à faire ensuite (même exercice, autre exercice, plus rien) : il est posé une fois la séance calculée.
+    // x : { id, ex (exercice), rest(last) → secondes, step() → ce que l'écran affiche, warm() → paliers d'échauffement à faire }
+    const seq = [];
+    const reg = function (row, x) { x.row = row; seq.push(x); return row; };
 
     view.items = ses.items.map(function (it0, i) {
       const key = keys[i], inp = S.items[key] || {};
@@ -707,9 +727,30 @@
       const stopped = cutItem[i] ? 'cut' : painStop[key] ? 'pain' : inp.stop ? 'athlete' : null;
       const V = { key: key, i: i, exId: it.exId, name: it.name, lift: lift, role: it.role, roleLabel: P.ROLE_LABEL[it.role] || null, note: it.note || null,
         replaces: it.replaces || null, pain: !!it.pain, partialDeload: !!it.partialDeload, movedFrom: it.movedFrom || null, zone: it0.zone, witness: it0.witness || null,
-        warmup: warm.items[i].warmup, warmDone: inp.warm || {}, stopped: stopped, inc: o1.inc, top: null, bo: null, groups: [], mock: null, opener: null };
+        warmup: null, warmDone: inp.warm || {}, warmSkip: !!inp.warmSkip, stopped: stopped, inc: o1.inc, top: null, bo: null, groups: [], mock: null, opener: null, leadIn: 0 };
       const first = it.lines[0];
+      const wu = warm.items[i].warmup;
+      V.warmup = wu.map(function (x, k) { return Object.assign({}, x, { rest: P.restFor(x, { lift: lift, first: first, lastWarmup: k === wu.length - 1, opt: p.opt }) }); });
+      // Du début de l'exercice à la fin de sa première série de travail (pour dater le début d'une séance commencée sans rien cocher)
+      flow.forEach(function (x) { if (x.item === i && x.kind === 'warmup') V.leadIn += x.exec + x.rest; });
+      const firstWork = flow.filter(function (x) { return x.item === i && x.kind !== 'warmup'; })[0];
+      if (firstWork) V.leadIn += firstWork.exec;
       const set = function (rec) { eff.sets.push(Object.assign({ exId: it.exId, role: it.role }, rec)); };
+      const base = function (o) { return Object.assign({ i: i, key: key, name: V.name, lift: lift }, o); };
+      // Paliers d'échauffement qui restent à faire : ceux qui suivent le dernier palier coché, tant qu'aucune série de travail n'est validée
+      const started = function () {
+        return !!(inp.top && inp.top.status) || !!(inp.bo && inp.bo.length) || !!inp.opener || !!(inp.mock && inp.mock.length) ||
+          Object.keys(inp.sets || {}).some(function (li) { return (inp.sets[li] || []).length; });
+      };
+      const warmLeft = function () {
+        if (stopped || inp.warmSkip || started()) return [];
+        let from = 0;
+        V.warmup.forEach(function (x, k) { if (V.warmDone[k]) from = k + 1; });
+        return V.warmup.slice(from).map(function (x, q) {
+          const k = from + q;
+          return base({ id: 'x' + i + '-warm-' + k, kind: 'warmup', k: k, load: x.load, reps: x.reps, repsTo: x.repsTo || null, bar: !!x.bar, witness: !!x.witness, pos: k + 1, of: V.warmup.length, rest: x.rest });
+        });
+      };
       // Lignes simples : ✓ ou ✗ par série
       const plain = function (line, li, sets) {
         const rows = [];
@@ -718,7 +759,9 @@
           const s = sets && sets[k];
           const state = s === 'ok' || s === 'failed' ? 'done' : s === 'skip' ? 'skipped' : stopped ? 'stopped' : 'todo';
           if (s === 'ok') done++;
-          rows.push({ k: k, state: state, s: s || null });
+          rows.push(reg({ k: k, state: state, s: s || null }, { id: 'x' + i + '-set-' + li + '-' + k, ex: i, warm: warmLeft,
+            rest: function (last) { return P.restFor(line, { lift: lift, last: last, opt: p.opt }); },
+            step: function () { return base({ kind: line.kind, li: li, k: k, load: line.load, reps: line.reps, rpe: line.rpe == null ? null : line.rpe, pctLabel: line.pctLabel || null, pos: k + 1, of: line.n }); } }));
           count(state);
         }
         return { li: li, kind: line.kind, line: line, rows: rows, done: done };
@@ -735,6 +778,10 @@
         V.top = { line: line, prescribed: first.load, base: t0.items[i].lines[0].load, kind: kind, control: !!first.control, loadChanged: loadChanged, inp: tin,
           before: st.E[lift], state: tin ? 'done' : stopped ? 'stopped' : 'todo', sticking: P.WEAK_POINTS[lift] };
         count(V.top.state);
+        // Repos après le top set : d'après le RPE réel dès que l'athlète l'a dit (plus dur : plus long)
+        reg(V.top, { id: 'x' + i + '-top', ex: i, warm: warmLeft,
+          rest: function (last) { return P.restFor(line, { lift: lift, rpe: V.top.obs ? V.top.obs.rpe : null, last: last, opt: p.opt }); },
+          step: function () { return base({ kind: first.kind, load: line.load, reps: line.reps, rpe: line.rpe, control: !!first.control, pos: 1, of: 1 }); } });
         if (tin) {
           const gap = tin.status === 'easier' || tin.status === 'harder' ? (tin.gap == null ? null : tin.gap) : null;
           const repsDone = tin.status === 'failed' ? (tin.repsDone == null ? Math.max(0, line.reps - 1) : tin.repsDone) : null;
@@ -754,6 +801,11 @@
         } else if (stopped) set({ kind: 'skipped', planned: first.kind, reps: line.reps, rpe: line.rpe, load: line.load });
         if (bo) {
           const B = { planned: bo, line: bo, locked: !tin, rows: [], choice: null, stop: null, lighter: false, optional: false, buffer: o1.buffer };
+          const boRow = function (row) {
+            return reg(row, { id: 'x' + i + '-bo-' + row.k, ex: i, warm: warmLeft,
+              rest: function (last) { return P.restFor(B.line, { lift: lift, rpe: row.rpe == null ? null : row.rpe, last: last, opt: p.opt }); },
+              step: function () { return base({ kind: 'backoff', k: row.k, load: row.load, reps: B.line.reps, rpe: B.line.rpe, pos: row.k + 1, of: B.rows.length, locked: B.locked }); } });
+          };
           if (tin) {
             const after = P.backoffAfter(line, bo, V.top.obs, o1);
             B.line = after; B.rule = after.rule; B.optional = !!after.optional;
@@ -762,10 +814,10 @@
             if (after.optional) { B.choice = inp.boChoice || null; if (inp.boChoice !== 'one') n = 0; }
             for (let k = 0; k < n; k++) {
               const s = sets[k];
-              if (!s || halted) { const state = halted ? 'stopped' : 'todo'; B.rows.push({ k: k, state: state, load: loadNow }); count(state); continue; }
-              if (s === 'skip') { B.rows.push({ k: k, state: 'skipped', load: loadNow, s: s }); count('skipped'); continue; }
+              if (!s || halted) { const state = halted ? 'stopped' : 'todo'; B.rows.push(boRow({ k: k, state: state, load: loadNow })); count(state); continue; }
+              if (s === 'skip') { B.rows.push(boRow({ k: k, state: 'skipped', load: loadNow, s: s })); count('skipped'); continue; }
               const x = toSet(s), chk = P.backoffCheck(Object.assign({}, after, { load: loadNow }), x, o1);
-              B.rows.push({ k: k, state: 'done', load: loadNow, s: s, rpe: chk.rpe });
+              B.rows.push(boRow({ k: k, state: 'done', load: loadNow, s: s, rpe: chk.rpe }));
               count('done');
               if (loadNow === after.load) learn.push(x);
               if (x.status === 'failed') eff.misses[lift]++;
@@ -782,7 +834,7 @@
               sets: B.rows.filter(function (r) { return r.state === 'done'; }).map(function (r) { const x = toSet(r.s); return Object.assign({ status: x.status }, x.gap ? { gap: x.gap } : {}, r.load !== after.load ? { load: r.load } : {}); }) },
               B.stop ? { stopped: B.stop.reason } : {}));
           } else {
-            for (let k = 0; k < bo.n; k++) { const state = stopped ? 'stopped' : 'todo'; B.rows.push({ k: k, state: state, load: bo.load }); count(state); }
+            for (let k = 0; k < bo.n; k++) { const state = stopped ? 'stopped' : 'todo'; B.rows.push(boRow({ k: k, state: state, load: bo.load })); count(state); }
           }
           V.bo = B;
         }
@@ -796,7 +848,13 @@
         if (!stopped && done.length < 3) next = P.nextAttempt({ lift: lift, mode: mode, planned: planned, done: done, opt: p.opt });
         V.mock = { mode: mode, planned: planned, done: done, next: next && !next.pass ? next : null, pass: next && next.pass ? next.reason : null, before: st.E[lift] };
         const open = !!V.mock.next && !inp.mockEnd;
+        hasMock = true;
+        V.mock.state = stopped ? 'stopped' : open ? 'todo' : 'done';
         total++; if (!open || stopped) resolved++;
+        // Essais : 6 min entre deux essais du même lift (§9.8)
+        reg(V.mock, { id: 'x' + i + '-mock', ex: i, warm: warmLeft, same: function () { return open && done.length > 0; },
+          rest: function (last) { return P.restFor(first, { lift: lift, last: last, opt: p.opt }); },
+          step: function () { return base({ kind: 'mock', load: V.mock.next.load, reps: 1, rpe: null, pos: done.length + 1, of: 3 }); } });
         if (done.length) {
           eff.work += done.length;
           const r = P.applyMock(st, lift, done, p.opt);
@@ -809,6 +867,9 @@
         const state = oin ? 'done' : stopped ? 'stopped' : 'todo';
         V.opener = { line: first, inp: oin, state: state };
         count(state);
+        reg(V.opener, { id: 'x' + i + '-opener', ex: i, warm: warmLeft,
+          rest: function (last) { return P.restFor(first, { lift: lift, last: last, opt: p.opt }); },
+          step: function () { return base({ kind: 'opener', load: first.load, reps: 1, rpe: null, pos: 1, of: 1 }); } });
         if (oin) {
           const c = P.checkOpener({ lift: lift, opener: first.load, done: { made: oin.made !== false, rpe: oin.rpe == null ? null : oin.rpe }, opt: p.opt });
           V.opener.check = c;
@@ -839,30 +900,57 @@
     });
 
     // Renforcement (§9.7) : double progression
+    // Une coche par série (§10.5, v0.7) : inp.sets séries faites aux reps visées. Toutes cochées : l'exercice progresse
+    // comme avec ✓ ; s'il en manque à la fin de la séance, rien ne change (accessoryNext, 'partial').
     view.acc = ses.acc.map(function (a) {
       const inp = S.acc[a.accId] || {}, meta = P.ACCESSORIES[a.accId], pu = P.isUnweightedPullup(a.accId, p.opt);
       const cut = !!cutAcc[a.accId];
-      const state = inp.res === 'done' || inp.res === 'reps' ? 'done' : inp.res === 'skip' ? 'skipped' : cut ? 'stopped' : 'todo';
+      const nDone = inp.res === 'done' || inp.res === 'reps' ? a.sets : inp.res === 'skip' ? 0 : Math.max(0, Math.min(a.sets, inp.sets || 0));
+      const state = inp.res === 'skip' ? 'skipped' : nDone >= a.sets ? 'done' : cut ? 'stopped' : 'todo';
       const load = inp.load != null ? inp.load : a.load != null ? a.load : null;
       const V = { accId: a.accId, name: a.name, sets: a.sets, reps: a.reps, rir: a.rir, target: a.target == null ? a.reps[0] : a.target, load: load,
         unit: P.ACC_UNIT[meta.equip], step: meta.equip === 'barbell' ? 2.5 : P.ACC_STEP[meta.equip], noLoad: pu, level: a.level || 0, frozen: !!a.frozen, pain: !!a.pain,
-        optional: !!meta.optional, cut: cut, state: state, inp: inp };
-      count(state);
-      if (inp.res) {
-        const res = inp.res === 'skip' ? { skipped: true } : inp.res === 'reps' && inp.reps && inp.reps.length ? { reps: inp.reps.slice(0, a.sets) } : { done: true };
+        optional: !!meta.optional, cut: cut, state: state, done: nDone, rows: [], inp: inp };
+      for (let k = 0; k < a.sets; k++) {
+        const rs = k < nDone ? 'done' : state === 'skipped' ? 'skipped' : cut ? 'stopped' : 'todo';
+        V.rows.push(reg({ k: k, state: rs }, { id: 'acc-' + a.accId + '-s' + k, ex: 'acc:' + a.accId,
+          rest: function (last) { return P.restFor({ kind: 'accessory' }, { accId: a.accId, last: last, opt: p.opt }); },
+          step: function () { return { kind: 'accessory', accId: a.accId, k: k, name: a.name, load: pu ? null : load, unit: V.unit, noLoad: pu, reps: V.target, range: a.reps, rir: a.rir, pos: k + 1, of: a.sets }; } }));
+        count(rs);
+      }
+      if (inp.res || nDone > 0) {
+        const res = inp.res === 'skip' ? { skipped: true } : inp.res === 'reps' && inp.reps && inp.reps.length ? { reps: inp.reps.slice(0, a.sets) } : nDone >= a.sets ? { done: true } : { sets: nDone };
         if (inp.load != null) res.load = inp.load;
         const nx = P.accessoryNext(a.accId, doc.acc[a.accId] || null, a, res, p.opt);
         eff.acc[a.accId] = nx.state;
         V.change = nx.change;
         if (inp.res !== 'skip') {
-          eff.work += a.sets;
-          eff.accLog.push(Object.assign({ accId: a.accId, sets: a.sets, target: V.target, change: nx.change }, load != null && !pu ? { load: load } : {}, res.reps ? { reps: res.reps } : {}));
+          eff.accLog.push(Object.assign({ accId: a.accId, sets: nDone, target: V.target, change: nx.change }, load != null && !pu ? { load: load } : {}, res.reps ? { reps: res.reps } : {}));
         }
       } else if (inp.load != null) {
         eff.acc[a.accId] = Object.assign({}, doc.acc[a.accId] || {}, { load: inp.load });
       }
       return V;
     });
+
+    // Repos prescrit après chaque série, et déroulé de ce qui reste à faire (la première ligne est la prochaine série)
+    seq.forEach(function (x, j) {
+      if (x.same && x.same()) { x.row.rest = x.rest(false); return; }
+      let nx = null;
+      for (let q = j + 1; q < seq.length && !nx; q++) if (seq[q].row.state === 'todo') nx = seq[q];
+      for (let q = 0; q < j && !nx; q++) if (seq[q].row.state === 'todo') nx = seq[q];
+      x.row.rest = nx ? x.rest(nx.ex !== x.ex) : 0;
+    });
+    view.steps = [];
+    let curEx = null;
+    seq.forEach(function (x) {
+      if (x.row.state !== 'todo') return;
+      if (x.ex !== curEx) { curEx = x.ex; if (x.warm) x.warm().forEach(function (st) { view.steps.push(st); }); }
+      view.steps.push(Object.assign(x.step(), { id: x.id, rest: x.row.rest }));
+    });
+    view.next = view.steps[0] || null;
+    // Séance faite en entier, telle que prévue : sa durée réelle sert à apprendre le rythme de l'athlète (learnPace)
+    view.allDone = total > 0 && doneRows === total && !hasMock && !view.trim;
 
     // Douleur (§12.4) : zones actives à réévaluer à chaque séance, et nouvelles douleurs signalées
     view.painAsk = Object.keys(doc.pain).filter(function (z) { return doc.pain[z].active; })
@@ -902,6 +990,7 @@
     view.E = clone(st.E);
     LIFTS.forEach(function (l) { eff.deltas[l] = +(st.E[l] - doc.st.E[l]).toFixed(2); });
     view.deltas = eff.deltas; view.nudge = [];
+    view.steps = []; view.next = null; view.allDone = false;
     eff.st = st;
     return { view: view, eff: eff };
   }
@@ -911,7 +1000,7 @@
     return Object.keys(S.items).some(function (k) {
       const x = S.items[k];
       return (x.top && x.top.status) || (x.bo && x.bo.length) || x.opener || (x.mock && x.mock.length) || (x.sets && Object.keys(x.sets).some(function (li) { return (x.sets[li] || []).length; }));
-    }) || Object.keys(S.acc).some(function (k) { return S.acc[k].res; });
+    }) || Object.keys(S.acc).some(function (k) { return S.acc[k].res || S.acc[k].sets > 0; });
   }
   function input(doc, day, a) {
     const S = sess(doc, day, true);
@@ -924,7 +1013,13 @@
         return true;
       case 'minutes': S.minutes = a.minutes > 0 ? +a.minutes : null; return true;
       case 'witness': { const x = item(); if (x.top && x.top.status) return false; x.witness = a.feel || null; return true; }
-      case 'warm': { const x = item(); x.warm = Object.assign({}, x.warm || {}); if (a.on) x.warm[a.k] = true; else delete x.warm[a.k]; return true; }
+      case 'warm': {    // palier k coché ou décoché ; { skip } : l'athlète passe l'échauffement (le déroulé va au travail)
+        const x = item();
+        if (a.skip != null) { x.warmSkip = !!a.skip; return true; }
+        x.warm = Object.assign({}, x.warm || {});
+        if (a.on) x.warm[a.k] = true; else delete x.warm[a.k];
+        return true;
+      }
       case 'load': { const x = item(); if (x.top && x.top.status) return false; x.load = a.load == null ? null : +a.load; return true; }
       case 'top': {     // { status, gap, repsDone, technique, sticking } ; status null : annule la validation
         const x = item(), old = x.top || {};
@@ -964,9 +1059,10 @@
       case 'stop': { const x = item(); x.stop = !!a.on; return true; }
       case 'opener': { const x = item(); x.opener = a.made == null && a.rpe == null ? null : { made: a.made !== false, rpe: a.rpe == null ? null : +a.rpe }; return true; }
       case 'mock': { const x = item(); x.mock = (a.attempts || []).slice(0, 3); x.mockEnd = !!a.end; return true; }
-      case 'acc': {     // { res: 'done' | 'reps' | 'skip' | null, reps: [..], load }
+      case 'acc': {     // { sets: n séries cochées } ou { res: 'done' | 'reps' | 'skip' | null, reps: [..] }, et { load }
         const x = (S.acc[a.accId] = Object.assign({}, S.acc[a.accId] || {}));
-        if (a.res !== undefined) x.res = a.res || null;
+        if (a.sets !== undefined) { x.sets = Math.max(0, Math.round(+a.sets) || 0); if (a.res === undefined) x.res = null; }
+        if (a.res !== undefined) { x.res = a.res || null; if (!a.res && a.sets === undefined) x.sets = 0; }
         if (a.reps !== undefined) x.reps = a.reps;
         if (a.load !== undefined) x.load = a.load == null || a.load === '' ? null : Math.max(0, +a.load);
         return true;
@@ -1001,6 +1097,55 @@
       S.startedAt = now || null;
     }
     return true;
+  }
+  // Saisie depuis la page de séance (§10.5, v0.7). Il n'y a plus de bouton « Commencer » : la première saisie commence la
+  // séance. Sa durée, elle, court de la première à la dernière série cochée (startedAt, lastAt) : ni la note de forme donnée
+  // en avance, ni le moment où l'athlète ferme la séance ne la changent. Si la première coche est une série de travail,
+  // la séance a commencé avant, le temps de l'échauffement de l'exercice (leadIn).
+  function isWork(a) {
+    switch (a.t) {
+      case 'top': return !!a.status;
+      case 'bo': case 'set': return !!a.s && a.s !== 'skip';
+      case 'opener': return a.made != null || a.rpe != null;
+      case 'mock': return !!(a.attempts && a.attempts.length);
+      case 'meet': return !!(a.lift && a.attempts && a.attempts.length);
+      case 'acc': return a.res === 'done' || a.res === 'reps' || a.sets > 0;
+      case 'warm': return !!a.on;
+      case 'witness': return !!a.feel;
+    }
+    return false;
+  }
+  function act(doc, day, a, today, now) {
+    const S = sess(doc, day, true);
+    if (S.state === 'done' || S.state === 'skipped') return false;
+    if (!input(doc, day, a)) return false;
+    const work = isWork(a);
+    if (S.state !== 'active') {
+      if (!startSession(doc, day, today, now)) return false;
+      S.startedAt = null;
+    }
+    if (work && now) {
+      if (!S.startedAt) {
+        let lead = 0;
+        if (a.key && a.t !== 'warm' && a.t !== 'witness') {
+          const c = sessionCalc(doc, day), V = c && c.view.items ? c.view.items.filter(function (x) { return x.key === a.key; })[0] : null;
+          if (V && V.leadIn > 0) lead = Math.round(V.leadIn * 1000 * paceOf(doc));
+        }
+        S.startedAt = now - lead;
+      }
+      S.lastAt = Math.max(S.lastAt || 0, now);
+    }
+    return true;
+  }
+  // Séances pas encore faites prévues plus tôt dans la semaine que celle de `day` : l'athlète les rattrape ou les passe
+  // avant de commencer celle-ci (une séance passée reporte son Lourd sur une séance qui reste, §14)
+  function before(doc, day) {
+    const idx = P.DAY_INDEX[day];
+    return P.weekSessions(params(doc, doc.w)).filter(function (x) {
+      if (x.special && x.special !== 'meet') return false;
+      const S = doc.week.sessions[x.day];
+      return P.DAY_INDEX[x.day] < idx && (!S || S.state === 'todo');
+    }).map(function (x) { return x.day; });
   }
   // Séance manquée (§14) : chaque Lourd va sur une séance qui reste dans la semaine, ou il est perdu (missedSession)
   function skipSession(doc, day) {
@@ -1041,7 +1186,7 @@
     const calc = sessionCalc(doc, day);
     if (!calc) return null;
     const eff = calc.eff, view = calc.view, w = doc.w, wk = doc.plan[w];
-    const snap = clone({ st: doc.st, acc: doc.acc, pain: doc.pain, flags: doc.flags, cycle: doc.cycle, block: doc.block, meet: doc.meet, idle: doc.idle, away: doc.away,
+    const snap = clone({ st: doc.st, acc: doc.acc, pain: doc.pain, flags: doc.flags, cycle: doc.cycle, block: doc.block, meet: doc.meet, idle: doc.idle, away: doc.away, pace: paceOf(doc),
       tops: doc.week.tops, misses: doc.week.misses, F6: doc.week.F6, painLifts: doc.week.painLifts,
       n: { sticking: doc.sticking.length, checkins: doc.checkins.length, log: doc.log.length, hist: doc.hist.length } });
     const E0 = doc.st.E;
@@ -1072,10 +1217,13 @@
     LIFTS.forEach(function (l) { if (P.techniqueCap(doc.st, l, eff.dayN, !!doc.flags.techCap[l], false).cap) doc.flags.techCap[l] = true; });
     S.state = 'done'; S.work = eff.work; S.finishedAt = now || null;
     if (eff.work > 0) { doc.idle = { n: 0, f: 1 }; doc.away = null; }
+    // Durée réelle : de la première à la dernière série cochée. Une séance faite en entier apprend le rythme de l'athlète.
+    const real = S.startedAt && S.lastAt ? (S.lastAt - S.startedAt) / 60000 : S.startedAt && now ? (now - S.startedAt) / 60000 : null;
+    if (view.allDone && S.startedAt && S.lastAt && eff.estimate > 0) doc.pace = +P.learnPace(paceOf(doc), eff.estimate, real).toFixed(3);
     const rec = { w: w, day: day, date: S.date || dateOfDay(doc, eff.dayN), dayNum: eff.dayN, config: P.CONFIG_VERSION, block: wk.block, peak: wk.peak || null, weekName: view.weekName, phase: view.phase,
       zone: view.zone || null, checkin: S.checkin || null, sets: eff.sets, acc: eff.accLog, E: LIFTS.map(function (l) { return +doc.st.E[l].toFixed(2); }),
       dE: LIFTS.map(function (l) { return +(doc.st.E[l] - E0[l]).toFixed(2); }), work: eff.work, pain: painOut.length ? painOut : undefined,
-      minutes: S.startedAt && now ? Math.max(1, Math.round((now - S.startedAt) / 60000)) : null, special: view.special || undefined, meetTotal: view.meetTotal || undefined };
+      minutes: real != null ? Math.max(1, Math.round(real)) : null, special: view.special || undefined, meetTotal: view.meetTotal || undefined };
     doc.log.push(rec);
     doc.hist.push(histPoint(doc, eff.dayN));
     doc.undo = { w: w, day: day, snap: snap };
@@ -1090,6 +1238,7 @@
     if (!S || S.state !== 'done') return false;
     const s = u.snap;
     doc.st = s.st; doc.acc = s.acc; doc.pain = s.pain; doc.flags = s.flags; doc.cycle = s.cycle; doc.block = s.block; doc.meet = s.meet; doc.idle = s.idle; doc.away = s.away;
+    if (s.pace > 0) doc.pace = s.pace;
     doc.week.tops = s.tops; doc.week.misses = s.misses; doc.week.F6 = s.F6; doc.week.painLifts = s.painLifts;
     doc.sticking.length = s.n.sticking; doc.checkins.length = s.n.checkins; doc.log.length = s.n.log; doc.hist.length = s.n.hist;
     Object.keys(doc.week.sessions).forEach(function (d) { if (doc.week.sessions[d].state === 'active') doc.week.sessions[d].state = 'todo'; });
@@ -1101,21 +1250,22 @@
   // =====================================================================================================
   // Vues : semaine en cours, programme, progression
   // =====================================================================================================
-  function summarize(s) {
+  function summarize(s, t) {
     return { day: s.day, dayLong: DAY_LONG[s.day], special: s.special || null, j: s.j == null ? null : s.j,
       items: s.items.map(function (it) {
         return { exId: it.exId, name: it.name, lift: it.lift, role: it.role, roleLabel: P.ROLE_LABEL[it.role] || null, lines: it.lines, movedFrom: it.movedFrom || null,
           replaces: it.replaces || null, pain: !!it.pain, partialDeload: !!it.partialDeload, note: it.note || null };
       }),
-      acc: s.acc, minutes: s.special ? 0 : Math.round(P.sessionMinutes(s)) };
+      acc: s.acc, minutes: s.special ? 0 : Math.round(P.sessionMinutes(s, t)) };
   }
   // Semaine en cours : séances, état de chacune, séance proposée
   function overview(doc, today) {
     const calW = weekIndex(doc, today), w = doc.w, wk = doc.plan[w];
     const dn = dayName(doc, today), di = P.DAY_INDEX[dn];
-    const sessions = P.weekSessions(params(doc, w)).map(function (s) {
+    const p = params(doc, w), t = timeOf(doc, p);
+    const sessions = P.weekSessions(p).map(function (s) {
       const S = doc.week.sessions[s.day];
-      const x = summarize(s);
+      const x = summarize(s, t);
       x.state = s.special === 'missed' ? 'skipped' : s.special && s.special !== 'meet' ? s.special : S ? S.state : 'todo';
       x.today = calW === w && s.day === dn;
       x.late = calW === w && P.DAY_INDEX[s.day] < di;
@@ -1126,10 +1276,15 @@
     const active = open.filter(function (s) { return s.state === 'active'; })[0];
     const todays = open.filter(function (s) { return s.today; })[0];
     const suggested = active || todays || open[0] || null;
+    const doneToday = calW === w && sessions.some(function (s) { const S = doc.week.sessions[s.day]; return S && S.state === 'done' && S.date === today; });
+    // Séance sur laquelle l'app s'ouvre : celle en cours, sinon celle du jour, sinon la plus ancienne pas encore faite.
+    // Aucune un jour de repos sans retard, ni une fois la séance du jour faite : l'app s'ouvre alors sur le tableau de bord.
+    const late = open.filter(function (s) { return s.late && s.state === 'todo'; })[0];
+    const landing = calW !== w ? null : active ? active : doneToday ? null : todays || late || null;
     return { w: w, calW: calW, started: calW >= 0, weekName: weekName(wk), short: weekShort(wk), cls: blockClass(wk), wk: wk, phase: phaseOf(doc, w),
-      monday: dateOfDay(doc, 7 * w), dayName: dn, sessions: sessions, suggested: suggested ? suggested.day : null,
+      monday: dateOfDay(doc, 7 * w), dayName: dn, sessions: sessions, suggested: suggested ? suggested.day : null, landing: landing ? landing.day : null,
       done: sessions.filter(function (s) { return s.state === 'done'; }).length, count: sessions.filter(function (s) { return !s.special || s.special === 'meet'; }).length,
-      doneToday: calW === w && sessions.some(function (s) { const S = doc.week.sessions[s.day]; return S && S.state === 'done' && S.date === today; }) };
+      doneToday: doneToday };
   }
   // Programme : toutes les semaines du plan, avec leur date
   function planOverview(doc) {
@@ -1143,7 +1298,8 @@
   // Séances prévues d'une semaine à venir (ou en cours), calculées avec l'e1RM d'aujourd'hui
   function weekPreview(doc, w) {
     if (w < doc.w || w >= doc.plan.length) return null;
-    return P.weekSessions(params(doc, w)).map(summarize);
+    const p = params(doc, w), t = timeOf(doc, p);
+    return P.weekSessions(p).map(function (s) { return summarize(s, t); });
   }
   function weekRecords(doc, w) { return doc.log.filter(function (r) { return r.w === w; }); }
 
@@ -1252,6 +1408,9 @@
     if (patch.bodyweight !== undefined) p.bodyweight = patch.bodyweight ? +patch.bodyweight : null;
     if (patch.classLimit !== undefined) p.classLimit = patch.classLimit ? +patch.classLimit : null;
     if (patch.weighIn) p.weighIn = patch.weighIn === '24h' ? '24h' : '2h';
+    if (patch.rest && REST_KEYS.indexOf(patch.rest) >= 0) p.rest = patch.rest;
+    if (patch.sound != null) p.sound = !!patch.sound;
+    if (patch.vibrate != null) p.vibrate = !!patch.vibrate;
     if (patch.tpl != null && [3, 4, 5].indexOf(+patch.tpl) >= 0 && +patch.tpl !== p.tpl) {
       if (weekStarted(doc)) doc.tplNext = +patch.tpl; else { p.tpl = +patch.tpl; doc.tplNext = null; doc.week = newWeek(); if (doc.plan[doc.w].missed) { const c = Object.assign({}, doc.plan[doc.w]); delete c.missed; doc.plan[doc.w] = c; } }
     } else if (patch.tpl != null && +patch.tpl === p.tpl) doc.tplNext = null;
@@ -1304,6 +1463,11 @@
     if (!d.meet) d.meet = { openers: {} };
     if (!d.idle) d.idle = { n: 0, f: 1 };
     if (!d.flags) d.flags = { aggressive: false, techCap: {}, priorityLift: null, priorityInfo: null, nutNotes: [] };
+    // v0.7 : réglage des repos, signaux de fin de repos, rythme appris
+    if (REST_KEYS.indexOf(d.profile.rest) < 0) d.profile.rest = 'normal';
+    if (d.profile.sound == null) d.profile.sound = true;
+    if (d.profile.vibrate == null) d.profile.vibrate = true;
+    if (!(d.pace > 0)) d.pace = P.PACE.def;
     return d;
   }
 
@@ -1313,7 +1477,7 @@
     params: params, optOf: optOf, phaseOf: phaseOf, rateOf: rateOf, modsOf: modsOf, bodyweightOf: bodyweightOf,
     weekName: weekName, weekShort: weekShort, blockClass: blockClass,
     create: create, load: load, advance: advance, restart: restart, answerPush: answerPush,
-    sessionCalc: sessionCalc, input: input, startSession: startSession, finishSession: finishSession, reopenSession: reopenSession,
+    sessionCalc: sessionCalc, input: input, act: act, before: before, hasWork: hasWork, startSession: startSession, finishSession: finishSession, reopenSession: reopenSession,
     skipSession: skipSession, unskipSession: unskipSession, swapSession: swapSession, weekStarted: weekStarted, weekWorked: weekWorked,
     overview: overview, planOverview: planOverview, weekPreview: weekPreview, weekRecords: weekRecords, summary: summary,
     logWeight: logWeight, changePhase: changePhase, nextPhase: nextPhase, setCompetition: setCompetition, setCalendar: setCalendar,
