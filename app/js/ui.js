@@ -208,6 +208,7 @@
       else { add(root, sessionPage(calc.view, S)); startClock(); }
     }
     if (app.route !== 'seance') {
+      keepAwake(false);
       const wk = doc.plan[doc.w], unseen = doc.events.some(function (e) { return !e.seen; }) || !!(doc.pending && doc.pending.push);
       const title = { aujourdhui: 'Aujourd\'hui', programme: 'Programme', progression: 'Progression', historique: 'Historique', profil: 'Profil' }[app.route];
       add(root, h('header', { class: 'top' }, h('h1', null, title), h('span', { class: 'tag ' + C.blockClass(wk) }, C.weekShort(wk) + (wk.k && !wk.peak && !wk.off && wk.block !== 'DELOAD' && wk.block !== 'CALIB' ? ' ' + wk.k + '/' + wk.L : ''))));
@@ -601,9 +602,17 @@
     paint();
     clock = setInterval(paint, 1000);
   }
+  // Écran allumé pendant la séance. Là où ce n'est pas permis (dans un artefact), on ne le demande pas, ou une seule fois.
+  let wakeAsked = false, wakeOff = false;
   function keepAwake(on) {
     try {
-      if (on && !wake && navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { wake = w; w.addEventListener('release', function () { wake = null; }); }).catch(function () {});
+      if (on && !wake && !wakeAsked && !wakeOff && navigator.wakeLock) {
+        const fp = document.featurePolicy;
+        if (fp && fp.allowsFeature && !fp.allowsFeature('screen-wake-lock')) { wakeOff = true; return; }
+        wakeAsked = true;
+        navigator.wakeLock.request('screen').then(function (w) { wakeAsked = false; wake = w; w.addEventListener('release', function () { wake = null; }); })
+          .catch(function () { wakeAsked = false; if (document.visibilityState === 'visible') wakeOff = true; });
+      }
       if (!on && wake) { wake.release().catch(function () {}); wake = null; }
     } catch (e) { /* écran allumé : confort seulement */ }
   }

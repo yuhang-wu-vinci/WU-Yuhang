@@ -80,4 +80,5 @@ Les tests échouent si cette empreinte n'est plus à jour, ou si un fichier de l
 - Le test de max à la maison, la réponse à l'affûtage apprise et la mesure de vitesse de barre (VBT) existent dans le moteur mais n'ont pas encore d'écran.
 - Aucune semaine de repos n'est planifiée d'office après une compétition : l'athlète peut marquer la semaine « sans salle » dans le Programme.
 - Sans compte (version installable), les données ne quittent pas l'appareil : la sauvegarde exportée est le seul moyen de changer de téléphone.
+- Pendant une séance, la version installable garde l'écran allumé. Dans un artefact, ce n'est pas permis : l'écran suit le réglage de veille du téléphone.
 - Deux appareils utilisés au même moment, à quelques secondes d'écart : le dernier enregistrement l'emporte. L'app est faite pour un athlète qui passe d'un appareil à l'autre, pas pour deux saisies simultanées.
