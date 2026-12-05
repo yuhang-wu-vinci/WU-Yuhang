@@ -2,7 +2,7 @@
 
 > Tu n'as pas de date de compétition pour l'instant : ton programme en cours est dans [`programme-actuel.md`](./programme-actuel.md). Ce document montre ce que ferait le moteur avec une compétition, ici hypothétique.
 >
-> Programme produit par les règles de la [spécification](./specification.md). Chaque charge est calculée avec ses formules (table RPE, back-offs, arrondis). Toutes les charges sont **indicatives** : dans l'app, elles sont recalculées chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3).
+> Programme produit par les règles de la [spécification](./specification.md) (v0.6 : charges des 16 semaines vérifiées avec le moteur de référence, identiques à la v0.5). Chaque charge est calculée avec ses formules (table RPE, back-offs, arrondis). Toutes les charges sont **indicatives** : dans l'app, elles sont recalculées chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3).
 
 ---
 
@@ -12,12 +12,12 @@
 |---|---|
 | e1RM de départ | Squat **170** · Bench **115** · Deadlift **175** kg (performances actuelles, en déficit) |
 | Variantes (ratios a priori) | Squat high-bar 156,4 · squat pausé 147,9 · bench 2ct 109,2 · deadlift pausé 145,2 kg |
-| Nutrition | Déficit modéré (−0,5 %/sem.) en S1–S3, **diet break + deload en S4 (fêtes)**, déficit en S5–S10, **maintien en S11–S16**. Le déficit se termine à J-41, donc avant J-28 comme recommandé (§8.4) |
-| Compétition | **Hypothétique** : samedi 27 mars 2027, soit 16 semaines à partir du lundi 7 décembre 2026. Pesée IPF à 2 h |
+| Nutrition | Déficit modéré (−0,5 %/sem.) en S1–S3, **diet break en S4** (les fêtes), déficit en S5–S10, **maintien en S11–S16**. Ces choix sont ceux de l'athlète : le moteur cale le diet break sur le deload et rappelle de finir le déficit avant J-28, mais il ne change jamais la phase lui-même (§8.4, §8.5). Ici, le déficit se termine à J-41 |
+| Compétition | **Hypothétique** : samedi 27 mars 2027, soit 16 semaines à partir du lundi 7 décembre 2026. Pesée IPF à 2 h : poids projeté ≈ 78,7 kg à J-7, sous la cible de 84,2 kg (83 kg + 1,5 %), donc rien à faire (§8.4) |
 | Style | Squat low-bar (d'où le high-bar à 0,92), deadlift conventionnel |
 | Lift prioritaire | **Deadlift** (D/S = 175 / 170 = 1,03, sous la plage de référence 1,05–1,25). Effets : +1 back-off sur le DL du mercredi, leg curl en 3 séries (l'extension lombaire est désactivée pour l'instant) |
 | Ajout A1 | Tractions le jeudi (validé) |
-| Incrément | 2,5 kg à la barre (disques de 1,25 kg) |
+| Matériel et incrément | Barre et disques seulement : variantes à la barre, 2,5 kg d'incrément (disques de 1,25 kg) |
 | Simplification | e1RM **constants** sur les 16 semaines. En réel, si tu progresses, toutes les charges suivent (§9) |
 
 **Contraintes respectées partout** : mouvements principaux à 4 séries de travail maximum, top set compris (dans cet exemple, seul le deadlift du mercredi atteint 4 séries, grâce au statut prioritaire) ; renforcement à 3 séries maximum (seul le leg curl les atteint).
@@ -31,7 +31,7 @@
 | S1 | 07/12/26 | Accumulation | 1/3 | Déficit | 5 reps @ 7,5 |  |
 | S2 | 14/12/26 | Accumulation | 2/3 | Déficit | 5 reps @ 8 |  |
 | S3 | 21/12/26 | Accumulation | 3/3 | Déficit | 5 reps @ 8,5 |  |
-| S4 | 28/12/26 | Deload | 1/1 | Maintien | — | Fêtes : deload + diet break |
+| S4 | 28/12/26 | Deload | 1/1 | Maintien | — | Fêtes : deload, diet break décidé par l'athlète |
 | S5 | 04/01/27 | Transmutation | 1/3 | Déficit | 4 reps @ 7,5 |  |
 | S6 | 11/01/27 | Transmutation | 2/3 | Déficit | 4 reps @ 8 |  |
 | S7 | 18/01/27 | Transmutation | 3/3 | Déficit | 4 reps @ 8,5 |  |
@@ -45,7 +45,7 @@
 | S15 | 15/03/27 | Affûtage | 1/1 | Maintien | ouvertures ≤ 7 | Ouvertures DL (J-10) puis S/B (J-7) |
 | S16 | 22/03/27 | Semaine de compétition | 1/1 | Maintien | ≤ 85 % ouverture | **Compétition samedi 27/03/2027** |
 
-Pourquoi cette forme ? En déficit, le planificateur penche vers l'intensité (pondération 30/35/35) et des blocs courts de 3 semaines, avec un deload au maximum toutes les 4 semaines de charge. Le deload de S4 tombe sur les fêtes, et on y aligne le diet break.
+Pourquoi cette forme ? En déficit, le planificateur penche vers l'intensité (pondération 30/35/35) et des blocs courts de 3 semaines, avec un deload au maximum toutes les 4 semaines de charge. Le deload de S4 tombe sur les fêtes : le moteur y cale le diet break que tu as décidé (§8.5).
 
 ---
 
@@ -125,7 +125,7 @@ Les back-offs sont recalculées d'après ton top set **réel**. 3 séries au tot
 |  | Bench compétition | Lourd | 1 × 5 @ RPE 8,5 + 2 × 5 @ RPE 7,5 | 95 kg → 90 kg (−5,3 %) |
 |  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 4 @ RPE 6,5 | 115 kg |
 
-### S4 · Deload + diet break (fêtes)
+### S4 · Deload (fêtes, diet break décidé par l'athlète)
 
 #### S4 — Deload · Maintien · semaine du 28/12/2026
 
@@ -282,6 +282,8 @@ Les back-offs sont recalculées d'après ton top set **réel**. 3 séries au tot
 |  | Deadlift compétition | Mock meet | Ouverture (RPE ≈ 7) puis 2e essai (RPE ≤ 9) ; 3e seulement si 2e ≤ RPE 8 | 160 kg → 167,5 kg |
 
 > Mercredi, le deadlift passe en modéré (pas de single) parce que le mock meet du samedi contient le deadlift lourd.
+>
+> **Après le mock meet**, le meilleur essai réussi de chaque lift recale son e1RM comme un single de contrôle (α = 0,6), puis les tentatives sont recalculées (§13.2). Par exemple, au squat, 155 kg @ 7 puis 162,5 kg @ 8,5 : e1RM 170 → 171,8, ouverture 157,5, 2e 167,5, 3e 172,5. Un 2e à RPE 8 ou moins ouvre un 3e (167,5 kg) ; au-delà, on s'arrête là.
 
 #### S14 — Réalisation 3 · Maintien · semaine du 08/03/2027
 
@@ -367,11 +369,22 @@ Avec les e1RM actuels et un bonus d'affûtage de +1 % (PM = e1RM × 1,01) :
 | Lift | PM | Ouverture (≈ 91 %) | 2e (≈ 96 %) | 3e planifié | Cible au mock meet (J-21) |
 |---|---|---|---|---|---|
 | Squat | 171,7 | **155** | **165** | **172,5** | 155 → 162,5 |
-| Bench | 116,2 | **105** | **112,5** | **115** (117,5 si 2e ≤ RPE 8) | 105 → 110 |
+| Bench | 116,2 | **105** | **112,5** | **115** | 105 → 110 |
 | Deadlift | 176,8 | **160** | **170** | **177,5** | 160 → 167,5 |
 
-- **Ouvertures validées** à J-10 (deadlift, 160 kg) et J-7 (squat 155, bench 105). Un RPE > 7,5 entraîne une ouverture −2,5 kg.
-- **Le jour J**, le 2e et le 3e se recalculent en direct à partir du RPE de l'essai précédent (§13.3). Par exemple, au squat : ouverture à RPE 7 → 2e à 165 ; 2e à RPE 8,5 → 3e à 172,5 ; 2e à RPE 8 → 3e à 175.
+- **Ouvertures validées** à J-10 (deadlift, 160 kg) et J-7 (squat 155, bench 105). Un RPE au-dessus de 7,5 entraîne une ouverture −2,5 kg ; un RPE de 9 ou plus, ou une ouverture ratée, −5 % arrondi vers le bas (squat : 155 → 145 kg).
+- **Le jour J**, le 2e et le 3e se recalculent en direct à partir du RPE de l'essai précédent (§13.3) :
+  - squat : ouverture à RPE 7 → 2e à 165 (160 à RPE 8, 170 à RPE 6) ; 2e à RPE 8,5 → 3e à 172,5 ; à RPE 8 → 175 ; à RPE 9 → 170 ;
+  - bench : 2e à 112,5 @ 8,5 → 3e à 117,5 ; @ 8 → 120 ; @ 9 → 115 ;
+  - un essai raté se retente à la même charge.
+- **Échauffement du jour J** (§13.4), à rebours de l'heure de ton ouverture : la rampe du §9.6 jusqu'à ≈ 95 % de l'ouverture, le dernier palier 8 min avant l'essai, les autres toutes les 4 min. Pour une ouverture à 10:00 :
+
+  | Lift (ouverture) | Échauffement |
+  |---|---|
+  | Squat (155) | 09:28 barre × 8–10 · 09:32 62,5 × 5 · 09:36 85 × 3 · 09:40 107,5 × 2 · 09:44 125 × 1 · 09:48 140 × 1 · 09:52 147,5 × 1 |
+  | Bench (105) | 09:28 barre × 8–10 · 09:32 42,5 × 5 · 09:36 57,5 × 3 · 09:40 72,5 × 2 · 09:44 85 × 1 · 09:48 95 × 1 · 09:52 100 × 1 |
+  | Deadlift (160) | 09:32 65 × 5 · 09:36 87,5 × 3 · 09:40 112,5 × 2 · 09:44 127,5 × 1 · 09:48 145 × 1 · 09:52 152,5 × 1 |
+
 - **Si tu progresses pendant la prépa** (par exemple e1RM 175 / 117,5 / 180 en fin de Réalisation), le moteur recalcule tout : ouvertures 160 / 107,5 / 165, 2es 170 / 115 / 175, 3es planifiés 177,5 / 117,5 / 182,5.
 
 ---
@@ -401,10 +414,10 @@ Ce qui change d'une phase à l'autre : le **nombre de séries** (plancher en dé
 
 | Scénario | Structure générée | Spécificités |
 |---|---|---|
-| **Déficit, sans compét** | Cycles de 8 semaines : ACC3 → Deload → INT3 → Deload | Séries au plancher, RPE max 8,5, deload toutes les 4 semaines, diet break aligné sur un deload. Pas de semaine de test : single de contrôle @ 8 en fin d'intensification. C'est ton programme actuel ([`programme-actuel.md`](./programme-actuel.md)) |
+| **Déficit, sans compét** | Cycles de 8 semaines : ACC3 → Deload → INT3 → Deload | Séries au plancher, RPE max 8,5, deload toutes les 4 semaines ; un diet break, si tu en décides un, est calé sur un deload. Pas de semaine de test : single de contrôle @ 8 en fin d'intensification. C'est ton programme actuel ([`programme-actuel.md`](./programme-actuel.md)) |
 | **Déficit + compét** | ACC3 → Deload → TRANS3 → Deload → INT3 → RÉAL3 → Affûtage → Compét (cet exemple) | Fin du déficit recommandée ≥ J-28. Sinon, déficit léger pendant RÉAL, PM sans bonus, ouvertures à 90 % |
 | **Surplus, sans compét** | Cycles de 11 semaines : ACC5 → Deload → INT4 → Deload | Séries au plafond (4), renforcement à 3 séries, RPE jusqu'à 9 (dès l'ACC en semaine 5), single de contrôle en fin d'intensification |
-| **Surplus + compét** | ACC5 → Deload → TRANS3 → INT2 → RÉAL3 → Affûtage → Compét | Accumulation longue au début. Passage au maintien à la date calculée si la catégorie l'impose (§8.4), sinon surplus possible jusqu'au bout |
+| **Surplus + compét** | ACC5 → Deload → TRANS3 → INT2 → RÉAL3 → Affûtage → Compét | Accumulation longue au début. Si la catégorie l'impose, la projection de pesée l'affiche, avec 3 options (§8.4) ; c'est toi qui changes de phase (§8.5). Sinon, surplus possible jusqu'au bout |
 | Maintien (bonus) | Sans compét : ACC4 → Deload → INT4 → Deload. Avec compét (16 sem.) : identique au déficit | Valeurs médianes des tables |
 
 Durées données pour le niveau avancé. Hors déficit, un intermédiaire a une semaine d'accumulation de plus (§7.8 de la spécification).
@@ -431,7 +444,8 @@ Soit 4 séries par séance, contre 3 en déficit.
 
 - Ton poids baisse de 1,2 %/sem. pendant 2 semaines (signal F4), et tes e1RM squat et bench perdent 3 % (signal F1).
 - En déficit, F1 et F4 comptent double : le score vaut 4 (≥ 3), donc **deload réactif** la semaine suivante.
-- L'app propose de remonter les calories, ou d'aligner un diet break sur ce deload.
+- L'app affiche ta vitesse de perte et le signal F4. La nutrition reste ta décision : le moteur ne propose ni diet break ni fin de sèche (§8.5).
+- Au-delà de 0,75 %/sem. sur 2 semaines, la sèche est classée agressive : une série de moins sur Volume et Modéré, RPE max −0,5 (§8.2).
 - Le bloc en cours (TRANS) est raccourci d'une semaine. La Réalisation, l'affûtage et la date de compétition ne bougent pas.
 
 **Bonne réponse à l'entraînement**

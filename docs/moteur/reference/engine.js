@@ -1,4 +1,4 @@
-// Moteur de référence de la spécification v0.5 (docs/moteur/specification.md).
+// Moteur de référence de la spécification v0.6 (docs/moteur/specification.md).
 // Fonctions pures, sans dépendance : utilisable dans Node (require) et dans le navigateur (window.PLEngine).
 //
 // Implémenté : table RPE et arrondis (§9.1, §9.5), templates 3, 4 et 5 jours (§6.5), vagues RPE et séries
@@ -30,7 +30,8 @@
 // v0.6, lot 7 : incertitude de l'e1RM par un filtre de Kalman à 2 états par lift (e1RM et vitesse), mode auto (le filtre
 // fixe l'e1RM quand les retours de l'athlète sont informatifs, sinon la règle v0.5), fourchette et projection à 80 %
 // (§11.9), fiabilité du RPE (option), versionnage des règles (CONFIG_VERSION) et journal d'entraînement (§15.1).
-// Lot 8 à venir : spécification v0.6 complète, documents et simulateur.
+// v0.6, lot 8 : spécification, documents et simulateur à jour. Tout ce que la spécification décrit est codé ; ce qui
+// reste à faire (données réelles, app) est dans docs/moteur/audit-v06.md.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PLEngine = factory();

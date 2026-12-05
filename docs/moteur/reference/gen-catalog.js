@@ -248,7 +248,7 @@ const calibTable = (() => {
 
 const md = `# Blocs et templates prêts à l'emploi (exemple : S 170 / B 115 / D 175)
 
-> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.5), sans retouche à la main. Les mêmes blocs, assemblés en cycles complets avec ton lift prioritaire, sont dans [cycles.md](./cycles.md).
+> Ce document montre **tous les blocs du moteur**, avec leurs templates de séance et les charges calculées à partir des e1RM. Les chiffres sont générés par le [moteur de référence](./reference/engine.js) à partir des règles de la [spécification](./specification.md) (v0.6), sans retouche à la main. Les mêmes blocs, assemblés en cycles complets avec ton lift prioritaire, sont dans [cycles.md](./cycles.md).
 >
 > **Hypothèses** : e1RM squat 170, bench 115, deadlift 175 · phase **maintien** (les différences en déficit et en surplus sont au §6) · niveau intermédiaire · disques de 1,25 kg, donc sauts de 2,5 kg · e1RM supposés constants pour la lisibilité (en vrai, ils bougent à chaque validation, §8).
 
@@ -422,7 +422,7 @@ ${anchorTable()}
 
 ${accTable()}
 - **Double progression** : quand toutes les séries atteignent le haut de la plage au RIR visé, la charge monte d'un cran et les reps repartent du bas de la plage.
-- **Tractions** : on ajoute d'abord des reps, puis 1,25 kg de lest.
+- **Tractions** : on ajoute d'abord des reps, puis 1,25 kg de lest. Sans lest (option du profil, v0.6) : 6 à 10 reps dans tous les blocs ; le haut de plage monte jusqu'à 12, puis viennent les tractions tempo (descente en 3 s), puis tempo et pause.
 - **Plafond** : 3 séries par exercice, jamais plus (INV-02).
 
 ## 6. Selon la phase : déficit, maintien, surplus
@@ -457,13 +457,13 @@ ${val.table}
 |---|---|
 | Inscription | e1RM déduits de séries récentes (charge × reps @ RPE) ; template choisi selon les jours disponibles ; 2 semaines en mode calibration |
 | Chaque dimanche | e1RM prédit pour la semaine, puis génération : bloc, RPE, séries, charges |
-| Avant la séance | Échauffements générés ; check-in de forme facultatif (« normal » par défaut) |
+| Avant la séance | Échauffements générés, dont la série témoin (le palier à 90 %) ; check-in facultatif, une note de forme de 1 à 5 (« normal » par défaut) |
 | Après le top set | Back-offs recalculées depuis le top set validé |
-| Fin de séance | e1RM mis à jour ; double progression du renforcement |
-| Fin de semaine | Signaux de fatigue analysés : RPE allégé, séries retirées ou deload avancé |
+| Fin de séance | e1RM mis à jour, avec sa fourchette (v0.6) ; double progression du renforcement |
+| Fin de semaine | Signaux de fatigue analysés : RPE allégé, séries retirées ou deload réactif ; poids moyen et statut de la sèche (normale ou agressive) |
 | Fin de bloc | Deload repoussé d'une semaine si tout va bien (une fois par cycle, v0.5), ou avancé si la fatigue monte |
-| Fin de cycle | Bilan d'un single de contrôle au suivant : vitesse de progression apprise (pas au premier bilan), volume adaptatif (±1 série), rotation des variantes, proposition de diet break ou de changement de phase |
-| Compétition | Plan à rebours, ouvertures, 2e et 3e essais recalculés en direct |
+| Fin de cycle | Bilan d'un single de contrôle au suivant : vitesse de progression apprise (pas au premier bilan), volume adaptatif (±1 série), rotation des variantes, point sur le poids. La phase (sèche, maintien, surplus) reste la décision de l'athlète : le moteur ne propose ni diet break ni changement de phase (v0.6) |
+| Compétition | Plan à rebours, mock meet, ouvertures vérifiées, 2e et 3e essais recalculés en direct, échauffement du jour J |
 
 **Progression prévue.** Chaque semaine de charge, l'app prévoit une petite progression : **+${pctTxt(P.DRIFT.intermediate.maintenance)} au maintien** pour un intermédiaire (+${pctTxt(P.DRIFT.intermediate.surplus)} en surplus, +${pctTxt(P.DRIFT.intermediate.deficit)} en sèche, 0 en déficit agressif). Les boutons « plus facile », « plus dur » et « raté » corrigent cette prévision chaque semaine, et le bilan de cycle apprend ta vraie vitesse, lift par lift (facteur de 0 à 2) : si tu progresses vite, tes charges montent plus vite. Vitesses réalistes, projections et simulations : [progression.md](./progression.md).
 `;

@@ -10,7 +10,7 @@ const OUT = process.argv[2] || path.join(__dirname, '..', 'cycles.md');
 const E0 = { squat: 170, bench: 115, deadlift: 175 };
 const LEVEL = 'intermediate', TPL = 5;
 const MODS = { priorityLift: 'deadlift' };
-const OPT = { inc: 2.5, buffer: 0.02, delta: 1 };
+const OPT = { inc: 2.5, buffer: 0.02, delta: 1, pullups: { weighted: false } };   // tractions sans lest (profil, v0.6)
 const START = new Date(Date.UTC(2026, 11, 7));   // lundi 7 décembre 2026 (programme en cours)
 const PHASES = ['deficit', 'maintenance', 'surplus'];
 const PH = { deficit: 'Sèche (déficit)', maintenance: 'Maintien', surplus: 'Surplus' };
@@ -89,7 +89,7 @@ const w = (s = '') => L.push(s);
 // ---------- En-tête
 w('# Tous les cycles, selon ta phase nutritionnelle');
 w();
-w('> Généré par [`reference/gen-cycles.js`](./reference/gen-cycles.js) avec le [moteur de référence](./reference/README.md) (spécification v0.5). Pour le mettre à jour : `node gen-cycles.js`.');
+w('> Généré par [`reference/gen-cycles.js`](./reference/gen-cycles.js) avec le [moteur de référence](./reference/README.md) (spécification v0.6). Pour le mettre à jour : `node gen-cycles.js`.');
 w('>');
 w(`> **Hypothèses** : e1RM de départ S ${E0.squat} · B ${E0.bench} · D ${E0.deadlift} kg, niveau intermédiaire, template 5 jours (ta semaine), **deadlift prioritaire**, sauts de 2,5 kg. Chaque top set est supposé validé « comme prévu » : le moteur ajoute alors seulement la progression prévue à chaque semaine de charge (+${num(100 * P.DRIFT[LEVEL].deficit, 1)} % en sèche, +${num(100 * P.DRIFT[LEVEL].maintenance, 1)} % au maintien, +${num(100 * P.DRIFT[LEVEL].surplus, 2)} % en surplus). En vrai, les charges suivent tes validations, séance après séance (§10, §11).`);
 w();

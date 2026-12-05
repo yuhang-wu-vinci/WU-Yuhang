@@ -1,6 +1,8 @@
 # Programme en cours : sèche, sans compétition
 
-> Calculé avec le [moteur de référence](./reference/README.md) (spécification v0.5 ; les charges sont les mêmes qu'avec la v0.4) et tes réponses. Les charges sont **indicatives** : l'app les recalcule chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3). Celles de ce document supposent que tu valides chaque top set « comme prévu » : le moteur prévoit alors une progression de +0,1 % de ton e1RM par semaine de charge, même en sèche (§11.3). Le cycle 1 est détaillé semaine par semaine. Le cycle 2 reprend la même structure, avec une variante changée.
+> Calculé avec le [moteur de référence](./reference/README.md) (spécification v0.6) et tes réponses. Les charges sont **indicatives** : l'app les recalcule chaque semaine à partir de tes séries réelles (§11), et en direct après chaque top set (§10.3). Celles de ce document supposent que tu valides chaque top set « comme prévu » : le moteur prévoit alors une progression de +0,1 % de ton e1RM par semaine de charge, même en sèche (§11.3). Le cycle 1 est détaillé semaine par semaine. Le cycle 2 reprend la même structure, avec une variante changée.
+>
+> **Ce qui change avec la v0.6** : les échauffements et la série témoin sont affichés (§5) ; le check-in tient en une note facultative (§9) ; les tractions restent au poids du corps (§4) ; l'e1RM est donné avec sa fourchette (§9) ; et la sèche ne s'arrête que quand tu le décides, donc plus de diet break proposé en S4 et S16 (§3). Les charges des mouvements principaux sont les mêmes qu'en v0.4 et v0.5.
 
 ---
 
@@ -10,17 +12,20 @@
 |---|---|
 | e1RM de départ | Squat **170** · Bench **115** · Deadlift **175** kg, mesurés en sèche |
 | Poids et catégorie | 82,3 kg, catégorie visée −83 kg (IPF) |
-| Phase | Sèche à −0,5 %/sem. (≈ −0,4 kg/sem.), sans date de fin. Bilan à chaque fin de cycle |
+| Phase | Sèche à −0,5 %/sem. (≈ −0,4 kg/sem.), sans date de fin. **C'est toi qui décides quand l'arrêter** : le moteur ne le propose jamais (§8.5). Bilan à chaque fin de cycle |
 | Compétition | Aucune pour l'instant → cycles de 8 semaines (§7.6) |
 | Style | Squat low-bar, deadlift conventionnel |
 | Niveau retenu | Intermédiaire : total de 460 kg à 82,3 kg, soit environ 64 points IPF GL |
-| Lift prioritaire | **Deadlift** (D/S = 175 / 170 = 1,03, sous la plage habituelle de 1,05 à 1,25) : +1 back-off le mercredi, leg curl en 3 séries |
+| Lift prioritaire | **Deadlift**, détecté sur deux critères (§6.4) : D/S = 175 / 170 = 1,03, sous la plage habituelle de 1,05 à 1,25 ; et 6e percentile des −83 kg FFForce, contre le 25e au squat et le 35e au bench. Effets : +1 back-off le mercredi, leg curl en 3 séries |
 | Structure | Ta structure de base, plus les tractions le jeudi. Ni gainage ni extension lombaire pour l'instant |
-| Variantes | Rotation ciblée : une variante au plus par cycle (§5.6) |
-| Matériel | Disques jusqu'à 1,25 kg : sauts de 2,5 kg à la barre, lest des tractions par 1,25 kg |
-| Affichage | Charge en kg et RPE prévu pour chaque série |
+| Variantes | Rotation ciblée : une variante au plus par cycle (§5.6), parmi celles qui se font à la barre |
+| Matériel | Barre et disques seulement, jusqu'à 1,25 kg : sauts de 2,5 kg. Variantes à la barre (pauses, tempo, déficit, prise serrée…), sans SSB, blocs, pins ni élastiques. Tractions au poids du corps, jamais lestées |
+| Check-in | Avant la séance, une note de forme de 1 à 5, facultative. Puis la **série témoin** : le dernier palier d'échauffement, qui règle la charge du jour (§10.1, §10.2) |
+| Affichage | Charge en kg et RPE prévu pour chaque série, échauffements compris |
 
 **Plafonds respectés partout** : 4 séries de travail au maximum sur un mouvement principal, top set compris (seul le deadlift du mercredi les atteint, grâce au statut prioritaire) ; 3 séries au maximum en renforcement (seul le leg curl les atteint).
+
+**Percentiles** : tes e1RM d'entraînement sont comparés aux résultats de compétition FFForce de 2021 à 2026 en −83 kg (OpenPowerlifting, 1953 athlètes). Le rang absolu est indicatif. Ce qui compte, c'est l'écart entre les lifts : 24 points entre le deadlift et la moyenne des deux autres.
 
 ---
 
@@ -47,7 +52,7 @@ Ce qui la remplace :
 | S1 | 07/12/26 | 1 | Accumulation 1/3 | Déficit | 5 reps @ 7,5 | Début du cycle 1 |
 | S2 | 14/12/26 | 1 | Accumulation 2/3 | Déficit | 5 reps @ 8 |  |
 | S3 | 21/12/26 | 1 | Accumulation 3/3 | Déficit | 5 reps @ 8,5 | Noël vendredi : la séance du samedi peut glisser au dimanche |
-| S4 | 28/12/26 | 1 | Deload | Maintien (diet break) | — | Fêtes : deload + diet break |
+| S4 | 28/12/26 | 1 | Deload | Déficit | — | Fêtes : deload |
 | S5 | 04/01/27 | 1 | Intensification 1/3 | Déficit | 3 reps @ 7,5 |  |
 | S6 | 11/01/27 | 1 | Intensification 2/3 | Déficit | 3 reps @ 8 |  |
 | S7 | 18/01/27 | 1 | Intensification 3/3 | Déficit | single @ 8 (contrôle) | **Singles de contrôle** (mer. deadlift, sam. squat et bench) |
@@ -59,34 +64,39 @@ Ce qui la remplace :
 | S13 | 01/03/27 | 2 | Intensification 1/3 | Déficit | 3 reps @ 7,5 |  |
 | S14 | 08/03/27 | 2 | Intensification 2/3 | Déficit | 3 reps @ 8 |  |
 | S15 | 15/03/27 | 2 | Intensification 3/3 | Déficit | single @ 8 (contrôle) | **Singles de contrôle** |
-| S16 | 22/03/27 | 2 | Deload | Maintien (diet break) | — | Deload + diet break + **bilan du cycle 2** |
+| S16 | 22/03/27 | 2 | Deload | Déficit | — | Deload + **bilan du cycle 2** |
 
 **Pourquoi cette forme**
 
 - **Un cycle dure 8 semaines** : 3 semaines d'accumulation (reps de 4 à 7 : volume et hypertrophie), un deload, 3 semaines d'intensification (reps de 3 à 5 : force), un deload.
 - **En sèche, la récupération est plus limitée.** Le moteur garde donc des blocs courts, avec un deload au plus tard toutes les 4 semaines de charge.
-- **Les deloads tombent bien.** Celui de S4 coïncide avec les fêtes et porte ton diet break (une semaine au maintien). Celui de S16 porte le suivant.
+- **Les deloads tombent bien.** Celui de S4 coïncide avec les fêtes. Si tu veux une semaine au maintien (diet break), c'est ta décision : le moteur ne la propose pas (§8.5). Le plus simple est de la placer sur un deload, S4 ou S16 par exemple. Les charges des principaux ne changent pas ; le renforcement passe à 2 séries au lieu de 1.
 - **Le RPE monte de 0,5 par semaine dans chaque bloc** et plafonne à 8,5 en sèche. Rien n'est jamais prescrit au-delà de 9.
 
 ---
 
 ## 4. Renforcement
 
-| Jour | Exercice | Accumulation (S1–S3, S9–S11) | Intensification (S5–S7, S13–S15) | Deload au maintien (S4, S16) | Deload en déficit (S8, S12) |
-|---|---|---|---|---|---|
-| Lun | Rowing buste appuyé | 2 × 10–12 @ RIR 1–2 | 2 × 8–10 @ RIR 1–2 | 2 × 10 @ RIR 3–4 | 1 × 10 @ RIR 3–4 |
-| Lun | Leg curl | 3 × 12–15 @ RIR 1–2 | 3 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 | 1 × 12 @ RIR 3–4 |
-| Mar | Curl marteau | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 | 1 × 12 @ RIR 3–4 |
-| Mar | Élévations latérales | 2 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 2 × 15 @ RIR 3–4 | 1 × 15 @ RIR 3–4 |
-| Mar | Triceps | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 | 1 × 12 @ RIR 3–4 |
-| Mar | Oiseau | 2 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 2 × 15 @ RIR 3–4 | 1 × 15 @ RIR 3–4 |
-| Mer | Rowing | 2 × 10–12 @ RIR 1–2 | 2 × 8–10 @ RIR 1–2 | 2 × 10 @ RIR 3–4 | 1 × 10 @ RIR 3–4 |
-| Jeu | Tractions | 2 × 6–10 @ RIR 1–2 | 2 × 5–8 @ RIR 1–2 | 2 × 5 @ RIR 3–4 | 1 × 5 @ RIR 3–4 |
-| Jeu | Curl marteau | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 | 1 × 12 @ RIR 3–4 |
-| Jeu | Élévations latérales | 2 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 2 × 15 @ RIR 3–4 | 1 × 15 @ RIR 3–4 |
-| Jeu | Triceps | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 | 1 × 12 @ RIR 3–4 |
+| Jour | Exercice | Accumulation (S1–S3, S9–S11) | Intensification (S5–S7, S13–S15) | Deload (S4, S8, S12, S16) |
+|---|---|---|---|---|
+| Lun | Rowing buste appuyé | 2 × 10–12 @ RIR 1–2 | 2 × 8–10 @ RIR 1–2 | 1 × 10 @ RIR 3–4 |
+| Lun | Leg curl | 3 × 12–15 @ RIR 1–2 | 3 × 10–12 @ RIR 1–2 | 1 × 12 @ RIR 3–4 |
+| Mar | Curl marteau | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 1 × 12 @ RIR 3–4 |
+| Mar | Élévations latérales | 2 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 1 × 15 @ RIR 3–4 |
+| Mar | Triceps | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 1 × 12 @ RIR 3–4 |
+| Mar | Oiseau | 2 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 1 × 15 @ RIR 3–4 |
+| Mer | Rowing | 2 × 10–12 @ RIR 1–2 | 2 × 8–10 @ RIR 1–2 | 1 × 10 @ RIR 3–4 |
+| Jeu | Tractions (poids du corps) | 2 × 6–10 @ RIR 1–2 | 2 × 6–10 @ RIR 1–2 | 1 × 5 @ RIR 3–4 |
+| Jeu | Curl marteau | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 1 × 12 @ RIR 3–4 |
+| Jeu | Élévations latérales | 2 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 1 × 15 @ RIR 3–4 |
+| Jeu | Triceps | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 1 × 12 @ RIR 3–4 |
 
-- **Tractions** : au poids du corps, jusqu'à ce que toutes tes séries atteignent le haut de la plage (10 reps en accumulation) à RIR 1–2. Ajoute ensuite 1,25 kg de lest. Si tu n'arrives pas à 6 reps, prends un élastique d'assistance. Comme tu vas t'alléger, les tractions vont devenir plus faciles : la progression en tient compte toute seule.
+- **Tractions** : au poids du corps, jamais lestées, de 6 à 10 reps dans tous les blocs (§9.7).
+  - Quand toutes tes séries atteignent le haut de la plage à RIR 1–2, le haut monte d'une rep, jusqu'à 12.
+  - Au-delà, l'exercice devient plus dur sans lest : tractions tempo (descente en 3 s), puis tempo et pause (1 s menton au-dessus de la barre). Chaque niveau repart à 6–10.
+  - Sous 6 reps, pas d'élastique : l'app garde les reps faites et en vise une de plus à la séance suivante. Sur un niveau tempo, elle te ramène au niveau d'avant.
+  - Comme tu vas t'alléger, les tractions vont devenir plus faciles : la progression en tient compte toute seule.
+- **Deload** : 1 série par exercice, en sèche. Une semaine au maintien que tu placerais sur un deload en donne 2.
 - **Leg curl en 3 séries** : c'est le renforcement associé au deadlift prioritaire, tant que l'extension lombaire est désactivée.
 - **Triceps** : à la poulie, l'exercice que tu veux. L'app suit les reps et les crans.
 - **Progression** (double progression, §9.7) : quand toutes les séries atteignent le haut de la plage au RIR visé, la charge monte d'un cran et les reps repartent du bas de la plage.
@@ -100,7 +110,29 @@ Ce qui la remplace :
 - un **top set** de 5 reps à RPE 7,5 (≈ 135 kg) ;
 - puis **2 back-offs** de 5 reps à RPE 6,5 (≈ 127,5 kg), recalculées d'après ton top set **réel**.
 
-Les échauffements sont générés à part et ne comptent pas dans les séries.
+**Échauffements** (§9.6) : l'app les affiche avant chaque mouvement. Ils ne comptent pas dans les séries.
+
+- Barre × 8–10, puis 40, 55, 70, 80 et 90 % de la première charge de travail, et 95 % avant un single lourd.
+- Le deadlift part de 60 kg (la barre avec deux disques de 20 kg).
+- Un lift déjà échauffé dans la séance démarre à 55 %.
+- Deux paliers à moins de 5 kg d'écart sont fusionnés.
+- Le palier à 90 % est la **série témoin** : 1 rep, que tu notes « plus facile », « comme prévu » ou « plus dur ». « Plus facile » ajoute 2,5 % au top set ; « plus dur » l'allège (exemples au §9). Les créneaux Technique, en séries droites, n'en ont pas.
+
+Échauffements de S1 :
+
+| Jour | Mouvement (1re charge de travail) | Échauffement |
+|---|---|---|
+| Lun | Squat high-bar (115 kg) | barre × 8–10 · 45 × 5 · 62,5 × 3 · 80 × 2 · 92,5 × 1 · **102,5 × 1 (témoin)** |
+| Lun | Bench compétition (85 kg) | barre × 8–10 · 35 × 5 · 47,5 × 3 · 60 × 2 · 67,5 × 1 · **77,5 × 1 (témoin)** |
+| Mar | Bench 2ct (82,5 kg) | barre × 8–10 · 32,5 × 5 · 45 × 3 · 57,5 × 2 · 65 × 1 · **75 × 1 (témoin)** |
+| Mer | Deadlift compétition (140 kg) | 60 × 5 · 77,5 × 3 · 97,5 × 2 · 112,5 × 1 · **125 × 1 (témoin)** |
+| Mer | Squat pausé 2 s (115 kg) | barre × 8–10 · 45 × 5 · 62,5 × 3 · 80 × 2 · 92,5 × 1 · 102,5 × 1 |
+| Jeu | Bench 2ct (85 kg) | barre × 8–10 · 35 × 5 · 47,5 × 3 · 60 × 2 · 67,5 × 1 · 77,5 × 1 |
+| Sam | Squat compétition (135 kg) | barre × 8–10 · 55 × 5 · 75 × 3 · 95 × 2 · 107,5 × 1 · **122,5 × 1 (témoin)** |
+| Sam | Bench compétition (92,5 kg) | barre × 8–10 · 37,5 × 5 · 50 × 3 · 65 × 2 · 75 × 1 · **82,5 × 1 (témoin)** |
+| Sam | Deadlift pausé (115 kg) | 60 × 5 · 80 × 2 · 92,5 × 1 · 102,5 × 1 |
+
+Le mercredi, le squat pausé vient après le deadlift : le squat n'est pas encore échauffé, il repart de la barre.
 
 ### Bloc 1 · Accumulation (S1–S3)
 
@@ -146,9 +178,9 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 |  | Bench compétition | Lourd | 1 × 5 @ RPE 8,5 + 2 × 5 @ RPE 7,5 | 95 kg → 90 kg (−5,3 %) |
 |  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 4 @ RPE 6,5 | 117,5 kg |
 
-### S4 · Deload et diet break (fêtes)
+### S4 · Deload (fêtes)
 
-#### S4 — Deload · Maintien (diet break) · semaine du 28/12/2026
+#### S4 — Deload · Déficit · semaine du 28/12/2026
 
 | Jour | Exercice | Rôle | Prescription | Charges indicatives |
 |---|---|---|---|---|
@@ -162,7 +194,7 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 |  | Bench compétition | Lourd | 2 × 3 @ 90 % de la charge prévue en S-1 (pas de top set) | 85 kg |
 |  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 105 kg |
 
-> Deload : 2 séries par exercice, sans top set, à 90 % de la charge prévue la semaine précédente, avec la même fréquence. Le volume (séries × reps) baisse de 55 %, l'intensité de 10 %.
+> Deload : 2 séries par exercice, sans top set, à 90 % de la charge prévue la semaine précédente, avec la même fréquence. Le volume (séries × reps) baisse de 55 %, l'intensité de 10 %. Renforcement : 1 série par exercice.
 
 ### Bloc 2 · Intensification (S5–S7)
 
@@ -209,6 +241,12 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 |  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 3 @ RPE 7 | 122,5 kg |
 
 > **S7, singles de contrôle** : mercredi pour le deadlift, samedi pour le squat et le bench. Les back-offs restent celles d'une semaine normale. L'app met ton e1RM à jour avec ces singles, et tout le cycle 2 est calculé à partir de là.
+>
+> Avant un single, l'échauffement ajoute un palier à 95 % :
+>
+> - deadlift 162,5 kg : 65 × 5 · 90 × 3 · 112,5 × 2 · 130 × 1 · **145 × 1 (témoin)** · 155 × 1 ;
+> - squat 157,5 kg : barre × 8–10 · 62,5 × 5 · 87,5 × 3 · 110 × 2 · 125 × 1 · **142,5 × 1 (témoin)** · 150 × 1 ;
+> - bench 107,5 kg : barre × 8–10 · 42,5 × 5 · 60 × 3 · 75 × 2 · 85 × 1 · **97,5 × 1 (témoin)** · 102,5 × 1.
 
 ### S8 · Deload et bilan du cycle 1
 
@@ -226,7 +264,14 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 |  | Bench compétition | Lourd | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 92,5 kg |
 |  | Deadlift pausé (2 s sous les genoux) | Technique | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 110 kg |
 
-> **Bilan** : progression de tes e1RM, poids et vitesse de perte, fatigue, douleurs. L'app te propose ensuite de continuer la sèche ou de passer au maintien, et annonce les changements de variantes.
+> **Bilan** (§12.3) : ce que l'app affiche.
+>
+> - **Tes e1RM avec leur fourchette**, et leur progression par rapport à l'attendu. Par exemple, si tout a été « comme prévu » : squat 170,9 ± 2,6 kg, bench 115,6 ± 1,8 kg, deadlift 175,9 ± 2,2 kg.
+> - **Ton poids** : moyenne des 7 derniers jours, vitesse de perte, et statut de la sèche (normale ou agressive, §8).
+> - **La fatigue et les douleurs** du cycle.
+> - **Les variantes** qui changent au cycle 2.
+>
+> L'app ne te propose ni d'arrêter la sèche ni de faire un diet break : c'est toi qui décides (§8.5). Si ton poids ne suit pas la phase déclarée (stable alors que tu es en sèche, par exemple), c'est une simple note.
 
 ---
 
@@ -234,29 +279,35 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 
 **Une seule rotation : le deadlift pausé du samedi devient un deadlift en déficit (3–5 cm).**
 
-- **Pourquoi celui-là** : c'est le créneau de ton lift prioritaire, et la variante est en place depuis un cycle. Son score de rotation vaut 2, le seuil (§5.6). Les autres variantes n'ont qu'un point : elles restent en place pour que tu continues à progresser dessus.
+- **Pourquoi celui-là** : c'est le créneau de ton lift prioritaire, et la variante est en place depuis un cycle. Son score de rotation vaut 2, le seuil (§5.6). Les autres variantes n'ont qu'un point : elles restent en place pour que tu continues à progresser dessus. Le déficit se fait avec ton matériel : debout sur des disques.
 - **Ce qu'il travaille** : le décollage et la position de départ, sur une amplitude plus grande. Ce sont des points qui limitent souvent un deadlift conventionnel en retard sur le squat.
+- **Une variante nouvelle démarre plus bas** : RPE −0,5 pendant son premier bloc, avec un plancher à 6, le temps d'apprendre le mouvement et son ratio au deadlift (§5.6).
 
 | Sem. | Bloc | Deadlift en déficit (samedi, Technique) | Charge indicative |
 |---|---|---|---|
 | S9 | Accumulation 1 | 2 × 4 @ RPE 6 | 127,5 kg |
-| S10 | Accumulation 2 | 2 × 4 @ RPE 6,5 | 130 kg |
-| S11 | Accumulation 3 | 2 × 4 @ RPE 6,5 | 130 kg |
+| S10 | Accumulation 2 | 2 × 4 @ RPE 6 (6,5 − 0,5) | 127,5 kg |
+| S11 | Accumulation 3 | 2 × 4 @ RPE 6 (6,5 − 0,5) | 127,5 kg |
 | S12 | Deload | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 117,5 kg |
 | S13 | Intensification 1 | 2 × 3 @ RPE 6,5 | 135 kg |
 | S14 | Intensification 2 | 2 × 3 @ RPE 7 | 135 kg |
 | S15 | Intensification 3 | 2 × 3 @ RPE 7 | 135 kg |
 | S16 | Deload | 2 × 2 @ 90 % de la charge prévue en S-1 (pas de top set) | 122,5 kg |
 
+Le deload de S12 se calcule sur la vague du bloc (S11 à RPE 6,5, soit 130 kg), pas sur le RPE réduit de la variante nouvelle : d'où 117,5 kg.
+
 **Tout le reste est identique** au cycle 1 : mêmes séries, mêmes RPE, singles de contrôle en S15. Les charges seront recalculées avec tes e1RM de fin de cycle 1.
 
-**Si tu arrêtes la sèche au bilan de S8**, la structure reste la même, mais au maintien :
+**Si tu décides d'arrêter la sèche**, au bilan de S8 ou à un autre moment, tu changes la phase dans l'app. Elle s'applique dès le lundi suivant ; le bloc en cours garde sa vague jusqu'à son deload (§7.3). Ensuite, la structure reste la même, mais au maintien :
 
 - un peu plus de séries (par exemple 10 séries de squat par semaine au lieu de 8) ;
 - 3 séries de renforcement en accumulation ;
 - un RPE qui peut monter jusqu'à 9 en intensification ;
 - une accumulation plus longue (5 semaines pour un intermédiaire) ;
-- en accumulation, la série en plus du deadlift prioritaire passe sur le deadlift pausé du samedi (4 séries), car le deadlift du mercredi est déjà à 4. Tous les cycles, phase par phase, sont dans [cycles.md](./cycles.md).
+- en accumulation, la série en plus du deadlift prioritaire passe sur le deadlift pausé du samedi (4 séries), car le deadlift du mercredi est déjà à 4 ;
+- pendant 2 semaines, ton e1RM se recale plus vite (α = 0,6), car la force remonte souvent vite à la sortie d'une sèche (§8.5).
+
+Tous les cycles, phase par phase, sont dans [cycles.md](./cycles.md).
 
 ---
 
@@ -291,23 +342,47 @@ Les échauffements sont générés à part et ne comptent pas dans les séries.
 
 ## 8. Poids et catégorie
 
-Projection à −0,5 %/sem. pendant les semaines de déficit :
+Projection à −0,5 %/sem., toutes les semaines en déficit :
 
 | Fin de | Phase | Poids projeté |
 |---|---|---|
 | S3 (27/12) | Déficit | 81,1 kg |
-| S4 (03/01) | Diet break | 81,1 kg |
-| S8 (31/01), bilan du cycle 1 | Déficit | 79,5 kg |
-| S12 (28/02) | Déficit | 77,9 kg |
-| S16 (28/03), bilan du cycle 2 | Diet break | 76,7 kg |
+| S4 (03/01) | Déficit | 80,7 kg |
+| S8 (31/01), bilan du cycle 1 | Déficit | 79,1 kg |
+| S12 (28/02) | Déficit | 77,5 kg |
+| S16 (28/03), bilan du cycle 2 | Déficit | 76,0 kg |
 
-- **Garde-fou** : si tu perds plus de 1 %/sem. (≈ 0,8 kg) pendant 2 semaines, l'app le signale (signal F4). En sèche, ce signal compte double dans le score de fatigue.
+- **Ce que l'app mesure** (§8.3) : la moyenne de tes pesées du matin sur 7 jours, avec 4 pesées au moins, et sa vitesse d'une semaine à l'autre. Sur une seule semaine, la vitesse est trop bruitée pour classer ta sèche : le classement se fait sur 2 semaines.
+- **Sèche agressive** (§8.2) : plus de 0,75 %/sem. (≈ 0,6 kg) sur 2 semaines. Dès la semaine suivante : une série de moins sur les créneaux Volume et Modéré, RPE max −0,5, et pas de progression prévue tant que ça dure. Le classement est levé au début d'un bloc.
+- **Garde-fou F4** : plus de 1 %/sem. (≈ 0,8 kg) 2 semaines de suite, ou plus de 1,5 % en une semaine. C'est un signal de fatigue, qui compte double en sèche.
 - **La −83 n'impose rien pour l'instant** : tu es déjà sous la limite.
-- **Mon conseil de coach** : décide au bilan du cycle 1, fin janvier, vers 79,5 kg. Si tu continues tout le cycle 2, tu seras vers 77 kg, très loin de la limite de 83 kg. Plus tu concours loin sous la limite de ta catégorie, plus tu laisses de force de côté. L'idéal est donc de finir ta sèche, puis de remonter lentement (maintien, puis léger surplus) vers 82–83 kg avant ta prochaine compétition. Tu reprendras de la force et du muscle sans changer de catégorie.
+- **Ce que disent les chiffres** (la décision reste la tienne) :
+  - au bilan du cycle 1, fin janvier, tu seras vers 79 kg ; à la fin du cycle 2, vers 76 kg, à 7 kg sous la limite de 83 kg ;
+  - plus on concourt loin sous la limite de sa catégorie, plus on laisse de force de côté ;
+  - si tu vises la −83 en compétition, une option est d'arrêter la sèche avant, puis de remonter lentement (maintien, puis léger surplus) vers 82–83 kg ;
+  - le moteur ne propose rien : il affiche ton poids, ta vitesse et ces repères, et applique la phase que tu choisis.
 
 ---
 
 ## 9. Ce que l'app fera en pratique
+
+**Check-in et série témoin**
+
+Exemple : S1, samedi. Le squat est prévu à 5 @ 7,5 = 135 kg, avec 2 back-offs à 127,5 kg ; sa série témoin est 122,5 × 1.
+
+| Ta note (facultative) | Série témoin du squat | Squat du jour |
+|---|---|---|
+| Aucune, 3 ou 4 | « comme prévu », ou pas de réponse | 5 @ 7,5 = 135 kg + 2 × 5 @ 6,5 = 127,5 kg |
+| 2 (Orange) | « comme prévu » | 5 @ 7 = 132,5 kg + 1 × 5 @ 6 = 125 kg : RPE −0,5 et une série de moins |
+| 2 (Orange) | « plus facile » | Normal, et +2,5 % : 137,5 kg + 2 × 5 @ 6,5 = 130 kg |
+| 5 (Vert +) | « comme prévu » | 5 @ 8 = 137,5 kg + 2 × 5 @ 6,5 = 127,5 kg : top set à +0,5 RPE |
+| 5 (Vert +) | « plus dur » | Orange : 5 @ 7 = 132,5 kg + 1 × 5 @ 6 = 125 kg |
+| 1 (Rouge) | — | 5 @ 7 = 132,5 kg + 1 × 5 @ 6 = 125 kg : RPE 7 au plus, séries au plancher |
+
+- **La série témoin prime sur la note**, mouvement par mouvement : le jour où ton squat est « plus facile », le bench garde la zone de ta note, jusqu'à sa propre série témoin.
+- **Zone Rouge** : le renforcement perd aussi une série. Un lundi, l'app propose en plus d'échanger la séance avec la plus légère de la semaine (le jeudi).
+- **Les bonus** (Vert +, témoin « plus facile ») ne jouent qu'en semaine de charge, jamais en deload, ni sur un lift en douleur. Vert + ne joue pas non plus en sèche agressive.
+- **Top set fait à la charge du bonus** : si tu valides 137,5 kg « comme prévu », c'est une vraie mesure, et ton e1RM de squat passe de 170 à 170,8.
 
 **Top set plus dur que prévu**
 
@@ -327,7 +402,15 @@ Projection à −0,5 %/sem. pendant les semaines de déficit :
 
 - Les back-offs du jour même passent de 127,5 à 132,5 kg : elles restent sous le top set (INV-05), et jamais de série en plus.
 - Si le top set de squat suivant est encore « plus facile », la tendance accélère le recalage (α = 0,6 au lieu de 0,4), même pour un gros écart. Dans les simulations, un e1RM de départ trop bas de 12 % est rattrapé en 3 semaines.
-- Les autres leviers (série témoin, deload repoussé, vitesse apprise) sont dans l'[audit v0.5](./audit-v05.md#7-progresser-plus-vite-quand-cest-trop-simple).
+- La série témoin peut le voir avant même le top set (exemple plus haut). Les autres leviers, comme le deload repoussé, sont dans l'[audit v0.5](./audit-v05.md#7-progresser-plus-vite-quand-cest-trop-simple).
+
+**Fourchette de l'e1RM**
+
+- **Au départ**, l'app affiche squat 170 ± 5,1 kg : ± 3 %, l'incertitude d'un e1RM déclaré (§11.9).
+- **Chaque top set la resserre.** Après S3, si tout est « comme prévu » : squat ± 2,0 kg (2 top sets par semaine), bench ± 1,4 kg (3 par semaine), deadlift ± 2,4 kg (1 par semaine).
+- **Qui fixe l'e1RM.** Le filtre de Kalman prend la main dès que 20 top sets ont été jugés, soit au 21e, le mardi de S5 (6 top sets par semaine). Il faut aussi que tes validations ne soient pas « comme prévu » à plus de 95 %. Dans les simulations, ce fonctionnement (le filtre quand tes retours sont informatifs, la règle de la v0.5 sinon) réduit de 15 % l'erreur de suivi de l'e1RM réel.
+- **Si tu valides tout « comme prévu »**, le moteur garde exactement la règle de la v0.5, et la fourchette sert seulement à l'affichage.
+- **Au bilan**, la projection du cycle suivant est donnée à 80 % : par exemple, squat 171,9 kg, entre 167,4 et 176,4, après les 6 semaines de charge du cycle 2.
 
 **Single de contrôle en S7**
 
@@ -335,12 +418,14 @@ Projection à −0,5 %/sem. pendant les semaines de déficit :
 - Ton e1RM prévu à ce moment : 170,9 kg (170 plus la progression attendue de 5 semaines de charge).
 - Noté à **RPE 7** : e1RM du jour = 176,6 → e1RM lissé à **174,3 kg** (α = 0,6). Le top set de squat de S9 passe de 137,5 à **140 kg**.
 - Noté à **RPE 9** : e1RM du jour = 164,9 → e1RM lissé à **167,3 kg**. Le top set de S9 descend de 137,5 à **135 kg**.
+- Ces chiffres suivent la règle de la v0.5, celle qui s'applique quand tout le reste a été « comme prévu ». Si le filtre a pris la main, le recalage dépend de la précision de tes validations précédentes.
 
 **Sèche qui va trop vite**
 
-- Ton poids baisse de 1,2 %/sem. pendant 2 semaines (signal F4), et tes e1RM de squat et de bench perdent 3 % (signal F1).
-- En sèche, F1 et F4 comptent double : le score vaut 4, donc **deload réactif** la semaine suivante.
-- L'app propose de remonter les calories ou d'aligner un diet break. Sans compétition, le bloc est simplement prolongé d'une semaine.
+- Ton poids baisse de 1,2 %/sem. pendant 2 semaines : la sèche est classée agressive et le signal F4 s'allume.
+- Dès la semaine suivante : une série de moins sur les créneaux Volume et Modéré, RPE max −0,5.
+- Si tes e1RM de squat et de bench perdent aussi 3 % (signal F1) : en sèche, F1 et F4 comptent double, le score vaut 4, donc **deload réactif** la semaine suivante. Sans compétition, le bloc est simplement prolongé d'une semaine.
+- L'app ne te propose ni de remonter les calories ni de diet break. Elle t'affiche la vitesse de perte et le statut de la sèche ; la décision t'appartient (§8.5).
 
 **Tout va bien : deload flexible**
 
@@ -355,13 +440,19 @@ Projection à −0,5 %/sem. pendant les semaines de déficit :
 
 **Douleur à l'épaule au bench**
 
-- 4/10 sur 2 séances (signal F6) : le bench 2ct du mardi devient un Larsen ou une prise serrée, à RPE 7 au maximum, avec une série de moins.
-- Retour à la normale quand la douleur reste sous 3/10 pendant 2 séances.
+- S1, samedi : 5/10 au bench. L'exercice s'arrête, et la zone « épaule » devient active (§12.4).
+- S2 :
+  - le bench du lundi et du samedi devient du **bench prise serrée**, le substitut qui se fait à la barre seule ;
+  - ces créneaux passent à RPE 7 au plus, avec une série de moins : lundi 7 @ 7 = 80 kg + 1 × 7 @ 6 = 75 kg, samedi 5 @ 7 = 85 kg + 1 × 5 @ 6 = 80 kg ;
+  - le bench 2ct du mardi reste, à 6 @ 7 = 82,5 kg + 1 × 6 @ 6 = 77,5 kg : il est déjà au plancher de 2 séries.
+- Retour quand la douleur reste sous 3/10 pendant 2 séances : le bench de compétition revient, et son plafond de RPE remonte de 0,5 par semaine (7,5, puis 8, puis 8,5).
+- 4/10 ou plus deux séances de suite : signal de fatigue F6. 7/10 ou plus, ou une douleur qui dure plus de 2 semaines : l'app te conseille de consulter un professionnel de santé.
 
 ---
 
 ## 10. Le jour où tu fixes une compétition
 
-- Le planificateur construit la préparation à rebours depuis la date : blocs, mock meet à J-21, ouvertures et tentatives. Voir l'[exemple de préparation sur 16 semaines](./exemple-competition.md).
-- Idéalement, garde au moins 12 semaines de prépa, et termine la sèche au plus tard 4 semaines avant la compétition.
+- Le planificateur construit la préparation à rebours depuis la date : blocs, mock meet à J-21, ouvertures, tentatives en direct et échauffement du jour J. Voir l'[exemple de préparation sur 16 semaines](./exemple-competition.md).
+- Idéalement, garde au moins 12 semaines de prépa.
+- **Pesée** : l'app projette ton poids à J-7 et le compare à la cible de 84,2 kg pour la −83 (limite + 1,5 %, pour une pesée 2 h avant). Elle te rappelle aussi qu'une sèche se termine au mieux à J-28, et à J-14 au plus tard, car la Réalisation se fait mieux au maintien. Ce sont des informations : la phase ne change que si tu la changes.
 - Le cycle en cours se termine proprement avant le début de la prépa.

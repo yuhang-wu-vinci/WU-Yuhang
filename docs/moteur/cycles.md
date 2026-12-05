@@ -1,6 +1,6 @@
 # Tous les cycles, selon ta phase nutritionnelle
 
-> Généré par [`reference/gen-cycles.js`](./reference/gen-cycles.js) avec le [moteur de référence](./reference/README.md) (spécification v0.5). Pour le mettre à jour : `node gen-cycles.js`.
+> Généré par [`reference/gen-cycles.js`](./reference/gen-cycles.js) avec le [moteur de référence](./reference/README.md) (spécification v0.6). Pour le mettre à jour : `node gen-cycles.js`.
 >
 > **Hypothèses** : e1RM de départ S 170 · B 115 · D 175 kg, niveau intermédiaire, template 5 jours (ta semaine), **deadlift prioritaire**, sauts de 2,5 kg. Chaque top set est supposé validé « comme prévu » : le moteur ajoute alors seulement la progression prévue à chaque semaine de charge (+0,1 % en sèche, +0,2 % au maintien, +0,25 % en surplus). En vrai, les charges suivent tes validations, séance après séance (§10, §11).
 
@@ -117,7 +117,7 @@ Structure : **ACC3 · D · INT3 · D** (3 semaines d'accumulation, deload, 3 sem
 | Mar · Triceps | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 1 × 12 @ RIR 3–4 |
 | Mar · Oiseau | 2 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 1 × 15 @ RIR 3–4 |
 | Mer · Rowing | 2 × 10–12 @ RIR 1–2 | 2 × 8–10 @ RIR 1–2 | 1 × 10 @ RIR 3–4 |
-| Jeu · Tractions | 2 × 6–10 @ RIR 1–2 | 2 × 5–8 @ RIR 1–2 | 1 × 5 @ RIR 3–4 |
+| Jeu · Tractions | 2 × 6–10 @ RIR 1–2 | 2 × 6–10 @ RIR 1–2 | 1 × 5 @ RIR 3–4 |
 | Jeu · Curl marteau | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 1 × 12 @ RIR 3–4 |
 | Jeu · Élévations latérales | 2 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 1 × 15 @ RIR 3–4 |
 | Jeu · Triceps | 2 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 1 × 12 @ RIR 3–4 |
@@ -182,7 +182,7 @@ Structure : **ACC5 · D · INT4 · D** (5 semaines d'accumulation, deload, 4 sem
 | Mar · Triceps | 3 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 |
 | Mar · Oiseau | 3 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 2 × 15 @ RIR 3–4 |
 | Mer · Rowing | 3 × 10–12 @ RIR 1–2 | 2 × 8–10 @ RIR 1–2 | 2 × 10 @ RIR 3–4 |
-| Jeu · Tractions | 3 × 6–10 @ RIR 1–2 | 2 × 5–8 @ RIR 1–2 | 2 × 5 @ RIR 3–4 |
+| Jeu · Tractions | 3 × 6–10 @ RIR 1–2 | 2 × 6–10 @ RIR 1–2 | 2 × 5 @ RIR 3–4 |
 | Jeu · Curl marteau | 3 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 |
 | Jeu · Élévations latérales | 3 × 15–20 @ RIR 1–2 | 2 × 12–15 @ RIR 1–2 | 2 × 15 @ RIR 3–4 |
 | Jeu · Triceps | 3 × 12–15 @ RIR 1–2 | 2 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 |
@@ -247,7 +247,7 @@ Structure : **ACC6 · D · INT4 · D** (6 semaines d'accumulation, deload, 4 sem
 | Mar · Triceps | 3 × 12–15 @ RIR 1–2 | 3 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 |
 | Mar · Oiseau | 3 × 15–20 @ RIR 1–2 | 3 × 12–15 @ RIR 1–2 | 2 × 15 @ RIR 3–4 |
 | Mer · Rowing | 3 × 10–12 @ RIR 1–2 | 3 × 8–10 @ RIR 1–2 | 2 × 10 @ RIR 3–4 |
-| Jeu · Tractions | 3 × 6–10 @ RIR 1–2 | 3 × 5–8 @ RIR 1–2 | 2 × 5 @ RIR 3–4 |
+| Jeu · Tractions | 3 × 6–10 @ RIR 1–2 | 3 × 6–10 @ RIR 1–2 | 2 × 5 @ RIR 3–4 |
 | Jeu · Curl marteau | 3 × 12–15 @ RIR 1–2 | 3 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 |
 | Jeu · Élévations latérales | 3 × 15–20 @ RIR 1–2 | 3 × 12–15 @ RIR 1–2 | 2 × 15 @ RIR 3–4 |
 | Jeu · Triceps | 3 × 12–15 @ RIR 1–2 | 3 × 10–12 @ RIR 1–2 | 2 × 12 @ RIR 3–4 |

@@ -1,6 +1,6 @@
-# Moteur de programmation powerlifting — Spécification v0.5
+# Moteur de programmation powerlifting — Spécification v0.6
 
-> **Statut** : conception, avant implémentation. Ce document décrit *la logique* du moteur : règles, formules, tables, algorithmes et invariants. Il est volontairement indépendant du langage et du framework.
+> **Statut** : conception. Ce document décrit *la logique* du moteur : règles, formules, tables, algorithmes et invariants. Il est volontairement indépendant du langage et du framework. Depuis la v0.6, toutes ses règles de calcul sont codées dans le moteur de référence, et vérifiées par ses tests et son audit (ci-dessous).
 >
 > **Public visé** : athlètes intermédiaires, avancés et élite, en raw/classic, avec les règles IPF (FFForce) par défaut.
 >
@@ -11,9 +11,21 @@
 > - [`programme-actuel.md`](./programme-actuel.md) : le programme en cours, en sèche et sans compétition (même base) ;
 > - [`exemple-competition.md`](./exemple-competition.md) : une préparation de compétition sur 16 semaines (même base) ;
 > - [`progression.md`](./progression.md) : vitesses de progression réalistes, projections, simulations et audit du moteur ;
-> - [`audit-v05.md`](./audit-v05.md) : audit complet du moteur v0.5, ce qui a été corrigé et ce qui reste.
+> - [`audit-v05.md`](./audit-v05.md) : audit complet du moteur v0.5, ce qui a été corrigé et ce qui reste ;
+> - [`audit-v06.md`](./audit-v06.md) : ce que la v0.6 a réglé, les résultats des simulations (règles adoptées ou laissées en option) et les limites restantes.
 >
-> **Moteur de référence** : [`reference/engine.js`](./reference/engine.js) implémente en JavaScript les règles de prescription, de planification, de progression et de validation (fonctions pures, sans dépendance). [`reference/test.js`](./reference/test.js) vérifie les tableaux publiés et les cas de test du §16 ; [`reference/audit.js`](./reference/audit.js) vérifie les invariants sur toutes les combinaisons de plans ; [`reference/simulate.js`](./reference/simulate.js) simule des athlètes virtuels ; [`reference/gen-catalog.js`](./reference/gen-catalog.js), [`reference/gen-cycles.js`](./reference/gen-cycles.js) et [`reference/gen-progression.js`](./reference/gen-progression.js) régénèrent le catalogue des blocs, les cycles et le document de progression.
+> **Moteur de référence** : [`reference/engine.js`](./reference/engine.js) implémente en JavaScript les règles de prescription, de planification, de progression et de validation (fonctions pures, sans dépendance). [`reference/test.js`](./reference/test.js) vérifie les tableaux publiés et les cas de test du §16 ; [`reference/audit.js`](./reference/audit.js) vérifie les invariants sur toutes les combinaisons de plans ; [`reference/simulate.js`](./reference/simulate.js) simule des athlètes virtuels ; [`reference/gen-catalog.js`](./reference/gen-catalog.js), [`reference/gen-cycles.js`](./reference/gen-cycles.js) et [`reference/gen-progression.js`](./reference/gen-progression.js) régénèrent le catalogue des blocs, les cycles et le document de progression ; [`reference/gen-percentiles.js`](./reference/gen-percentiles.js) régénère la table des percentiles (§6.4) ; [`reference/calibrate.js`](./reference/calibrate.js) rejoue un journal d'entraînement (§15.1), par exemple [`reference/exemple-journal.json`](./reference/exemple-journal.json).
+>
+> **Nouveautés de la v0.6** : tout ce que la spécification décrit est codé et testé dans le moteur de référence, et chaque angle mort de la v0.5 a reçu une règle ([audit v0.6](./audit-v06.md)).
+>
+> - **Poids et phases** : tendance du poids et déficit agressif mesuré (§8.2, §8.3) ; F4 tiré de la courbe de poids (§12.1) ; projection de pesée et score IPF GL (§8.4) ; seul l'athlète change de phase, le moteur ne propose ni fin de sèche ni diet break (§8.5, §12.2) ; calendrier : examens, voyages, vacances (§7.10).
+> - **Séance du jour** : check-in en une note, et série témoin qui prime sur la note (§10.1, §10.2) ; règles d'arrêt (§10.4) ; douleur et substitution, avec retour par paliers (§12.4) ; technique dégradée (§10.6).
+> - **Semaine** : décision hebdomadaire et deload réactif (§12.2) ; fatigue par lift et deload partiel (§12.6) ; cas limites (§14).
+> - **Charges** : échauffements générés (§9.6) ; buffer des back-offs appris (§9.3) ; courbe reps-% personnelle (§11.5) ; double progression du renforcement et tractions sans lest (§9.7) ; incrément par lift (§9.5) ; option VBT (§11.6).
+> - **Variantes** : lift prioritaire détecté sur les ratios, la progression et les percentiles OpenPowerlifting (§6.4) ; rotation complète (§5.6) ; point de blocage (§10.7) ; variantes filtrées par le matériel déclaré (§4.1, §5.3).
+> - **Compétition** : mock meet, contrôle de l'ouverture, essais en direct, échauffement du jour J (§13.2 à §13.4) ; compétitions d'entraînement et test de max (§13.5) ; réponse à l'affûtage apprise, en option (§13.3).
+> - **Incertitude et données réelles** : e1RM donné avec sa fourchette par un filtre de Kalman, en mode auto (§11.9) ; fiabilité du RPE, en option (§11.9) ; versionnage des règles, journal d'entraînement et `calibrate.js` (§15.1).
+> - **Tests** T44 à T99 (§16) ; décisions de la v0.6 (§18.5).
 >
 > **Nouveautés de la v0.5** : « de combien ? » après « plus facile » ou « plus dur », et écart confirmé lissé avec l'α normal (§10.5, §11.3) ; « comme prévu » à une charge modifiée compté comme une mesure (§10.2, §11.3) ; premier bilan sans apprentissage de la vitesse (§11.3, §12.3) ; ratios des variantes appris (§11.4) ; série du lift prioritaire reportée sur un créneau qui n'est pas à 4 (§6.4, §7.4) ; planificateur à répartition bornée et exception d'INV-08 pour les prépas courtes (§2, §7.5) ; signaux et score de fatigue, deload repoussé, dans le moteur de référence (§7.7, §12.1, §12.2) ; seuils de F1 unifiés (§12.1) ; tests T37 à T43 (§16) ; décisions de la v0.5 (§18.4).
 >
@@ -1457,7 +1469,7 @@ FI       = part des semaines de charge du cycle avec au moins un signal de fatig
 - **Le seuil laisse une marge** d'au moins 0,5 % : un single de contrôle varie d'un jour à l'autre, et un seul mauvais jour ne doit pas ajouter une série.
 - **Le même bilan apprend la vitesse** de l'athlète pour chaque lift (§11.3) : un athlète qui progresse plus vite que prévu voit ses charges monter plus vite dès le cycle suivant, sans changer son volume.
 - **Premier bilan** (premier cycle, ou reprise après une absence, §14) : il n'y a pas de single de contrôle précédent, seulement l'e1RM de départ. Le moteur ne juge donc pas la progression et n'apprend pas la vitesse : seule une fatigue élevée (FI ≥ 1/3) retire une série (T41). En v0.4, il comparait ce cycle à l'e1RM de départ, et l'erreur de départ décidait du volume et de la vitesse du cycle suivant.
-- **Avec la règle des 4 séries** (INV-01), « +1 série » est sans effet là où les créneaux Volume et Modéré sont déjà à 4 (ACC en surplus), et « −1 série » là où ils sont au plancher de 2 (INT en déficit). Le levier passe alors par la charge, qui suit les validations, et par la vitesse apprise. Les options pour aller au-delà sont dans l'[audit v0.5](./audit-v05.md#61-le-volume-plafonné-par-la-règle-des-4-séries).
+- **Avec la règle des 4 séries** (INV-01), « +1 série » est sans effet là où les créneaux Volume et Modéré sont déjà à 4 (ACC en surplus), et « −1 série » là où ils sont au plancher de 2 (INT en déficit). Le levier passe alors par la charge, qui suit les validations, et par la vitesse apprise. Les options pour aller au-delà sont dans l'[audit v0.5](./audit-v05.md#61-le-volume-plafonné-par-la-règle-des-4-séries). La v0.6 garde la règle des 4 séries : reporter la série sur le renforcement associé ne changerait rien, car il est déjà à 3 séries en accumulation au surplus (§18.5).
 
 ### 12.4 Douleur et substitution
 
@@ -1706,9 +1718,10 @@ interface AthleteProfile {
   deadliftStance: 'conventional' | 'sumo';
   federation: 'IPF' | 'other';
   trainingDays: Weekday[];                 // défaut : MON TUE WED THU SAT
-  loadIncrementKg: number;                 // 2 × plus petit disque : 2.5 (disques de 1,25) | 1 (micro-disques de 0,5)
+  loadIncrementKg: number | Partial<Record<Lift, number>>;  // 2 × plus petit disque : 2.5 (disques de 1,25) | 1 (micro-disques de 0,5) ; un par lift possible (§9.5)
   targetWeightClassKg?: number;            // ex. 83, même sans compétition (§8.4)
   equipment?: string[];                    // 'ssb' | 'blocks' | 'pins' (variantes, §5.3, §5.6) ; 'bands' | 'dipBelt' (tractions, §9.7)
+  pullups?: { weighted: boolean };         // false : tractions sans lest, 6–10 reps puis niveaux tempo (§9.7)
   usesRpe: boolean;
   priorityLift?: Lift;                     // proposé par le moteur, validé par l'athlète
   weakPoints?: Partial<Record<Lift, WeakPoint>>;  // un par lift au plus (§5.5) ; sans réponse, déduit des points de blocage (§10.7)
@@ -1755,8 +1768,11 @@ interface PlannedWeek {
   wavePhase: NutritionPhaseType;           // phase figée au début du bloc (vague RPE)
   nutrition: NutritionPhaseType;           // phase de la semaine (séries)
   cycle?: number;                          // numéro du cycle off-season (§7.6)
-  tags: ('mock-meet' | 'openers' | 'diet-break' | 'reactive-deload' | 'pushed-deload'
-       | 'control-single' | 'cycle-review' | 'reentry' | 'calibration')[];
+  tags: ('mock-meet' | 'openers' | 'diet-break' | 'reactive-deload' | 'pushed-deload' | 'partial-deload'
+       | 'control-single' | 'cycle-review' | 'reentry' | 'calibration' | 'busy' | 'no-gym' | 'training-meet')[];
+                                           // diet-break : déclaré par l'athlète, jamais proposé (§8.5) ; busy, no-gym : calendrier (§7.10)
+  newVariants?: string[];                  // variantes nouvelles : RPE −0,5 pendant leur premier bloc (§5.6)
+  rpeAdjust?: Partial<Record<Lift, number>>;  // décision hebdomadaire (§12.2) ; retour à la vague à +0,5 par semaine au plus (INV-09)
 }
 
 interface SetPrescription {
@@ -1785,7 +1801,13 @@ interface SetLog {
   configVersion: string;                   // version des règles qui a prescrit la série (§15.1)
 }
 type WeakPoint = 'hole' | 'torso' | 'depth' | 'chest' | 'lockout' | 'path' | 'floor' | 'knees' | 'back';  // §5.5
-interface ReadinessLog { date: string; sleep: number; energy: number; soreness: number; stress: number; motivation: number; pain?: { zone: string; score: number }[]; }
+interface ReadinessLog {                   // check-in (§10.1) : une note facultative ; les 5 questions restent une option
+  date: string;
+  note?: 1 | 2 | 3 | 4 | 5;                // 1 Rouge, 2 Orange, 3 et 4 Normal, 5 Vert +
+  answers?: { sleep: number; energy: number; soreness: number; stress: number; motivation: number };
+  witness?: Record<string, 'easier' | 'as_planned' | 'harder'>;  // série témoin par exercice (§10.2) : prime sur la note
+  pain?: { zone: 'shoulder' | 'knee' | 'low_back' | 'elbow' | string; score: number; exerciseId?: string }[];  // §12.4
+}
 interface BodyweightLog { date: string; kg: number; }
 
 interface AthleteState {
@@ -1804,20 +1826,30 @@ interface AthleteState {
   rpeScale?: Partial<Record<Lift, number>>;// §11.5
   slotVariant: Record<string, { exerciseId: string; sinceCycle: number }>;  // clé : exercice par défaut/rôle, ex. 'dl_paused/technique' (§5.6)
   retiredVariants: Record<string, number>; // exerciseId → cycle du retrait : pas de retour avant 2 cycles, tous créneaux confondus
+  weight: { avg7: number | null; rate: number | null; aggressive: boolean };  // tendance du poids, déficit agressif mesuré (§8.2, §8.3)
+  phaseTimeline: NutritionPhase[];         // changée par l'athlète seulement (§8.5)
+  reactiveUntil?: string;                  // α = 0,6 pendant 2 semaines après une sortie de sèche (§8.5)
+  pain: Record<string, { active: boolean; exerciseId?: string; lifts: Lift[]; since?: string; resolved?: string; lowSessions: number; streak: number }>;  // §12.4
+  techniqueFlags: Record<Lift, string[]>;  // dates des séries en technique dégradée (§10.6)
+  accessories: Record<string, { load: number | null; target: number | null; level?: number; top?: number }>;  // double progression (§9.7)
+  rpeReliability?: number;                 // ρ, option (§11.9)
+  taperBonus?: number;                     // réponse à l'affûtage apprise, option (§13.3)
+  vbt?: Record<string, { a: number; b: number; ok: boolean }>;  // calibration vitesse et RPE, option (§11.6)
   flags: { code: string; since: string; data?: unknown }[];
 }
 
 // ---------- API (fonctions pures)
 declare function buildMacroPlan(profile: AthleteProfile, phases: NutritionPhase[], comps: Competition[], start: string, cfg: Config): MacroPlan;
 declare function generateWeek(plan: MacroPlan, weekIndex: number, template: TemplateDay[], state: AthleteState, cfg: Config): SessionPrescription[];
-declare function adjustForReadiness(session: SessionPrescription, readiness: ReadinessLog, state: AthleteState, cfg: Config): SessionPrescription;
+declare function adjustForReadiness(session: SessionPrescription, readiness: ReadinessLog, state: AthleteState, cfg: Config): SessionPrescription;  // note, série témoin, douleur (§10.1, §10.2, §12.4)
+declare function warmups(ex: ExercisePrescription, state: AthleteState, cfg: Config, liftAlreadyWarm?: boolean): SetPrescription[];  // §9.6 ; le palier à 90 % est la série témoin
 declare function onSetValidated(ex: ExercisePrescription, setIndex: number, log: SetLog, state: AthleteState, cfg: Config): ExercisePrescription;  // §10.3, §10.5
 declare function predictE1rm(state: AthleteState, week: PlannedWeek, profile: AthleteProfile, cfg: Config): AthleteState;  // §11.3
 declare function updateState(state: AthleteState, logs: SetLog[], cfg: Config): AthleteState;
 declare function weeklyReview(plan: MacroPlan, state: AthleteState, logs: { sets: SetLog[]; readiness: ReadinessLog[]; bw: BodyweightLog[] }, cfg: Config):
-  { state: AthleteState; plan: MacroPlan; actions: string[]; alerts: string[] };
+  { state: AthleteState; plan: MacroPlan; actions: string[]; alerts: string[] };  // §12.2 : RPE −0,5, −1 série, deload réactif ou partiel (§12.6) ; jamais de changement de phase (§8.5)
 declare function cycleReview(plan: MacroPlan, cycle: number, state: AthleteState, logs: { sets: SetLog[]; readiness: ReadinessLog[]; bw: BodyweightLog[] }, cfg: Config):
-  { state: AthleteState; plan: MacroPlan; rotations: { slotId: string; from: string; to: string; score: number; reasons: string[] }[]; proposals: string[];
+  { state: AthleteState; plan: MacroPlan; rotations: { slotId: string; from: string; to: string; score: number; reasons: string[] }[]; notes: string[];  // poids et phase mesurée : des notes, jamais une proposition de phase (§8.5)
     priority: { lift: Lift | null; criteria: Record<Lift, ('ratio' | 'progress' | 'percentile')[]>; percentiles: Record<Lift, number> | null };  // §6.4
     review: Record<Lift, { first: boolean; dE: number; expected: number; threshold: number; mObs: number | null;
       decision: 'keep' | 'add_set' | 'remove_set' | 'rpe_bonus' }> };  // §7.6, §5.6, §11.3, §12.3
@@ -1827,8 +1859,27 @@ declare function projection(state: AthleteState, profile: AthleteProfile, phase:
   Record<Lift, { low: number; mid: number; high: number }>;  // §11.7
 declare function e1rmBand(state: AthleteState, lift: Lift, cfg: Config): { e1rm: number; sd: number; speed: number; speedSd: number; mode: 'kalman' | 'v05' };  // §11.9
 declare function projectionBand(state: AthleteState, loadingWeeks: number, cfg: Config): Record<Lift, { low: number; mid: number; high: number }>;  // §11.9, à 80 %
-declare function selectAttempts(state: AthleteState, comp: Competition, cfg: Config): Record<Lift, { opener: number; second: number; third: number; pm: number }>;
-declare function nextAttempt(prev: { loadKg: number; rpe: number; good: boolean; attempt: 1 | 2 }, planned: number, cfg: Config): number;
+declare function weightStatus(bw: BodyweightLog[], date: string, declared: NutritionPhaseType, cfg: Config):
+  { avg7: number | null; rate: number | null; rate2: number | null; aggressive: boolean; F4: boolean; notes: string[] };  // §8.2, §8.3
+declare function setPhase(state: AthleteState, phase: NutritionPhase, date: string, cfg: Config): AthleteState;  // §8.5 : seul l'athlète change de phase
+declare function weighInProjection(state: AthleteState, comp: Competition, cfg: Config):
+  { targetKg: number; projectedKg: number; ok: boolean; options: ('accelerate' | 'change_class' | 'accept')[] };  // §8.4
+declare function glPoints(totalKg: number, bodyweightKg: number, sex: 'M' | 'F'): number;  // §8.4, IPF GL classic
+declare function placeDeloads(plan: MacroPlan, calendar: { weekIndex: number; kind: 'busy' | 'off' }[], cfg: Config): MacroPlan;  // §7.10
+declare function painUpdate(state: AthleteState, report: { zone: string; score: number; exerciseId?: string; date: string }):
+  { state: AthleteState; stop: boolean; F6: boolean; consult: boolean };  // §12.4
+declare function accessoryNext(accessoryId: string, state: AthleteState, prescription: ExercisePrescription,
+  result: { done?: boolean; reps?: number[]; skipped?: boolean; loadKg?: number }): AthleteState;  // §9.7
+declare function selectAttempts(state: AthleteState, comp: Competition, cfg: Config): Record<Lift, { opener: number; second: number; third: number; pm: number; mock2: number }>;  // §13.3
+declare function mockMeet(state: AthleteState, done: Record<Lift, { loadKg: number; made: boolean; rpe?: number }[]>, cfg: Config):
+  { state: AthleteState; attempts: Record<Lift, { opener: number; second: number; third: number; pm: number }> };  // §13.2 : e1RM recalé, tentatives recalculées
+declare function checkOpener(lift: Lift, openerKg: number, done: { rpe?: number; made: boolean }, cfg: Config):
+  { openerKg: number; changed: boolean; reason: 'ok' | 'rpe' | 'hard' | 'missed' };  // §13.3, à J-7 (J-10 au deadlift)
+declare function nextAttempt(o: { lift: Lift; mode: 'meet' | 'test' | 'mock' | 'training'; planned: { opener: number; second: number; third: number; pm: number; mock2: number };
+  done: { loadKg: number; made: boolean; rpe?: number }[] }, cfg: Config): { attempt: 2 | 3; loadKg?: number; pass?: boolean; reason?: string };  // §13.2, §13.3
+declare function meetWarmup(lift: Lift, openerKg: number, at: string, state: AthleteState, cfg: Config): { time: string; loadKg: number; reps: number }[];  // §13.4, à rebours depuis l'heure de l'essai (« HH:MM »)
+declare function trainingMeet(plan: MacroPlan, weekIndex: number, cfg: Config): MacroPlan;  // §13.5 : mini-affûtage d'une semaine
+declare function planHomeTest(plan: MacroPlan, fromWeek: number, weeks: 2 | 3, cfg: Config): MacroPlan;  // §13.5 : test de max sur demande
 declare function validate(target: SessionPrescription | MacroPlan, cfg: Config): { id: string; message: string }[];
 ```
 
@@ -1890,7 +1941,15 @@ fatigue:                        # §12.1, §12.2
   doubleInDeficit: [F1, F4]
   returnToWave: { maxRpeStepPerWeek: 0.5 }   # INV-09
 rounding: { fromRpe: nearest, capped: down }   # §9.5
-readiness: { optional: true, default: normal }   # §10.1
+readiness: { optional: true, default: normal, note: { 1: red, 2: orange, 3: normal, 4: normal, 5: green_plus }, questions: optional }   # §10.1
+witness: { pct: 0.90, easierBonus: 0.025, overridesNote: true }   # §10.2
+warmup: { barReps: [8, 10], steps: [[0.40, 5], [0.55, 3], [0.70, 2], [0.80, 1], [0.90, 1]], heavySingle: [0.95, 1], deadliftMinKg: 60, alreadyWarmFrom: 0.55, mergeKg: 5 }   # §9.6
+weight: { minWeighIns: 4, aggressive: 0.0075, f4Weekly: 0.01, f4Single: 0.015, weighInMargin: { 2h: 0.015, 24h: 0.03 } }   # §8.2 à §8.4
+phase: { changedBy: athlete, proposals: none, reactiveAfterDeficitDays: 14 }   # §8.5
+pain: { stopAt: 4, lowBelow: 3, lowSessions: 2, rpeCap: 7, rampPerWeek: 0.5, consultAt: 7, consultAfterDays: 14 }   # §12.4
+pullups: { unweighted: { range: [6, 10], topMax: 12, deloadReps: 5, levels: [standard, tempo3s, tempoPause] } }   # §9.7
+meet: { attemptIncrement: 2.5, second: { rpe: 9, maxOverPlan: 5 }, third: { rpe: 9.5, aggressive: 10, test: 10 },
+        opener: { maxRpe: 7.5, drop: 2.5, hardRpe: 9, hardDrop: 0.05 }, warmup: { lastBeforeMin: 8, gapMin: 4 } }   # §13.2 à §13.4
 vbt: { enabled: false }                          # §11.6
 rpeTable: rts            # n = reps + (10 - RPE)
 backoff: { rpeDelta: 1.0, rpeDeltaAggressiveDeficit: 1.5, rpeFloor: 6.0, fatigueBuffer: { init: 0.02, min: 0.0, max: 0.06 } }
@@ -2046,7 +2105,7 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T32 | Semaine d'introduction demandée, cycle off-season au maintien, intermédiaire | CALIB **remplace** la S1 : toujours **11 semaines**, l'ACC reprend à sa semaine 2 |
 | T33 | Semaine de compétition : ouverture bench 105 kg, 2 × 2 @ 85 % de l'ouverture | 89,25 → arrondi vers le bas : **87,5 kg** (90 kg ferait 85,7 %, INV-10) |
 | T34 | Projection à 1 an au maintien, intermédiaire, E squat = 170 | **185,1** (fourchette 177,4 à 193,1) |
-| T35 | Programme en cours, S1 à S8 : deadlift prioritaire, diet break en S4, prédiction de +0,1 % par semaine de charge | Les **72 créneaux** publiés dans [programme-actuel.md](./programme-actuel.md) |
+| T35 | Programme en cours, S1 à S8 : deadlift prioritaire, S4 en déficit (le moteur ne propose pas de diet break, §8.5), prédiction de +0,1 % par semaine de charge | Les **72 créneaux** publiés dans [programme-actuel.md](./programme-actuel.md) |
 | T36 | Audit : toutes les combinaisons de plans (`node audit.js`) | Aucune violation des règles dures ; aucun avertissement sur le volume de base |
 | T37 | Deadlift prioritaire, template 5 jours : séries Lourd / DL pausé en sèche ACC, maintien ACC, maintien INT, surplus ACC, surplus INT | **4 / 2 · 4 / 4 · 4 / 2 · 4 / 4 · 4 / 3**. Et +1 série par semaine sur le lift prioritaire dans les 27 cas (3 phases × ACC, TRANS, INT × 3 lifts) |
 | T38 | Top set 5 @ 7 à 132,5 kg, E = 170 : « plus facile » de 1, 2, 3 ; « plus dur, à la limite » | RPE **6 / 5 / 4** → E **171,6 / 173,7 / 177,0** ; à la limite : RPE 9 → E **165,3**. « 3 ou plus » confirme l'écart de 10,2 % (α 0,4) ; sans « de combien ? », le même écart garde α = 0,15. « À la limite » sur un top set à 8 → règle 3 : **1 back-off à 122,5 kg**. En tendance (2e « plus facile » de suite), deadlift 5 @ 8 à 142,5 kg, E = 175 : « 2 » → **182,2**, « 3 ou plus » → **185,7** (182,1 avec la règle de la v0.4) |
@@ -2201,16 +2260,27 @@ La semaine TEST est supprimée (§7.6). Elle est remplacée par le single de con
 | 2 | « Renvoie-moi tous les cycles selon sèche ou surplus » | Cycles off-season des 3 phases semaine par semaine, avec renforcement, décisions du bilan et deload repoussé ; prépas de 16 semaines ; planificateur de 4 à 24 semaines ; une année type | [cycles](./cycles.md) |
 | 3 | « Refais un audit complet, dis-moi ce qui ne va pas » | 8 problèmes de la v0.4 corrigés : lift prioritaire sans effet au plafond de 4 séries, ratios des variantes fixes, premier bilan qui apprenait l'erreur de départ, « plus facile » limité à 1 RPE, série témoin ignorée, planificateur (INV-08 en prépa courte, durées sans solution, ligne W = 24), signaux de fatigue et deload repoussé absents du moteur, incohérences de la spécification (T20, §11.4, seuils de F1, §6.4) | [audit v0.5](./audit-v05.md), §16 |
 | 4 | « Progresser plus vite quand c'est trop simple » | « De combien ? », écart confirmé lissé avec l'α normal, série témoin comptée, premier bilan sans apprentissage, deload repoussé quand tout va bien. Recalage en 3 semaines au lieu de 5 ou 6 avec un e1RM de départ sous-estimé de 8 ou 12 % | §7.7, §10.5, §11.3, [audit v0.5 §7](./audit-v05.md#7-progresser-plus-vite-quand-cest-trop-simple) |
-| 5 | Règle des 4 séries : le bilan ne peut plus ajouter de série en ACC au surplus | Règle gardée. Trois options laissées au choix de l'athlète (question 5 ci-dessous) | §12.3, [audit v0.5 §6.1](./audit-v05.md#61-le-volume-plafonné-par-la-règle-des-4-séries) |
+| 5 | Règle des 4 séries : le bilan ne peut plus ajouter de série en ACC au surplus | Règle gardée. Trois options laissées au choix de l'athlète (question 5), réglée en v0.6 : décision 7 du §18.5 | §12.3, [audit v0.5 §6.1](./audit-v05.md#61-le-volume-plafonné-par-la-règle-des-4-séries) |
 | 6 | Simulations : tout mettre sur le ratio des variantes dégradait le suivi du lift | Partage 50 % lift, 25 % ratio | §11.4 |
 
-### 18.5 Questions restantes (non bloquantes)
+### 18.5 Décisions de la v0.6
 
-1. ~~**Objectif de fin de sèche**~~ : réglée en v0.6. Le moteur ne propose pas de fin de sèche : seul l'athlète change de phase (§8.5).
-2. **Matériel** : SSB, blocs, élastiques ? Cela ouvre des variantes dans les pools (§5.6).
-3. **Fédération et pesée** pour une future compétition. Par défaut : FFForce/IPF, pesée 2 h avant.
-4. **Tractions** : combien de reps au poids du corps aujourd'hui ? Cela fixe le point de départ : élastique, poids du corps ou lest.
-5. **Volume en surplus** : garder la règle des 4 séries (recommandé), reporter « +1 série » sur le renforcement associé quand les principaux sont au plafond, ou autoriser une 5e série sur les créneaux Volume en surplus seulement ?
-6. **Disques de 0,5 kg pour le bench** ? Avec des sauts de 1 kg, les charges du bench suivraient mieux la vague RPE (un cran de 0,5 RPE vaut environ 1,7 kg à 115 kg). Le moteur prendrait alors un incrément par lift.
+| # | Demande ou constat | Décision | Où |
+|---|---|---|---|
+| 1 | « Qu'est-ce que je peux améliorer dans ce moteur ? Qu'est-ce qui n'est pas pris en compte ? », puis « on règle tout » | Deux sortes de manques : des règles écrites mais pas codées, et des angles morts (incertitude de l'e1RM, retours sur les back-offs, fatigue par lift, calendrier, point de blocage, percentiles, technique dégradée, réponse à l'affûtage, fiabilité du RPE, données réelles). Tout est réglé en 8 lots : chaque règle est écrite, codée, testée (T44 à T99) et auditée | [audit v0.6](./audit-v06.md), §16 |
+| 2 | Fin de sèche : « il ne propose pas » (ancienne question 1) | Seul l'athlète change de phase. Le moteur ne propose ni fin de sèche ni diet break, même à un score de fatigue de 3 ou plus ; un écart entre la phase déclarée et le poids mesuré est une simple note | §8.5, §12.2 |
+| 3 | Matériel : « rien de plus » (ancienne question 2) | Barre et disques : variantes à la barre seule, sans SSB, blocs, pins ni élastiques ; substitutions de douleur faisables à la barre | §4.1, §5.3, §5.6, §12.4 |
+| 4 | Tractions : « 6-10, pas de lest » (ancienne question 4) | 6 à 10 reps dans tous les blocs ; haut de plage jusqu'à 12, puis tempo, puis tempo et pause ; jamais de lest ni d'élastique | §9.7 |
+| 5 | Check-in : « 1 geste + série témoin » | Une note de 1 à 5, facultative, et la série témoin, qui prime sur la note. Les 5 questions restent une option | §10.1, §10.2 |
+| 6 | Fédération et pesée (ancienne question 3) | Par défaut : FFForce/IPF, pesée 2 h avant, −83 kg dans les exemples (projection de pesée, score GL, percentiles) | §6.4, §8.4 |
+| 7 | Volume en surplus (ancienne question 5) | Règle des 4 séries gardée. Reporter « +1 série » sur le renforcement associé ne changerait rien : là où les principaux sont au plafond (accumulation au surplus), ce renforcement est déjà à 3 séries. Le levier reste la charge et la vitesse apprise | §12.3 |
+| 8 | Disques de 0,5 kg (ancienne question 6) | Pas de micro-disques (décision 3) : sauts de 2,5 kg partout. Le moteur accepte un incrément par lift le jour où il y en a | §9.5 |
+| 9 | Règles nouvelles qui touchent l'e1RM | Adoptées seulement si la simulation le justifie : erreur de suivi en baisse d'au moins 10 %, aucun scénario dégradé de plus de 5 %, validateurs paresseux compris. **Adoptée** : le filtre de Kalman en mode auto (−15,3 %, aucun scénario dégradé). **Laissées en option** : courbe reps-% personnelle (−1,4 %), séries droites qui font bouger l'e1RM (−3,8 %), échecs répétés (−0,01 %), fiabilité du RPE (+0,9 %), réponse à l'affûtage apprise (−9,5 % sur l'erreur du PM, mais +3,5 % pour le cas par défaut) | §11.8, §11.9, §13.3 |
+
+### 18.6 Questions restantes (non bloquantes)
+
+1. **Données réelles** : les règles sont calibrées sur des athlètes virtuels. Quelques mois de ton journal (§15.1), rejoués par `calibrate.js`, diront si le bruit du RPE, la pente de la courbe reps-% et les buffers supposés tiennent. Les options laissées désactivées seront jugées à nouveau sur ces données.
+2. **Date de compétition** : aucune pour l'instant. Le jour où tu en fixes une, le planificateur construit la prépa à rebours et vérifie la pesée (§7.5, §8.4, §13).
+3. **Gainage et extension lombaire** : désactivés (réponse 5 de la v0.2). Activée, l'extension lombaire redevient le renforcement associé du deadlift (§6.4).
 
 La question de la v0.4 « deadlift à 175 ou à 180 ? » est réglée : 175 (décision 1 de la v0.5).

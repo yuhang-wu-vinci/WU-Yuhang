@@ -67,7 +67,8 @@ const sq8 = s8.flatMap(s => s.items.filter(it => it.exId === 'squat' || it.exId 
 eq('Programme S8', sq8, [['deadlift', 2, 2, 137.5], ['squat', 2, 2, 135]]);
 
 // ---- Programme en cours, tel que publié : les 72 créneaux de S1 à S8 (charges indicatives du document) sont ceux
-// du moteur, avec le deadlift prioritaire, le diet break de S4 et la prédiction de +0,1 % par semaine de charge en sèche
+// du moteur, avec le deadlift prioritaire, S4 en déficit (le moteur ne propose pas de diet break, §8.5) et la prédiction
+// de +0,1 % par semaine de charge en sèche
 function docWeeks(file) {
   const weeks = {}; let cur = null;
   fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split('\n').forEach((line) => {
@@ -86,7 +87,7 @@ function docWeeks(file) {
   let Ew = Object.assign({}, E175), diff = [], slots = 0;
   for (let w = 0; w < 8; w++) {
     if (w > 0) Ew = P.predictNextWeek(Ew, plan[w], 'intermediate', 'deficit');
-    const got = P.weekSessions({ plan, w, tpl: 5, phase: w === 3 ? 'maintenance' : 'deficit', E: Ew, opt, mods: { priorityLift: 'deadlift' } })
+    const got = P.weekSessions({ plan, w, tpl: 5, phase: 'deficit', E: Ew, opt, mods: { priorityLift: 'deadlift' } })
       .flatMap((s) => s.items.map((it) => it.lines.map((l) => l.load)));
     got.forEach((g, i) => { slots++; const d = doc[w + 1][i]; if (!d || JSON.stringify(g) !== JSON.stringify(d.loads)) diff.push('S' + (w + 1) + ' ' + (d ? d.ex : '?') + ' ' + JSON.stringify(g)); });
   }
