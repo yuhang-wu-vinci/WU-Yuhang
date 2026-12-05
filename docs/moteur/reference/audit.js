@@ -1161,6 +1161,116 @@ function runAudit() {
     check('AFFUTAGE', 'Réponse à l\'affûtage apprise (option, 5 000 résultats tirés au hasard) : bonus borné de 0 à 3 %, pas plus grand que α × l\'écart observé, inchangé sans mesure et pour une compétition en sèche ; jamais appliqué en sèche', n, f, ex);
   }
 
+  // ---------- 23. v0.6, lot 7 : incertitude de l'e1RM (filtre de Kalman, mode auto), fiabilité du RPE, journal réel
+  {
+    // a. Suites d'événements tirées au hasard : semaines (de charge ou non, changements de phase, sèche agressive), top sets
+    //    (lifts et variantes, tous les gestes, ratés, technique dégradée, séries témoins), e1RM changé hors du filtre
+    let n = 0, f = 0, ex = null, steps = 0;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('KALMAN', msg); };
+    let seed = 2027;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
+    const EXS = ['squat', 'squat_paused', 'squat_hb', 'bench', 'bench_2ct', 'deadlift', 'dl_paused', 'dl_deficit'];
+    const STATUSES = ['as_planned', 'as_planned', 'as_planned', 'easier', 'harder', 'failed'];
+    for (let i = 0; i < 1500; i++) {
+      n++;
+      const mode = pick(['auto', 'auto', 'kalman', 'v05']), reliability = rnd() < 0.3, level = pick(LEVELS), lazy = rnd() < 0.2;
+      let phase = pick(PHASES);
+      let st = { E: Object.assign({}, PROFILES[i % 4].E), ratios: {}, prev: {}, lastComp: {} };
+      st = Object.assign({}, st, { kf: P.kalmanInit(st.E, { level, phase, calib: rnd() < 0.2 }), log: [], streak: {} });
+      const tag = `suite ${i} (${mode}${reliability ? ', ρ appris' : ''}${lazy ? ', paresseux' : ''})`;
+      const maxRel = Math.max(P.KALMAN.e0Calib, P.KALMAN.capE) + 1e-9;
+      for (let e = 0; e < 80; e++) {
+        steps++;
+        const r = rnd();
+        if (r < 0.12) {
+          const prevPhase = phase; if (rnd() < 0.1) phase = pick(PHASES);
+          st = P.weekKF(st, { loading: rnd() < 0.75, level, phase, prevPhase, aggressive: phase === 'deficit' && rnd() < 0.3, multiplier: { squat: 0.5 + rnd(), bench: 1, deadlift: 1 }, mode });
+        } else if (r < 0.15) {
+          const l = pick(P.LIFTS); st = Object.assign({}, st, { E: Object.assign({}, st.E, { [l]: st.E[l] * pick([P.REPRISE.absence, P.REPRISE.lostWeek, 1.03]) }) });
+          continue;
+        } else {
+          const exId = pick(EXS), l = P.EXERCISES[exId].lift, reps = pick([1, 2, 3, 4, 5, 6, 8]), rpe = pick([6, 7, 7.5, 8, 8.5, 9]);
+          const load = P.roundLoad(st.E[l] * P.ratioOf(exId, st.ratios) * P.pct(reps, rpe) * (0.92 + 0.16 * rnd()));
+          const status = lazy && rnd() < 0.95 ? 'as_planned' : pick(STATUSES), gap = status === 'easier' ? pick([1, 2, 3]) : status === 'harder' ? pick([1, 2]) : null;
+          const v = { exId, line: { kind: reps === 1 ? 'single' : 'top', n: 1, reps, rpe, load }, status, gap, repsDone: status === 'failed' ? Math.floor(rnd() * reps) : null,
+            kind: pick(['standard', 'standard', 'control', 'calib']), day: e, technique: rnd() < 0.05, loadChanged: rnd() < 0.05 };
+          const m = P.e1rmMode(st, { mode });
+          const res = P.applyTopSetKF(st, v, { mode, reliability });
+          if (res.mode !== m.mode) fail(`${tag} : mode ${res.mode} au lieu de ${m.mode}`);
+          if (mode === 'auto' && res.mode === 'kalman' && !(m.reliability.enough && !m.reliability.lazy)) fail(`${tag} : filtre aux commandes sans retours informatifs`);
+          if (res.mode === 'v05') {
+            const ref = P.applyTopSet(Object.assign({}, st, { E: Object.assign({}, st.E) }), v).st.E[l];
+            if (Math.abs(res.st.E[l] - ref) > 1e-9) fail(`${tag} : mode v0.5, e1RM ${res.st.E[l]} au lieu de ${ref}`);
+          }
+          if (res.mode === 'kalman' && status === 'as_planned' && !v.loadChanged && exId === l && Math.abs(res.st.E[l] - st.E[l]) > 1e-9) fail(`${tag} : « comme prévu » a déplacé l'e1RM`);
+          if (res.mode === 'kalman' && v.technique && res.st.E[l] > st.E[l] + 1e-9 && exId === l) fail(`${tag} : technique dégradée, e1RM monté`);
+          st = res.st;
+        }
+        P.LIFTS.forEach((l) => {
+          const k = st.kf[l], b = P.kalmanBand(st.kf, l);
+          if (!(k.P[0] > 0 && k.P[2] > 0 && k.P[1] * k.P[1] <= k.P[0] * k.P[2] * (1 + 1e-9))) fail(`${tag} : covariance non définie positive (${l})`);
+          if (k.g < P.KALMAN.g[0] - 1e-12 || k.g > P.KALMAN.g[1] + 1e-12) fail(`${tag} : vitesse ${k.g} hors bornes`);
+          if (!(st.E[l] > 0 && isFinite(st.E[l]))) fail(`${tag} : e1RM ${st.E[l]}`);
+          if (Math.abs(st.E[l] - k.E) > 1e-9 * k.E) fail(`${tag} : filtre ${k.E} et e1RM ${st.E[l]} décalés (${l})`);
+          if (b.rel > maxRel) fail(`${tag} : fourchette ±${(100 * b.rel).toFixed(1)} %`);
+        });
+      }
+    }
+    check('KALMAN', 'Filtre de Kalman et mode auto (1 500 suites de 80 événements : semaines, changements de phase, sèche agressive, top sets de lifts et de variantes avec tous les gestes, ratés, technique dégradée, charges changées, e1RM changé hors du filtre ; modes auto, filtre, v0.5 ; validateurs paresseux) : covariance définie positive, vitesse bornée, fourchette au plus de ± 8 % ; e1RM du moteur = e1RM du filtre après chaque événement ; filtre aux commandes seulement avec des retours informatifs ; en mode v0.5, exactement l\'e1RM d\'applyTopSet ; « comme prévu » ne déplace pas l\'e1RM, la technique dégradée ne le fait pas monter (' + String(steps).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' événements)', n, f, ex);
+  }
+  {
+    // b. Fiabilité du RPE : suites de statuts tirées au hasard
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('FIABILITE-RPE', msg); };
+    let seed = 31;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    for (let i = 0; i < 5000; i++) {
+      n++;
+      const pAp = rnd(), len = Math.floor(rnd() * 60);
+      const xs = [];
+      for (let j = 0; j < len; j++) { const r = rnd(); xs.push(r < 0.05 ? 'failed' : r < 0.05 + 0.95 * pAp ? 'as_planned' : rnd() < 0.5 ? 'easier' : 'harder'); }
+      const r = P.rpeReliability(xs), judged = xs.filter((x) => x !== 'failed').slice(-30);
+      if (r.rho < P.RELIABILITY.rho[0] - 1e-12 || r.rho > P.RELIABILITY.rho[1] + 1e-12) fail(`ρ ${r.rho}`);
+      if (r.enough !== (judged.length >= P.RELIABILITY.min)) fail(`assez : ${r.enough} pour ${judged.length} top sets jugés`);
+      const share = judged.length ? judged.filter((x) => x === 'as_planned').length / judged.length : 0;
+      if (r.enough && !!r.lazy !== (share > P.RELIABILITY.lazy)) fail(`paresseux : ${r.lazy} pour ${share}`);
+      if ((!r.enough || r.lazy) && r.rho !== 1) fail(`ρ ${r.rho} sans pouvoir juger`);
+      if (r.enough && !r.lazy) {
+        const more1 = P.rpeReliability(xs.concat(['easier'])), more2 = P.rpeReliability(xs.concat(['as_planned']));
+        if (more1.enough && !more1.lazy && more2.enough && !more2.lazy && more1.rho < more2.rho - 1e-12) fail(`ρ baisse avec un retour franc de plus`);
+      }
+    }
+    check('FIABILITE-RPE', 'Fiabilité du RPE (5 000 suites de statuts) : ρ borné de 0,5 à 2 ; jugée seulement sur 20 top sets ou plus, hors ratés, et à 95 % de « comme prévu » au plus (sinon ρ = 1) ; un retour franc de plus ne rend jamais le RPE plus fiable qu\'un « comme prévu » de plus', n, f, ex);
+  }
+  {
+    // c. Journal d'exemple : format, et rejeu exact du moteur par calibrate.js
+    let n = 0, f = 0, ex = null;
+    const fail = (msg) => { f++; if (!ex) ex = msg; more('JOURNAL', msg); };
+    const S = require('./simulate.js'), C = require('./calibrate.js');
+    const j = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'exemple-journal.json'), 'utf8'));
+    const DATE = /^\d{4}-\d{2}-\d{2}$/;
+    j.weeks.forEach((w, i) => { n++; if (w.week !== i + 1) fail(`semaine ${w.week} en position ${i + 1}`); });
+    let last = '';
+    j.sets.forEach((x, i) => {
+      n++;
+      const tag = `série ${i + 1} (${x.date} ${x.exId})`;
+      if (!DATE.test(x.date) || x.date < last) fail(`${tag} : date`); last = x.date;
+      if (!P.EXERCISES[x.exId]) fail(`${tag} : exercice inconnu`);
+      if (x.configVersion !== P.CONFIG_VERSION) fail(`${tag} : version ${x.configVersion}`);
+      if (['top', 'single', 'backoff'].indexOf(x.kind) < 0) fail(`${tag} : type ${x.kind}`);
+      if (x.kind !== 'backoff' && ['as_planned', 'easier', 'harder', 'failed'].indexOf(x.status) < 0) fail(`${tag} : statut ${x.status}`);
+      if (x.kind !== 'backoff' && P.EXERCISES[x.exId].lift !== x.exId && !(x.ratio > 0)) fail(`${tag} : variante sans ratio`);
+      if (Math.abs(x.load / 2.5 - Math.round(x.load / 2.5)) > 1e-9) fail(`${tag} : charge ${x.load}`);
+    });
+    j.weighIns.concat(j.checkins).forEach((x) => { n++; if (!DATE.test(x.date)) fail(`date ${x.date}`); });
+    n++;
+    const sim = S.exampleJournal(), cr = C.calibrate(j);
+    if (S.journalText(sim.journal) !== require('fs').readFileSync(require('path').join(__dirname, 'exemple-journal.json'), 'utf8')) fail('exemple-journal.json pas à jour (node simulate.js --journal)');
+    P.LIFTS.forEach((l) => { if (Math.abs(cr.endE[l] - sim.sim.endE[l]) > 1e-9) fail(`rejeu : ${l} ${cr.endE[l]} au lieu de ${sim.sim.endE[l]}`); });
+    check('JOURNAL', 'Journal d\'exemple (' + j.weeks.length + ' semaines, ' + j.sets.length + ' séries, ' + j.weighIns.length + ' pesées, ' + j.checkins.length + ' check-ins) : semaines dans l\'ordre, dates croissantes, exercices connus, version des règles sur chaque série, ratio noté pour les variantes, charges au multiple de 2,5 kg ; à jour ; calibrate.js rejoue exactement le moteur (e1RM de fin de la simulation)', n, f, ex);
+  }
+
   out.ms = Date.now() - t0;
   out.hardErrors = Object.values(out.errors).reduce((a, b) => a + b.count, 0) + out.checks.reduce((a, c) => a + c.failures, 0);
   return out;

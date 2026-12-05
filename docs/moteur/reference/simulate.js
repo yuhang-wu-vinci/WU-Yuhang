@@ -94,6 +94,15 @@ function simulate(o) {
   const rB = rng((o.seed ^ 0x27d4eb2f) >>> 0), rT = rng((o.seed ^ 0x165667b1) >>> 0);
   const curveRule = !!(o.rule && o.rule.rpeCurve);
   const obsLog = { squat: [], bench: [], deadlift: [] };
+  // v0.6, lot 7 (§11.9) : o.e1rm 'auto' (le défaut de la v0.6 : le filtre de Kalman fixe l'e1RM quand les retours sont
+  // informatifs, sinon la règle v0.5), 'kalman' (le filtre toujours), 'v05' (la règle v0.5, le filtre ne donne que la
+  // fourchette) ; sans o.e1rm, la v0.5 sans filtre (les études des lots 1 à 6 ne changent pas). o.reliability : ρ appris.
+  // o.lazyShare : part des top sets validés « comme prévu » sans y penser (flux de hasard à part).
+  const kfMode = o.e1rm || null;
+  if (kfMode) st = Object.assign({}, st, { kf: P.kalmanInit(st.E, { level, phase: plan[0].phase, calib: !!o.newAthlete }), log: [], streak: {} });
+  const rLz = rng((o.seed ^ 0x9e3779b9) >>> 0);
+  let prevPhase = plan[0].phase, lastMode = null;
+  const cov = { n: 0, in1: 0, in2: 0, rel: 0, rho: 0, nRho: 0, switches: 0, kfShare: 0 };
   const lb = { n: 0, gap: 0, abs: 0, grind: 0, fail: 0, stops: 0, sessions: 0 }, lt = { n: 0, gap: 0, abs: 0, varErr: 0, nVar: 0, hard: 0 };
   const byReps = { lo: 0, nLo: 0, hi: 0, nHi: 0 };
   const S = {}; P.LIFTS.forEach((l) => { S[l] = o.E0[l] * (o.truth.factor || 1); });
@@ -104,7 +113,7 @@ function simulate(o) {
   let eRef = Object.assign({}, st.E), signals = 0, loadingInCycle = 0, predictions = 0;
   let feedback = { squat: 0, bench: 0, deadlift: 0 };
   const m = {
-    n: 0, err: 0, absErr: 0, gap: 0, nGap: 0, earlyGap: 0, nEarly: 0, nVar: 0, varErr: 0, grind: 0, over: 0,
+    n: 0, err: 0, absErr: 0, sq: 0, gap: 0, nGap: 0, earlyGap: 0, nEarly: 0, nVar: 0, varErr: 0, grind: 0, over: 0,
     easier: 0, harder: 0, failed: 0, asPlanned: 0, tooEasy: 0, reviews: [], converged: null, mFirst: null,
   };
   // Back-offs : la vraie capacité est celle du jour, moins la vraie fatigue des back-offs. L'athlète honnête valide avec son
@@ -130,6 +139,8 @@ function simulate(o) {
       if (P.backoffCheck(bo, set, P.optFor(it.exId, engOpt)).action !== 'continue') { lb.stops++; break; }
     }
     if (o.learnBuffer) st = P.applyBackoffs(st, { exId: it.exId, line: bo, sets }).st;
+    if (o.journal) o.journal.sets.push({ day: obs.day, week: obs.week, exId: it.exId, kind: 'backoff', n: bo.n, reps: bo.reps, rpe: bo.rpe, load: bo.load, rule: bo.rule,
+      sets: sets.map((x) => (x.gap != null ? { status: x.status, gap: x.gap } : { status: x.status })), configVersion: P.CONFIG_VERSION });
   }
   // Séries droites (créneaux Technique) : le ressenti est plus bruité à RPE 6 (straightNoise, 0,75 par défaut)
   function straightSet(it, t, form, day) {
@@ -159,9 +170,17 @@ function simulate(o) {
     });
     if (o.spikes) { const x = rS(); if (loading && x < o.spikes.p) (o.spikes.lift ? [o.spikes.lift] : P.LIFTS).forEach((l) => { spike[l] += o.spikes.size; }); }
     if (P.isLoadingWeek(wk)) loadingSeen++;
+    if (o.journal) o.journal.weeks.push(Object.assign({ week: w + 1, block: wk.block, phase, loading: P.isLoadingWeek(wk) },
+      P.LIFTS.some((l) => state.multiplier[l] !== 1) ? { multiplier: Object.assign({}, state.multiplier) } : {}));
     const early = P.isLoadingWeek(wk) && loadingSeen <= EARLY_WEEKS;
-    // Prédiction du moteur au passage à la semaine
-    if (w > 0 && P.isLoadingWeek(wk)) {
+    // Prédiction du moteur au passage à la semaine (v0.6, lot 7 : par le filtre de Kalman et sa vitesse apprise, ou la v0.5)
+    if (kfMode) {
+      if (w > 0) {
+        if (P.isLoadingWeek(wk)) predictions++;
+        st = P.weekKF(st, { loading: P.isLoadingWeek(wk), level, phase, prevPhase, multiplier: state.multiplier, mode: kfMode });
+      }
+      prevPhase = phase;
+    } else if (w > 0 && P.isLoadingWeek(wk)) {
       predictions++;
       P.LIFTS.forEach((l) => { st.E[l] *= 1 + P.driftFor(level, phase, { multiplier: state.multiplier[l] }); });
     }
@@ -186,14 +205,23 @@ function simulate(o) {
         else {
           trueRpe = Math.min(10, 10 - (nMax - t.reps));
           const dlt = trueRpe + rpeNoise * gauss(r) - t.rpe;   // ressenti − prévu
-          status = !o.honest ? 'as_planned' : dlt <= -0.75 ? 'easier' : dlt >= 0.75 ? 'harder' : 'as_planned';
+          // o.lazyShare : part des top sets validés « comme prévu » sans y penser (flux de hasard à part)
+          const lazyNow = o.lazyShare ? rLz() < o.lazyShare : false;
+          status = !o.honest || lazyNow ? 'as_planned' : dlt <= -0.75 ? 'easier' : dlt >= 0.75 ? 'harder' : 'as_planned';
           // « De combien ? » : l'athlète choisit l'écart le plus proche de son ressenti
           if (eng.gap && status === 'easier') gap = Math.min(3, Math.max(1, Math.round(-dlt)));
           if (eng.gap && status === 'harder') gap = dlt >= 1.5 ? 2 : 1;
         }
         // Mesures : écart de suivi (e1RM du moteur vs capacité du moment), écart d'effort (RPE réel − RPE prévu),
         // erreur sur les variantes (e1RM de la variante vu par le moteur vs vraie capacité sur la variante)
-        m.n++; const e = st.E[l] / capNoNoise - 1; m.err += e; m.absErr += Math.abs(e);
+        m.n++; const e = st.E[l] / capNoNoise - 1; m.err += e; m.absErr += Math.abs(e); m.sq += e * e;
+        // Fourchette du filtre : la vraie capacité est-elle à ± 1 et ± 2 écarts types ?
+        // (fourchette centrée sur l'e1RM qui fixe les charges : celui du filtre, ou celui de la v0.5 avec l'écart type du filtre)
+        if (kfMode) {
+          const b = P.kalmanBand(st.kf, l), dd = Math.abs(st.E[l] - capNoNoise), md = P.e1rmMode(st, { mode: kfMode });
+          cov.n++; if (dd <= b.sd) cov.in1++; if (dd <= 2 * b.sd) cov.in2++; cov.rel += b.rel; if (md.mode === 'kalman') cov.kfShare++;
+          if (o.reliability && md.reliability.enough) { cov.rho += md.reliability.rho; cov.nRho++; }
+        }
         if (it.exId !== l) { m.nVar++; m.varErr += Math.abs((st.E[l] * P.ratioOf(it.exId, st.ratios)) / (capNoNoise * tr) - 1); }
         if (trueRpe != null) {
           m.gap += trueRpe - t.rpe; m.nGap++;
@@ -210,13 +238,19 @@ function simulate(o) {
         const kind = wk.calib ? 'calib' : t.kind === 'single' ? 'control' : 'standard';
         // v0.4 : pas de données récentes sur le lift → la variante est toujours transférée à 50 % sur le lift
         const stIn = eng.ratios ? st : Object.assign({}, st, { lastComp: {} });
-        const res = P.applyTopSet(stIn, { exId: it.exId, role: it.role, line: t, status, repsDone, gap, kind, day, legacyOutlier: !!eng.legacyOutlier, failCut: !!(o.rule && o.rule.failCut) });
+        const eBefore = st.E[l];
+        const vTop = { exId: it.exId, role: it.role, line: t, status, repsDone, gap, kind, day, legacyOutlier: !!eng.legacyOutlier, failCut: !!(o.rule && o.rule.failCut) };
+        const res = kfMode ? P.applyTopSetKF(stIn, vTop, { mode: kfMode, reliability: !!o.reliability }) : P.applyTopSet(stIn, vTop);
         st = res.st;
+        if (kfMode) { if (lastMode && res.mode !== lastMode) cov.switches++; lastMode = res.mode; }
         if (status === 'easier' || status === 'harder') feedback[l]++;
         // Courbe reps-% (§11.5) : le moteur garde les séries validées (RPE implicite) pour l'ajuster
         if (curveRule && it.exId === l) obsLog[l].push({ day, reps: t.reps, target: t.rpe, rpe: res.obs.rpe, repsDone: status === 'failed' ? res.obs.reps : null, s0: P.curveOf(st, l) });
         // v0.6, lot 4 : back-offs recalculées depuis le top set validé, faites et validées (§9.3, §10.3, §10.4)
-        if (o.backoffs) backoffSets(it, t, res.obs, form, capNoNoise, tr, engOpt);
+        if (o.journal) o.journal.sets.push(Object.assign({ day, week: w + 1, exId: it.exId, role: it.role, kind: t.kind, reps: t.reps, rpe: t.rpe, load: t.load, status },
+          gap != null ? { gap } : {}, repsDone != null ? { repsDone } : {}, wk.calib ? { calib: true } : {},
+          it.exId !== l ? { ratio: +P.ratioOf(it.exId, eng.ratios ? st.ratios : {}).toFixed(4) } : {}, { e1rm: +eBefore.toFixed(2), configVersion: P.CONFIG_VERSION }));
+        if (o.backoffs) backoffSets(it, t, Object.assign({}, res.obs, { day, week: w + 1 }), form, capNoNoise, tr, engOpt);
       });
     }
     // Signaux de fatigue de la semaine visibles par le moteur : F2 (dérive du RPE) et F5 (échecs)
@@ -267,7 +301,7 @@ function simulate(o) {
   const E = st.E;
   return {
     weeks: plan.length,
-    trackErr: m.err / m.n, absTrackErr: m.absErr / m.n,
+    trackErr: m.err / m.n, absTrackErr: m.absErr / m.n, sqErr: Math.sqrt(m.sq / m.n),
     effortGap: m.gap / m.nGap, earlyGap: m.nEarly ? m.earlyGap / m.nEarly : 0,
     varErr: m.nVar ? m.varErr / m.nVar : 0,
     endVarErr: VARIANTS.reduce((a, id) => a + Math.abs((E[P.EXERCISES[id].lift] * P.ratioOf(id, st.ratios)) / (S[P.EXERCISES[id].lift] * trueRatio(id)) - 1), 0) / VARIANTS.length,
@@ -283,6 +317,10 @@ function simulate(o) {
     gapLo: byReps.nLo ? byReps.lo / byReps.nLo : 0, gapHi: byReps.nHi ? byReps.hi / byReps.nHi : 0, curves: st.curves, buffers: st.buffers,
     boGap: lb.n ? lb.gap / lb.n : 0, boAbs: lb.n ? lb.abs / lb.n : 0, boGrind: lb.n ? lb.grind / lb.n : 0, boStops: lb.sessions ? lb.stops / lb.sessions : 0,
     techGap: lt.n ? lt.gap / lt.n : 0, techAbs: lt.n ? lt.abs / lt.n : 0, techHard: lt.n ? lt.hard / lt.n : 0, techVarErr: lt.nVar ? lt.varErr / lt.nVar : 0,
+    // v0.6, lot 7
+    cover1: cov.n ? cov.in1 / cov.n : 0, cover2: cov.n ? cov.in2 / cov.n : 0, bandRel: cov.n ? cov.rel / cov.n : 0, rho: cov.nRho ? cov.rho / cov.nRho : 1,
+    switches: cov.switches, kfShare: cov.n ? cov.kfShare / cov.n : 0,
+    kalmanG: st.kf ? P.LIFTS.reduce((a, l) => a + st.kf[l].g, 0) / 3 : null,
   };
 }
 
@@ -290,7 +328,7 @@ function simulate(o) {
 function runScenario(o, N) {
   N = N || 300;
   const keys = ['trackErr', 'absTrackErr', 'effortGap', 'earlyGap', 'varErr', 'endVarErr', 'tooEasy', 'gainTrue', 'gainEngine', 'endErr', 'grind', 'over',
-    'gapLo', 'gapHi', 'boGap', 'boAbs', 'boGrind', 'boStops', 'techGap', 'techAbs', 'techHard', 'techVarErr'];
+    'gapLo', 'gapHi', 'boGap', 'boAbs', 'boGrind', 'boStops', 'techGap', 'techAbs', 'techHard', 'techVarErr', 'cover1', 'cover2', 'bandRel', 'rho', 'sqErr', 'switches', 'kfShare'];
   const acc = { easier: 0, asPlanned: 0, harder: 0, failed: 0, m: 0, mFirst: 0, converged: [], reconverged: [], endE: { squat: 0, bench: 0, deadlift: 0 },
     perYear: { rpe: 0, rpe_sets: 0, deload: 0, partial: 0, blocked: 0 }, planWeeks: 0 };
   keys.forEach((k) => { acc[k] = 0; });
@@ -530,6 +568,64 @@ function taperStudy(N) {
   return { rows, gain, worst, adopt: gain >= ADOPT.gain && worst.change <= ADOPT.worst };
 }
 
+// ---------- v0.6, lot 7 · e1RM par filtre de Kalman (§11.9). Base : la v0.5, où le filtre ne donne que la fourchette ;
+// règle : le mode auto, où le filtre fixe l'e1RM quand les retours sont informatifs (sinon la v0.5). Scénarios habituels,
+// plus des athlètes au RPE plus ou moins fiable et des validateurs à moitié paresseux. Le filtre seul (« kalman ») est
+// comparé aussi. Robustesse : la même comparaison avec deux autres e1RM de départ (l'arrondi des premières charges pèse
+// sur les validateurs paresseux, qui ne corrigent jamais rien).
+const KALMAN_SCENARIOS = [
+  { id: 'N1', label: 'RPE précis (σ = 0,25)', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: true, rpeNoise: 0.25 } },
+  { id: 'N2', label: 'RPE peu fiable (σ = 1)', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: true, rpeNoise: 1 } },
+  { id: 'L1', label: 'À moitié paresseux : 50 % des top sets validés « comme prévu » d\'office', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: true, lazyShare: 0.5 } },
+  { id: 'L2', label: 'Presque paresseux : 80 % des top sets validés « comme prévu » d\'office', o: { plan: MAINT_YEAR, truth: { rate: rate(0.08) }, honest: true, lazyShare: 0.8 } },
+];
+const E0_ALT = [{ squat: 171.3, bench: 116.2, deadlift: 176.4 }, { squat: 168.7, bench: 113.9, deadlift: 173.6 }];
+function kalmanStudy(N) {
+  const scs = SCENARIOS.concat(KALMAN_SCENARIOS);
+  return {
+    auto: compareOptions({ e1rm: 'v05' }, { e1rm: 'auto' }, N, scs),
+    kalman: compareOptions({ e1rm: 'v05' }, { e1rm: 'kalman' }, N, scs),
+    alt: E0_ALT.map((e0) => compareOptions({ e1rm: 'v05', E0: e0 }, { e1rm: 'auto' }, N, scs)),
+  };
+}
+// ---------- v0.6, lot 7 · Fiabilité du RPE (§11.9) : ρ estimé par rpeReliability règle le bruit d'observation du filtre
+function reliabilityStudy(N) { return compareOptions({ e1rm: 'auto' }, { e1rm: 'auto', reliability: true }, N, SCENARIOS.concat(KALMAN_SCENARIOS)); }
+
+// ---------- v0.6, lot 7 · Journal d'exemple (§15.1) : 16 semaines de sèche d'un athlète virtuel (tes e1RM de départ,
+// gain réel de 3 %/an en sèche), au format d'un vrai journal : semaines du plan, top sets et back-offs validés en un geste,
+// pesées du matin (−0,5 %/sem., bruit de 0,5 %, rythme de la semaine, 15 % d'oubli), check-ins (note de 1 à 5).
+// calibrate.js le rejoue ; test.js vérifie qu'il retrouve l'e1RM du moteur. Usage : node simulate.js --journal
+const JOURNAL_START = '2026-09-07';
+function dateOf(start, day) { return new Date(Date.parse(start + 'T00:00:00Z') + day * 86400000).toISOString().slice(0, 10); }
+function exampleJournal(seed) {
+  seed = seed == null ? 4242 : seed;
+  const plan = yearPlan([['deficit', 2]]);
+  const journal = { weeks: [], sets: [] };
+  const sim = simulate({ plan, E0, truth: { rate: USER_RATE }, honest: true, backoffs: true, e1rm: 'auto', seed, journal });
+  const r = rng(seed ^ 0x51ed27), days = 7 * plan.length, weighIns = [], checkins = [];
+  for (let d = 0; d < days; d++) {
+    if (r() < 0.15) continue;
+    const dow = d % 7, wk = dow === 6 || dow === 0 ? 0.0035 : dow === 5 ? 0.00175 : 0;
+    weighIns.push({ date: dateOf(JOURNAL_START, d), kg: +(82.3 * Math.pow(1 - 0.005, d / 7) * (1 + wk + 0.005 * gauss(r))).toFixed(1) });
+  }
+  const trainDays = [...new Set(journal.sets.map((x) => x.day))];
+  trainDays.forEach((d) => { if (r() < 0.8) checkins.push({ date: dateOf(JOURNAL_START, d), note: [2, 3, 3, 4, 4, 4, 4, 5, 5, 5][Math.floor(r() * 10)] }); });
+  const out = {
+    format: 'journal-moteur', version: 1,
+    athlete: { level: 'intermediate', phase: 'deficit', E0: Object.assign({}, E0), inc: 2.5, start: JOURNAL_START, tpl: 5, bodyweight: 82.3, category: 83 },
+    weeks: journal.weeks,
+    sets: journal.sets.map((x) => { const y = Object.assign({ date: dateOf(JOURNAL_START, x.day) }, x); delete y.day; return y; }),
+    weighIns, checkins,
+  };
+  return { journal: out, sim };
+}
+
+// Texte du journal : une entrée par ligne (lisible, et un diff court quand une règle change)
+function journalText(j) {
+  const arr = (xs) => '[\n' + xs.map((x) => '  ' + JSON.stringify(x)).join(',\n') + '\n ]';
+  return '{\n' + Object.keys(j).map((k) => ' ' + JSON.stringify(k) + ': ' + (Array.isArray(j[k]) ? arr(j[k]) : JSON.stringify(j[k]))).join(',\n') + '\n}\n';
+}
+
 function runAll(N) {
   return SCENARIOS.map((sc) => {
     const base = Object.assign({ E0 }, sc.o);
@@ -537,7 +633,11 @@ function runAll(N) {
   });
 }
 
-if (require.main === module) {
+if (require.main === module && process.argv.indexOf('--journal') >= 0) {
+  const f = require('path').join(__dirname, 'exemple-journal.json');
+  require('fs').writeFileSync(f, journalText(exampleJournal().journal));
+  console.log('écrit :', f);
+} else if (require.main === module) {
   const pc = (x) => (x * 100).toFixed(1) + ' %';
   const t0 = Date.now();
   const N = +process.argv[2] || 200;
@@ -588,6 +688,26 @@ if (require.main === module) {
     c.rows.forEach((r) => console.log(`      ${r.id} ${r.label} : |PM| ${pc(r.fixed.pmErr)} → ${pc(r.learned.pmErr)} (${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)} %), ` +
       `total / max du jour ${pc(r.fixed.eff)} → ${pc(r.learned.eff)}, essais ratés ${pc(r.fixed.miss)} → ${pc(r.learned.miss)}, bonus appris ${pc(r.learned.bonus)} (écart au vrai ${pc(r.learned.bonusErr)})`));
   }
+  console.log('\nv0.6, lot 7 · e1RM (§11.9) : v0.5 (le filtre ne donne que la fourchette) → mode auto (le filtre fixe l\'e1RM si les retours sont informatifs)');
+  {
+    const k = kalmanStudy(N);
+    const verdict = (c) => `erreur moyenne ${c.gain >= 0 ? '−' : '+'}${pc(Math.abs(c.gain))}, pire scénario ${c.worst.id} ${c.worst.change >= 0 ? '+' : '−'}${pc(Math.abs(c.worst.change))} → ${c.adopt ? 'ADOPTÉE' : 'option'}`;
+    const avg = (c, f) => c.rows.reduce((a, r) => a + f(r), 0) / c.rows.length;
+    console.log(`   mode auto : ${verdict(k.auto)} ; fourchette à ± 1 écart type ${pc(avg(k.auto, (r) => r.b.cover1))}, ± 2 ${pc(avg(k.auto, (r) => r.b.cover2))} (v0.5 : ${pc(avg(k.auto, (r) => r.a.cover1))}, ${pc(avg(k.auto, (r) => r.a.cover2))})`);
+    k.auto.rows.forEach((r) => console.log(`      ${r.id} ${r.label} : |suivi| ${pc(r.base)} → ${pc(r.rule)} (${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)} %), ` +
+      `biais ${pc(r.a.trackErr)} → ${pc(r.b.trackErr)}, quadratique ${pc(r.a.sqErr)} → ${pc(r.b.sqErr)}, filtre aux commandes ${pc(r.b.kfShare)} des top sets, ` +
+      `fourchette ±${pc(r.b.bandRel)} (± 1 σ : ${pc(r.b.cover1)}), raté ${pc(r.a.failed)} → ${pc(r.b.failed)}, à la limite ${pc(r.a.grind)} → ${pc(r.b.grind)}` +
+      (r.a.reconvergedMedian != null ? `, recalage ${r.a.reconvergedMedian} → ${r.b.reconvergedMedian} sem.` : '')));
+    console.log(`   filtre seul (toujours aux commandes) : ${verdict(k.kalman)}`);
+    k.kalman.rows.filter((r) => r.change > ADOPT.worst).forEach((r) => console.log(`      ${r.id} : |suivi| ${pc(r.base)} → ${pc(r.rule)} (+${(r.change * 100).toFixed(1)} %)`));
+    k.alt.forEach((c, i) => console.log(`   mode auto, e1RM de départ ${E0_ALT[i].squat} / ${E0_ALT[i].bench} / ${E0_ALT[i].deadlift} : ${verdict(c)}`));
+  }
+  console.log('\nv0.6, lot 7 · Fiabilité du RPE (§11.9) : mode auto, ρ = 1 → ρ appris');
+  {
+    const c = reliabilityStudy(N);
+    console.log(`   erreur moyenne ${c.gain >= 0 ? '−' : '+'}${pc(Math.abs(c.gain))}, pire scénario ${c.worst.id} ${c.worst.change >= 0 ? '+' : '−'}${pc(Math.abs(c.worst.change))} → ${c.adopt ? 'ADOPTÉE' : 'option'}`);
+    c.rows.forEach((r) => console.log(`      ${r.id} : |suivi| ${pc(r.base)} → ${pc(r.rule)} (${r.change >= 0 ? '+' : ''}${(r.change * 100).toFixed(1)} %), ρ estimé ${r.b.rho.toFixed(2)}`));
+  }
   console.log('\nv0.6 · Bruit des pesées : part des semaines classées « sèche agressive » (> 0,75 %/sem.) et F4');
   weightNoise(4000).forEach((x) => console.log(`   vitesse réelle ${(x.rate * 100).toFixed(2)} %/sem. : agressive sur 1 semaine ${pc(x.oneWeek)}, sur 2 semaines ${pc(x.twoWeeks)}, F4 ${pc(x.F4)}`));
   console.log(`(${((Date.now() - t0) / 1000).toFixed(1)} s)`);
@@ -595,4 +715,5 @@ if (require.main === module) {
 module.exports = { simulate, runScenario, runAll, yearPlan, SCENARIOS, ENGINES, E0, OFF_RATIOS, USER_RATE, EARLY_WEEKS, TOO_EASY, repsMax, rng, gauss, weightNoise, WEIGHT_RATES, ADOPT, RULES_TESTED, compareRule,
   SPIKE, FATIGUE_SCENARIOS, fatigueStudy,
   repsMaxS, compareOptions, CURVE_SCENARIOS, curveStudy, BUFFER_SCENARIOS, bufferStudy, STRAIGHT_SCENARIOS, straightStudy, straightTransferRule, MAINT_YEAR, USER_YEAR,
-  TAPER_SCENARIOS, TAPER_NOISE, singleRpe, taperAthlete, taperStudy };
+  TAPER_SCENARIOS, TAPER_NOISE, singleRpe, taperAthlete, taperStudy,
+  KALMAN_SCENARIOS, E0_ALT, kalmanStudy, reliabilityStudy, JOURNAL_START, dateOf, exampleJournal, journalText };

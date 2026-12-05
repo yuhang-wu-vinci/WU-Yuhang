@@ -919,6 +919,98 @@ const daily = (rate, days, kg0 = 82.3) => Array.from({ length: days }, (_, d) =>
     [172.0, 173.3, 173.0, 170.9, 115, 175]);
 }
 
+// ---- v0.6, lot 7 : incertitude de l'e1RM (filtre de Kalman), fiabilité du RPE, versionnage, journal réel (§11.9, §15.1)
+{
+  const r2 = (x, d) => +x.toFixed(d == null ? 2 : d);
+  const top = { kind: 'top', n: 1, reps: 5, rpe: 8, load: 137.5 };
+  // T91 : bruit d'une observation (écart type relatif de l'e1RM observé), 5 @ 8
+  const nz = (status, gap, o) => r2(100 * P.obsNoise({ status, gap, line: top, repsDone: status === 'failed' ? 4 : null }, o), 2);
+  eq('T91 bruit d\'observation à 5 @ 8 (% de l\'e1RM) : « comme prévu » 2,53 ; « plus facile » 1 → 2,29, 2 → 2,30, « 3 ou plus » → 3,60 ; « plus dur » 1 → 2,26, « à la limite » → 3,17 ; raté (4 reps) → 2,21 ; RPE peu fiable (ρ = 2) → 3,67, fiable (ρ = 0,5) → 2,14 ; pente de la table : 3,08 %/RPE à 5 @ 8, 4,07 à 1 @ 9',
+    [nz('as_planned'), nz('easier', 1), nz('easier', 2), nz('easier', 3), nz('harder', 1), nz('harder', 2), nz('failed'), nz('as_planned', null, { rho: 2 }), nz('as_planned', null, { rho: 0.5 }), r2(100 * P.rpeSlope(5, 8), 2), r2(100 * P.rpeSlope(1, 9), 2)],
+    [2.53, 2.29, 2.30, 3.60, 2.26, 3.17, 2.21, 3.67, 2.14, 3.08, 4.07]);
+
+  // T92 : départ et prédiction
+  const kf = P.kalmanInit(E175, { level: 'intermediate', phase: 'maintenance' });
+  const kc = P.kalmanInit(E175, { level: 'intermediate', phase: 'maintenance', calib: true });
+  let k52 = kf, kc10 = kc;
+  for (let i = 0; i < 52; i++) k52 = P.kalmanPredict(k52, true);
+  for (let i = 0; i < 10; i++) kc10 = P.kalmanPredict(kc10, true);
+  const band = (k) => P.kalmanBand(k, 'squat');
+  eq('T92 départ : squat 170 ± 5,1 kg (3 %), vitesse 0,2 %/semaine de charge ± 0,1 ; semaine de charge → 170,34 ± 5,11 (plafond de 3 %) ; semaine sans charge → 170 ; 52 semaines sans retour → toujours ± 3 % ; calibration ± 8 % (13,6 kg), qui ne peut que baisser ; sèche agressive → vitesse nulle (170)',
+    [r2(band(kf).sd), r2(1000 * band(kf).g, 1), r2(1000 * band(kf).gSd, 1), r2(band(P.kalmanPredict(kf, true)).E), r2(band(P.kalmanPredict(kf, true)).sd), r2(band(P.kalmanPredict(kf, false)).E),
+      r2(100 * band(k52).rel), r2(band(kc).sd), r2(100 * band(kc10).rel), r2(P.kalmanPredict(kf, true, { aggressive: true }).squat.E)],
+    [5.1, 2, 1, 170.34, 5.11, 170, 3, 13.6, 8, 170]);
+
+  // T93 : mise à jour par un top set de squat 137,5 × 5 @ 8 (e1RM 170 ± 5,1)
+  const ob = (status, gap, repsDone, extra) => Object.assign({ exId: 'squat', line: top, status, gap, repsDone, obs: P.observeTopSet(top, status, repsDone, gap) }, extra || {});
+  const ap = P.kalmanObserve(kf, ob('as_planned')), ez = P.kalmanObserve(kf, ob('easier', 1)), ez2 = P.kalmanObserve(kf, ob('easier', 2));
+  const f1 = P.kalmanObserve(kf, ob('failed', null, 3, { prev: 'as_planned' })), f2 = P.kalmanObserve(kf, ob('failed', null, 3, { prev: 'failed' }));
+  const varLine = Object.assign({}, top, { load: 115 });
+  const vr = P.kalmanObserve(kf, { exId: 'squat_paused', line: varLine, status: 'easier', gap: 1, obs: P.observeTopSet(varLine, 'easier', null, 1), ratio: P.EXERCISES.squat_paused.ratio });
+  eq('T93 « comme prévu » : e1RM inchangé (170), fourchette resserrée (± 3,28) ; « plus facile » (e1RM observé 174,9) → 173,11 (gain 0,63, contre α = 0,4 en v0.5) ; « 2 de plus » → 176,58 ; 7e « comme prévu » de suite → ignoré ; technique dégradée vers le haut → ignorée ; raté à 3 reps (−12 %) après un « comme prévu » → garde-fou, gain 0,15 → 166,87 ; confirmé par un raté précédent → gain 0,63 → 156,83 ; squat pausé 115 × 5 « plus facile » (ratio 0,87, 3 % d\'incertitude en plus) → 169,29, gain 0,39',
+    [r2(ap.kf.squat.E), r2(band(ap.kf).sd), r2(ez.kf.squat.E), r2(ez.gain), r2(ez2.kf.squat.E), P.kalmanObserve(kf, ob('as_planned', null, null, { streak: 6 })).skipped,
+      P.kalmanObserve(kf, ob('easier', 1, null, { technique: true })).skipped, r2(f1.kf.squat.E), r2(f1.gain), r2(f2.kf.squat.E), r2(f2.gain), r2(vr.kf.squat.E), r2(vr.gain)],
+    [170, 3.28, 173.11, 0.63, 176.58, 'streak', 'technique', 166.87, 0.15, 156.83, 0.63, 169.29, 0.39]);
+
+  // T94 : fiabilité du RPE (30 derniers top sets jugés)
+  const mk = (nAp, nOther) => Array(nAp).fill('as_planned').concat(Array(nOther).fill('easier'));
+  const rel = (xs) => { const x = P.rpeReliability(xs); return [x.enough, !!x.lazy, r2(x.rho)]; };
+  eq('T94 fiabilité du RPE : 70 % de « comme prévu » → ρ = 1,05 (écart de saisie 0,52 RPE) ; 50 % → ρ = 1,99 ; 20 % → 2 (plafond) ; 100 % ou 97 % → trop régulier pour juger (ρ = 1) ; 15 top sets → pas assez ; les ratés ne comptent pas',
+    [rel(mk(21, 9)), r2(P.rpeReliability(mk(21, 9)).sigma), rel(mk(15, 15)), rel(mk(6, 24)), rel(mk(30, 0)), rel(mk(29, 1)), rel(mk(10, 5)), rel(mk(21, 9).concat(Array(10).fill('failed')))],
+    [[true, false, 1.05], 0.52, [true, false, 1.99], [true, false, 2], [true, true, 1], [true, true, 1], [false, false, 1], [true, false, 1.05]]);
+
+  // T95 : mode auto (e1rmMode, applyTopSetKF)
+  const vt = (status, gap, day) => ({ exId: 'squat', line: top, status, gap, kind: 'standard', day: day || 0 });
+  const s0 = { E: Object.assign({}, E175), ratios: {}, prev: {}, lastComp: {} };
+  const first = P.applyTopSetKF(s0, vt('easier', 1), { level: 'intermediate', phase: 'maintenance' });
+  let s = s0;
+  const modes = [], week = ['as_planned', 'easier', 'as_planned', 'as_planned', 'harder', 'as_planned', 'easier'];
+  for (let k = 0; k < 3; k++) {
+    if (k > 0) s = P.weekKF(s, { loading: true, level: 'intermediate', phase: 'maintenance' });
+    week.forEach((x, i) => { const r = P.applyTopSetKF(s, vt(x, x === 'as_planned' ? null : 1, 7 * k + i), { level: 'intermediate', phase: 'maintenance' }); modes.push(r.mode); s = r.st; });
+  }
+  const s4 = P.weekKF(s, { loading: true, level: 'intermediate', phase: 'maintenance' });
+  const nx = P.applyTopSetKF(s4, vt('easier', 1, 21), {});
+  let lz = s0;
+  for (let i = 0; i < 25; i++) lz = P.applyTopSetKF(lz, vt('as_planned', null, i), {}).st;
+  const lzn = P.applyTopSetKF(lz, vt('easier', 1, 26), {});
+  eq('T95 mode auto : 1er top set → règle v0.5 (171,97 comme applyTopSet), filtre recalé sur cet e1RM ; 3 semaines de 7 top sets (57 % de « comme prévu ») → le filtre prend la main au 21e ; e1RM 170,32 ± 1,3 en semaine 4, « plus facile » → 170,75 (gain 0,09 : le moteur est sûr de lui) ; 25 « comme prévu » → trop régulier, règle v0.5 (171,97) ; forcé (mode kalman) → filtre',
+    [first.mode, r2(first.st.E.squat), r2(P.applyTopSet(s0, vt('easier', 1)).st.E.squat), r2(first.st.kf.squat.E), modes.indexOf('kalman') + 1, modes.filter((x) => x === 'kalman').length,
+      r2(s4.E.squat), r2(band(s4.kf).sd, 1), nx.mode, r2(nx.st.E.squat), r2(nx.kalman.gain), P.e1rmMode(lz).reliability.lazy, lzn.mode, r2(lzn.st.E.squat), P.applyTopSetKF(lz, vt('easier', 1, 26), { mode: 'kalman' }).mode],
+    ['v05', 171.97, 171.97, 171.97, 21, 1, 170.32, 1.3, 'kalman', 170.75, 0.09, true, 'v05', 171.97, 'kalman']);
+
+  // T96 : passage à la semaine suivante (weekKF)
+  const w1 = P.weekKF(s0, { loading: true, level: 'intermediate', phase: 'maintenance', multiplier: { squat: 1.5, bench: 1, deadlift: 1 } });
+  const cut = P.weekKF(Object.assign({}, s, { E: Object.assign({}, s.E, { squat: s.E.squat * P.REPRISE.absence }) }), { loading: true, level: 'intermediate', phase: 'maintenance' });
+  eq('T96 semaine suivante : mode v0.5 → dérive × multiplicateur du bilan (squat 170 × 1,003 = 170,51 ; bench 115,23), filtre recalé ; mode filtre → sa vitesse (0,2 %) ; passage en sèche → vitesse 0,1 % (0,099 : celle apprise, 0,199, moins 0,1) ; semaine sans charge → e1RM inchangé ; e1RM changé hors du filtre (absence : 169,98 × 0,95 = 161,48) → repris par le filtre, 161,80 ± 4,85 (3 %) la semaine suivante',
+    [r2(w1.E.squat), r2(w1.E.bench), r2(w1.kf.squat.E), r2(P.weekKF(s, { loading: true, level: 'intermediate', phase: 'maintenance' }).E.squat / s.E.squat - 1, 4),
+      r2(1000 * P.weekKF(s, { loading: true, level: 'intermediate', phase: 'deficit', prevPhase: 'maintenance' }).kf.squat.g, 2), r2(P.weekKF(s, { loading: false, level: 'intermediate', phase: 'maintenance' }).E.squat - s.E.squat, 6),
+      r2(s.E.squat * P.REPRISE.absence), r2(cut.E.squat), r2(band(cut.kf).sd)],
+    [170.51, 115.23, 170.51, 0.002, 0.99, 0, 161.48, 161.8, 4.85]);
+
+  // T97 : projection à 10 semaines de charge, fourchette à 80 %
+  const pj = P.kalmanProjection(kf, 10).squat;
+  eq('T97 projection à 10 semaines de charge : 170 × 1,002¹⁰ = 173,4 kg, de 165,9 à 181,0 (80 %)', [r2(pj.mid, 1), r2(pj.low, 1), r2(pj.high, 1)], [173.4, 165.9, 181.0]);
+
+  // T98 : versionnage
+  const C = require('./calibrate.js');
+  const jFile = JSON.parse(fs.readFileSync(path.join(__dirname, 'exemple-journal.json'), 'utf8'));
+  const mixed = JSON.parse(JSON.stringify(jFile));
+  mixed.sets.slice(0, 10).forEach((x) => { x.configVersion = '0.5.0'; });
+  const cm = C.calibrate(mixed);
+  eq('T98 versionnage : CONFIG_VERSION 0.6.0 ; chaque série du journal porte sa version ; calibrate groupe par version (10 séries en 0.5.0, 134 en 0.6.0)',
+    [P.CONFIG_VERSION, jFile.sets.every((x) => x.configVersion === '0.6.0'), cm.counts.byVersion, Object.keys(cm.rpe.byVersion).sort()],
+    ['0.6.0', true, { '0.5.0': 10, '0.6.0': 134 }, ['0.5.0', '0.6.0']]);
+
+  // T99 : journal d'exemple et calibrate.js
+  const S = require('./simulate.js');
+  const ex = S.exampleJournal(), cr = C.calibrate(jFile);
+  eq('T99 journal d\'exemple à jour (simulate.js --journal) ; calibrate rejoue exactement le moteur (e1RM de fin de la simulation) ; 72 top sets, biais de RPE +0,11, moyenne absolue 0,40 ; fiabilité ρ = 0,76 ; filtre aux commandes ; squat 170,3 ± 1,9 kg ; poids moyen 76,2 kg',
+    [fs.readFileSync(path.join(__dirname, 'exemple-journal.json'), 'utf8') === S.journalText(ex.journal), P.LIFTS.every((l) => Math.abs(cr.endE[l] - ex.sim.endE[l]) < 1e-9),
+      cr.counts.topSets, r2(cr.rpe.all.bias), r2(cr.rpe.all.abs), r2(cr.reliability.rho), cr.mode, r2(cr.kalman.squat.E, 1), r2(cr.kalman.squat.sd, 1), r2(cr.weight.avg7, 1)],
+    [true, true, 72, 0.11, 0.40, 0.76, 'kalman', 170.3, 1.9, 76.2]);
+}
+
 // ---- Plans
 ['deficit', 'maintenance', 'surplus'].forEach(ph => {
   ['offseason', 'comp16'].forEach(goal => {

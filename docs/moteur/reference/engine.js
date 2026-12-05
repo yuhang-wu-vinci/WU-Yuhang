@@ -27,7 +27,10 @@
 // v0.6, lot 6 : essais au multiple de 2,5 kg (règle IPF), mock meet et e1RM recalé (§13.2), contrôle de l'ouverture,
 // 2e et 3e essais en direct, résultat de compétition et, en option, réponse à l'affûtage apprise (§13.3), échauffement
 // du jour J (§13.4), compétition d'entraînement et test de max (§13.5), contrôles INV-10 à INV-12 par compétition.
-// Lot 7 à venir : incertitude de l'e1RM, fiabilité du RPE, versionnage des règles, données réelles.
+// v0.6, lot 7 : incertitude de l'e1RM par un filtre de Kalman à 2 états par lift (e1RM et vitesse), mode auto (le filtre
+// fixe l'e1RM quand les retours de l'athlète sont informatifs, sinon la règle v0.5), fourchette et projection à 80 %
+// (§11.9), fiabilité du RPE (option), versionnage des règles (CONFIG_VERSION) et journal d'entraînement (§15.1).
+// Lot 8 à venir : spécification v0.6 complète, documents et simulateur.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.PLEngine = factory();
@@ -2592,6 +2595,204 @@
     return { bonus: b, obs: m, n: obs.length, changed: Math.abs(b - prev) > 1e-12 };
   }
 
+  // ---------- Incertitude de l'e1RM (v0.6, lot 7 ; §11.9) : filtre de Kalman à 2 états par lift, l'e1RM (kg) et la vitesse
+  // g (progression par semaine de charge). Prédiction chaque semaine : e1RM × (1 + g) en semaine de charge, inchangé
+  // sinon ; l'incertitude grandit (bruit de processus : fatigue qui monte puis retombe au deload, forme qui varie).
+  // Observation : l'e1RM d'un top set validé (observeTopSet), avec un bruit qui dépend du geste et de la forme du jour :
+  //   « comme prévu » : le vrai RPE est à ±0,75 du prévu (écart type de la plage : 0,43 RPE) ;
+  //   « de combien » : 1 → plage de 0,75 RPE (0,22) ; 2 → plage de 1 RPE (0,29) ; « 3 ou plus », « à la limite » : ouvert (0,7) ;
+  //   raté : reps faites connues, à ±0,5 rep (0,5) ;
+  //   plus l'écart de saisie de l'athlète, 0,5 RPE par défaut (Helms et al., 2017 ; Zourdos et al., 2021), × ρ, sa fiabilité ;
+  //   converti en % d'e1RM par la pente de la table RPE au nombre de reps (≈ 2,5 à 3,5 % par RPE), plus la forme du jour (1,5 %).
+  // Une variante observe le lift à travers son ratio (incertitude de 3 % en plus). Après 6 « comme prévu » de suite sur un
+  // lift (§10.5), les suivants ne comptent plus : un validateur trop régulier ne rend pas le moteur plus sûr de lui.
+  const KALMAN = {
+    e0: 0.03, e0Calib: 0.08, g0: 0.001,       // écarts types de départ : e1RM déclaré (3 %, 8 % en calibration), vitesse
+    qE: 0.004, qG: 0.0001,                     // bruit de processus par semaine : e1RM (0,4 %), vitesse
+    g: [-0.003, 0.008],                        // vitesse bornée (par semaine de charge)
+    day: 0.015, report: 0.5, ratio: 0.03,
+    capE: 0.03, capG: 0.001,                   // plafonds de l'incertitude (ceux du départ)
+    band: { as_planned: 0.43, gap1: 0.22, gap2: 0.29, open: 0.7, failed: 0.5 },
+  };
+  function sq(x) { return x * x; }
+  // Pente relative de la table RPE (par point de RPE) à reps et RPE donnés, courbe de pente s
+  function rpeSlope(reps, rpe, s) {
+    const sv = s == null ? 1 : s, n = Math.max(1, reps + 10 - rpe), lo = Math.max(1, n - 0.5), hi = n + 0.5;
+    return Math.abs(Math.log(tableAt(1 + sv * (hi - 1))) - Math.log(tableAt(1 + sv * (lo - 1)))) / (hi - lo);
+  }
+  // Écart type relatif d'une observation d'e1RM. v : { status, gap, line, repsDone, s } ; o : { rho (fiabilité du RPE) }
+  function obsNoise(v, o) {
+    const B = KALMAN.band, rho = o && o.rho != null ? o.rho : 1;
+    const band = v.status === 'as_planned' ? B.as_planned : v.status === 'failed' ? B.failed
+      : v.status === 'easier' ? (v.gap >= 3 ? B.open : v.gap === 2 ? B.gap2 : B.gap1)
+      : v.gap >= 2 ? B.open : B.gap1;
+    const rpeSd = v.status === 'failed' ? band : Math.sqrt(sq(band) + sq(rho * KALMAN.report));
+    const reps = v.status === 'failed' ? Math.max(1, v.repsDone == null ? v.line.reps - 1 : v.repsDone) : v.line.reps;
+    const rpe = v.status === 'failed' ? 10 : implicitRpe(v.status, v.line.rpe, v.gap);
+    return Math.sqrt(sq(rpeSd * rpeSlope(reps, rpe, v.s)) + sq(KALMAN.day));
+  }
+  // État de départ : { lift: { E, g, P: [var(E), cov(E, g), var(g)] } }. o : { level, phase, multiplier, calib }
+  function kalmanInit(E, o) {
+    o = o || {};
+    const kf = {};
+    LIFTS.forEach(function (l) {
+      const m = o.multiplier && o.multiplier[l] != null ? o.multiplier[l] : 1;
+      kf[l] = { E: E[l], g: driftFor(o.level || 'intermediate', o.phase || 'maintenance', { multiplier: m }), P: [sq((o.calib ? KALMAN.e0Calib : KALMAN.e0) * E[l]), 0, sq(KALMAN.g0)] };
+    });
+    return kf;
+  }
+  // Une semaine de plus. loading : semaine de charge (ACC, TRANS, INT) ; o : { aggressive (déficit agressif : vitesse nulle, §8.2) }
+  function kalmanPredict(kf, loading, o) {
+    const out = {};
+    LIFTS.forEach(function (l) {
+      const k = kf[l], g = loading && !(o && o.aggressive) ? k.g : 0, a = 1 + g, b = loading ? k.E : 0;
+      let P0 = a * a * k.P[0] + 2 * a * b * k.P[1] + b * b * k.P[2] + sq(KALMAN.qE * k.E), P1 = a * k.P[1] + b * k.P[2], P2 = k.P[2] + sq(KALMAN.qG);
+      // Plafonds : l'incertitude ne dépasse pas celle du départ (e1RM à 3 %, vitesse à g0). Sans retour pendant des
+      // semaines (validateur paresseux), le moteur ne devient pas pour autant hyper-réactif au premier raté. Au-dessus
+      // (calibration, 8 %), elle ne peut que baisser.
+      const m0 = Math.min(P0, Math.max(sq(KALMAN.capE * k.E * a), a * a * k.P[0])), m2 = Math.min(P2, Math.max(sq(KALMAN.capG), k.P[2]));
+      if (m0 < P0 || m2 < P2) { P1 = P1 * Math.sqrt((m0 / P0) * (m2 / P2)); P0 = m0; P2 = m2; }
+      out[l] = { E: k.E * a, g: k.g, P: [P0, P1, P2] };
+    });
+    return out;
+  }
+  // Changement de phase (§8.5) : la vitesse attendue change d'un coup, son incertitude repart de g0
+  function kalmanPhase(kf, level, from, to) {
+    const out = {};
+    LIFTS.forEach(function (l) {
+      const k = kf[l], d = driftFor(level, to) - driftFor(level, from);
+      out[l] = { E: k.E, g: k.g + d, P: [k.P[0], k.P[1], Math.max(k.P[2], sq(KALMAN.g0))] };
+    });
+    return out;
+  }
+  // Mise à jour par un top set validé. v : { exId, line, status, gap, repsDone, obs (observeTopSet), ratio (ratio de la
+  // variante avant la mise à jour), streak (« comme prévu » de suite avant celui-ci sur le lift), prev (statut précédent sur
+  // le lift), technique, loadChanged, s } ; o : { rho }
+  function kalmanObserve(kf, v, o) {
+    const lift = EXERCISES[v.exId].lift, k = kf[lift];
+    if (v.status === 'as_planned' && (v.streak || 0) >= NUDGE_STREAK) return { kf: kf, skipped: 'streak' };
+    const isLift = v.exId === lift, r = isLift ? 1 : (v.ratio || EXERCISES[v.exId].ratio);
+    // « Comme prévu » confirme l'estimation sans la déplacer (comme en v0.5, §11.3) : la fourchette se resserre seulement
+    const z = v.status === 'as_planned' && !v.loadChanged ? k.E : v.obs.e1rm / r;
+    const sd = Math.sqrt(sq(obsNoise(v, o)) + (isLift ? 0 : sq(KALMAN.ratio)));
+    const R = sq(sd * k.E), nu = z - k.E;
+    let S = k.P[0] + R;
+    if (v.technique && nu > 0) return { kf: kf, skipped: 'technique' };
+    // Garde-fou de la v0.5 (§11.3) : un écart de plus de 8 % ni confirmé par la validation précédente (même sens) ni
+    // donné explicitement (« 2 », « 3 ou plus », « à la limite ») pèse au plus α = 0,15
+    const trend = v.prev != null && direction(v.prev) !== 0 && direction(v.prev) === direction(v.status);
+    const explicit = !!(v.obs && v.obs.gap >= 2);
+    if (Math.abs(nu) / k.E > OUTLIER && !(trend || explicit) && k.P[0] / S > ALPHA.outlier) S = k.P[0] / ALPHA.outlier;
+    const K0 = k.P[0] / S, K1 = k.P[1] / S;
+    const g = Math.min(KALMAN.g[1], Math.max(KALMAN.g[0], k.g + K1 * nu));
+    const out = Object.assign({}, kf);
+    out[lift] = { E: k.E + K0 * nu, g: g, P: [(1 - K0) * k.P[0], (1 - K0) * k.P[1], k.P[2] - K1 * k.P[1]] };
+    return { kf: out, nu: nu, S: S, gain: K0, sd: sd };
+  }
+  // Fourchette affichée : e1RM ± un écart type (68 %), vitesse par an ± son écart type
+  function kalmanBand(kf, lift) {
+    const k = kf[lift], sd = Math.sqrt(Math.max(0, k.P[0]));
+    return { E: k.E, sd: sd, low: k.E - sd, high: k.E + sd, rel: sd / k.E, g: k.g, gSd: Math.sqrt(Math.max(0, k.P[2])) };
+  }
+  // Projection à n semaines de charge, avec l'incertitude de l'e1RM et de la vitesse (méthode delta), ± 1,28 écart type (80 %)
+  function kalmanProjection(kf, loadingWeeks) {
+    const out = {};
+    LIFTS.forEach(function (l) {
+      const k = kf[l], n = loadingWeeks, f = Math.pow(1 + k.g, n), dE = f, dG = n * k.E * Math.pow(1 + k.g, n - 1);
+      const v = dE * dE * k.P[0] + 2 * dE * dG * k.P[1] + dG * dG * k.P[2] + n * sq(KALMAN.qE * k.E * f);
+      const mid = k.E * f, sd = Math.sqrt(Math.max(0, v));
+      out[l] = { mid: mid, sd: sd, low: mid - 1.28 * sd, high: mid + 1.28 * sd };
+    });
+    return out;
+  }
+  // Fiabilité du RPE de l'athlète : sur ses 30 derniers top sets (hors ratés), la part de « comme prévu » donne l'écart type
+  // du ressenti (|écart| < 0,75 RPE : p = 2 Φ(0,75 / σ) − 1). On retire la forme du jour (≈ 0,5 RPE) ; ce qui reste est
+  // l'écart de saisie, rapporté aux 0,5 RPE supposés (ρ, borné de 0,5 à 2). Il faut 20 top sets ; à plus de 95 % de
+  // « comme prévu », on ne peut pas juger (validateur trop régulier) : ρ = 1.
+  const RELIABILITY = { n: 30, min: 20, band: 0.75, form: 0.5, rho: [0.5, 2], lazy: 0.95 };
+  function erf(x) {   // Abramowitz et Stegun 7.1.26
+    const t = 1 / (1 + 0.3275911 * Math.abs(x));
+    const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return x >= 0 ? y : -y;
+  }
+  function rpeReliability(statuses) {
+    const xs = (statuses || []).filter(function (s) { return s !== 'failed'; }).slice(-RELIABILITY.n);
+    if (xs.length < RELIABILITY.min) return { rho: 1, n: xs.length, enough: false };
+    const p = xs.filter(function (s) { return s === 'as_planned'; }).length / xs.length;
+    if (p > RELIABILITY.lazy) return { rho: 1, n: xs.length, enough: true, lazy: true, share: p };
+    // σ tel que 2 Φ(0,75 / σ) − 1 = p, par dichotomie (p croît quand σ baisse)
+    let lo = 0.05, hi = 10;
+    for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (erf(RELIABILITY.band / mid / Math.SQRT2) > p) lo = mid; else hi = mid; }
+    const total = (lo + hi) / 2, own = Math.sqrt(Math.max(0, sq(total) - sq(RELIABILITY.form)));
+    const rho = Math.min(RELIABILITY.rho[1], Math.max(RELIABILITY.rho[0], own / KALMAN.report));
+    return { rho: rho, sigma: own, total: total, share: p, n: xs.length, enough: true };
+  }
+  // e1RM de la v0.6 (§11.9) : le filtre fixe l'e1RM quand les retours de l'athlète sont informatifs (au moins 20 top sets
+  // jugés, pas plus de 95 % de « comme prévu ») ; sinon, la règle de la v0.5 (§11.3, §11.7), et le filtre se recale sur
+  // son e1RM : il ne sert plus qu'à la fourchette. Un validateur qui dit tout « comme prévu » garde donc exactement la v0.5.
+  // État : st.kf (filtre), st.log (statuts des derniers top sets, tous lifts), st.streak ({ lift: « comme prévu » de suite }).
+  // o : { level, phase, calib, mode ('auto' par défaut, 'kalman' ou 'v05' pour forcer), reliability (ρ appris, option) }
+  function e1rmMode(st, o) {
+    const forced = o && o.mode && o.mode !== 'auto' ? o.mode : null, rel = rpeReliability((st && st.log) || []);
+    return { mode: forced || (rel.enough && !rel.lazy ? 'kalman' : 'v05'), reliability: rel };
+  }
+  // Un e1RM changé hors du filtre (absence ou semaine perdue, §14 ; résultat de compétition ou de test, §13 ; correction à
+  // la main) : le filtre reprend la nouvelle valeur ; son incertitude suit en proportion, et remonte à 3 % au moins
+  function withKalman(st, o) {
+    if (!st.kf) return Object.assign({}, st, { kf: kalmanInit(st.E, o), log: st.log || [], streak: st.streak || {} });
+    let kf = st.kf;
+    LIFTS.forEach(function (l) {
+      const k = kf[l];
+      if (st.E[l] == null || Math.abs(st.E[l] - k.E) <= 1e-9 * k.E) return;
+      const P0 = Math.max(k.P[0] * sq(st.E[l] / k.E), sq(KALMAN.capE * st.E[l])), f = Math.sqrt(P0 / k.P[0]);
+      kf = Object.assign({}, kf); kf[l] = { E: st.E[l], g: k.g, P: [P0, k.P[1] * f, k.P[2]] };
+    });
+    return kf === st.kf ? st : Object.assign({}, st, { kf: kf });
+  }
+  // Recalage du filtre sur l'e1RM de la v0.5 : l'incertitude suit en proportion (elle est relative à la force)
+  function syncLift(kf, lift, E) {
+    const k = kf[lift], r = E / k.E, out = Object.assign({}, kf);
+    out[lift] = { E: E, g: k.g, P: [k.P[0] * r * r, k.P[1] * r, k.P[2]] };
+    return out;
+  }
+  // Top set validé : la règle v0.5 (applyTopSet) et le filtre, puis l'e1RM retenu selon le mode. v : comme applyTopSet.
+  function applyTopSetKF(st, v, o) {
+    o = o || {};
+    st = withKalman(st, o);
+    const lift = EXERCISES[v.exId].lift, m = e1rmMode(st, o);
+    const ratio = ratioOf(v.exId, st.ratios || {}), prev = st.prev ? st.prev[lift] : undefined, streak = st.streak[lift] || 0;
+    const res = applyTopSet(st, v);
+    const ku = kalmanObserve(st.kf, { exId: v.exId, line: v.line, status: v.status, gap: v.gap, repsDone: v.repsDone, obs: res.obs,
+      ratio: ratio, streak: streak, prev: prev, technique: v.technique, loadChanged: v.loadChanged }, { rho: o.reliability && m.reliability.enough ? m.reliability.rho : 1 });
+    const E = Object.assign({}, res.st.E);
+    let kf = ku.kf;
+    if (m.mode === 'kalman') E[lift] = kf[lift].E; else kf = syncLift(kf, lift, E[lift]);
+    const s2 = Object.assign({}, st.streak); s2[lift] = v.status === 'as_planned' ? streak + 1 : 0;
+    const log = st.log.concat([v.status]).slice(-2 * RELIABILITY.n);
+    return Object.assign({}, res, { st: Object.assign({}, res.st, { E: E, kf: kf, log: log, streak: s2 }), mode: m.mode, kalman: ku });
+  }
+  // Passage à la semaine suivante. o : { loading, level, phase, prevPhase, multiplier ({ lift }, bilan de cycle), aggressive, mode }
+  function weekKF(st, o) {
+    st = withKalman(st, o);
+    const m = e1rmMode(st, o);
+    let kf = st.kf;
+    if (o.prevPhase && o.phase && o.prevPhase !== o.phase) kf = kalmanPhase(kf, o.level || 'intermediate', o.prevPhase, o.phase);
+    kf = kalmanPredict(kf, !!o.loading, { aggressive: o.aggressive });
+    const E = Object.assign({}, st.E);
+    LIFTS.forEach(function (l) {
+      if (m.mode === 'kalman') E[l] = kf[l].E;
+      else {
+        if (o.loading) E[l] *= 1 + driftFor(o.level || 'intermediate', o.phase || 'maintenance', { aggressive: o.aggressive, multiplier: o.multiplier ? o.multiplier[l] : 1 });
+        kf = syncLift(kf, l, E[l]);
+      }
+    });
+    return Object.assign({}, st, { E: E, kf: kf });
+  }
+
+  // Versionnage (v0.6, lot 7 ; §15.1) : chaque validation enregistre la version des règles qui l'a prescrite. L'analyse
+  // des journaux (calibrate.js) groupe par version : une règle qui change ne mélange pas ses données avec l'ancienne.
+  const CONFIG_VERSION = '0.6.0';
+
   // ---------- Validateur d'invariants (§2) : erreurs (règles dures) et avertissements (règles souples)
   const MAX_LOADING_STREAK = { deficit: 4, maintenance: 5, surplus: 6 };
   const WEEKLY_SETS_RANGE = {   // §8.1, séries hebdomadaires par lift en ACC et TRANS ; INT : bas de plage − 2
@@ -2822,6 +3023,10 @@
     // v0.6, lot 6
     MEET: MEET, meetIncOf: meetIncOf, taperBonus: taperBonus, nextAttempt: nextAttempt, meetE1rm: meetE1rm, applyMock: applyMock, mockMeet: mockMeet, meetResult: meetResult,
     checkOpener: checkOpener, meetWarmup: meetWarmup, trainingMeet: trainingMeet, planHomeTest: planHomeTest, TAPER: TAPER, learnTaper: learnTaper,
+    // v0.6, lot 7
+    KALMAN: KALMAN, rpeSlope: rpeSlope, obsNoise: obsNoise, kalmanInit: kalmanInit, kalmanPredict: kalmanPredict, kalmanPhase: kalmanPhase,
+    kalmanObserve: kalmanObserve, kalmanBand: kalmanBand, kalmanProjection: kalmanProjection, RELIABILITY: RELIABILITY, rpeReliability: rpeReliability,
+    CONFIG_VERSION: CONFIG_VERSION, e1rmMode: e1rmMode, applyTopSetKF: applyTopSetKF, weekKF: weekKF,
     // v0.6, lot 4
     tableAt: tableAt, incOf: incOf, optFor: optFor, curveOf: curveOf, BUFFER: BUFFER, learnBuffer: learnBuffer, applyBackoffs: applyBackoffs,
     STRAIGHT: STRAIGHT, applyStraightSet: applyStraightSet, CURVE: CURVE, fitRpeCurve: fitRpeCurve,

@@ -147,7 +147,7 @@ flowchart LR
   C["Compétitions"] --> PL
   PL --> G["Générateur de semaine"]
   T["Template hebdo"] --> G
-  ST[("État athlète : e1RM, ratios, buffers, offsets, flags")] --> G
+  ST[("État athlète : e1RM et incertitude, ratios, buffers, offsets, flags")] --> G
   G --> PR["Prescripteur de charges"]
   PR --> V{"Validateur d'invariants"}
   V --> S["Séance affichée + raisons"]
@@ -166,7 +166,7 @@ flowchart LR
 
 - **Le squelette est fixé, les charges sont calculées au dernier moment.** Le planificateur fige la suite des blocs et des semaines. Les charges ne sont calculées qu'à la génération de la semaine, et recalculées en séance, toujours avec l'état le plus récent. Aucune charge n'est figée des semaines à l'avance.
 - **Fonctions pures, état dérivé des logs.** L'état athlète (e1RM, ratios, buffers…) est toujours recalculable en rejouant les logs. Cela rend possible un *replay* après un changement de config, ainsi que des tests déterministes.
-- **Config versionnée.** Toutes les tables de ce document (reps, RPE, séries, seuils…) sont des données, pas du code. Chaque plan enregistre la version de config qui l'a produit.
+- **Config versionnée.** Toutes les tables de ce document (reps, RPE, séries, seuils…) sont des données, pas du code. Chaque plan et chaque série enregistrent la version des règles qui les a produits (`CONFIG_VERSION`, §15.1).
 - **Explicabilité.** Chaque prescription porte une liste `raison[]`, par exemple : *« 2 back-offs au lieu de 3 : phase déficit (table 7.4) »* ou *« +1 back-off au deadlift : lift prioritaire (ratio D/S = 1,03) »*.
 
 **Boucle automatique.** L'app tourne sans intervention : chaque événement déclenche une fonction pure du moteur (§15).
@@ -174,9 +174,9 @@ flowchart LR
 | Événement | Ce que fait le moteur | Fonctions |
 |---|---|---|
 | Inscription | e1RM tirés de séries récentes (§4.2) ; template choisi selon les jours disponibles (§6.5) ; plan construit (§7.5, §7.6) ; 2 semaines en mode calibration (§10.5) | `buildMacroPlan` |
-| Début de semaine | Revue de la semaine écoulée : signaux, score, puis RPE −0,5, −1 série ou deload réactif, sur un lift ou sur tous (§12.2, §12.6) ; e1RM prédit (§11.3) ; génération des séances ; en option, pente reps-% réestimée toutes les 4 semaines (§11.5) | `weeklyReview` (référence : `fatigueSignals`, `weeklyDecision`, `fitRpeCurve`), `predictE1rm`, `generateWeek` |
+| Début de semaine | Revue de la semaine écoulée : signaux, score, puis RPE −0,5, −1 série ou deload réactif, sur un lift ou sur tous (§12.2, §12.6) ; e1RM prédit, avec son incertitude (§11.3, §11.9) ; génération des séances ; en option, pente reps-% réestimée toutes les 4 semaines (§11.5) | `weeklyReview` (référence : `fatigueSignals`, `weeklyDecision`, `fitRpeCurve`), `predictE1rm` (référence : `weekKF`), `generateWeek` |
 | Avant la séance | Échauffements générés, le palier à 90 % servant de série témoin (§9.6) ; check-in facultatif en un geste, série témoin, douleur en cours (§10.1, §10.2, §12.4) | `adjustForReadiness` (référence : `sessionToday`, `sessionWarmups`) |
-| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5) ; après un « plus dur » ou un raté, « où ça a coincé ? » facultatif (§10.7). Back-off : règles d'arrêt (§10.4), ressenti facultatif pour le buffer (§9.3). Série droite : ressenti facultatif pour le ratio de la variante (§11.4). Autres séries : simple enregistrement | `onSetValidated` (référence : `applyTopSet`, `backoffCheck`, `applyStraightSet`) |
+| Série validée | Top set : RPE implicite, e1RM du jour, back-offs recalculées (§10.3, §10.5), e1RM et fourchette mis à jour (§11.9) ; après un « plus dur » ou un raté, « où ça a coincé ? » facultatif (§10.7). Back-off : règles d'arrêt (§10.4), ressenti facultatif pour le buffer (§9.3). Série droite : ressenti facultatif pour le ratio de la variante (§11.4). Autres séries : simple enregistrement | `onSetValidated` (référence : `applyTopSetKF`, `backoffCheck`, `applyStraightSet`) |
 | Douleur signalée | Arrêt de l'exercice, substitution, −1 série et RPE ≤ 7 sur le pattern, retour par paliers (§12.4) | `painUpdate`, `painCaps` |
 | Fin de séance | e1RM mis à jour (§11.3) ; buffer de fatigue appris (§9.3) ; double progression du renforcement (§9.7) | `updateState` (référence : `applyBackoffs`, `accessoryNext`) |
 | Fin de bloc | Volume adaptatif (§12.3) ; deload repoussé ou avancé (§7.7) | `weeklyReview` |
@@ -1085,6 +1085,8 @@ Les séries droites comptent × 0,5. Les back-offs sont exclues, car biaisées p
 
 ### 11.3 Prédiction, lissage et vitesse de progression
 
+**v0.6** : ces règles fixent l'e1RM au départ, et tant que les retours de l'athlète sont trop rares. Ensuite, le filtre de Kalman du §11.9 les remplace (mode auto, adopté sur simulation : écart de suivi −15 %).
+
 Au passage à chaque semaine de charge (ACC, TRANS, INT), le moteur **prédit** l'e1RM avec la vitesse de progression de l'athlète. Les validations de la semaine **corrigent** ensuite cette prédiction :
 
 ```
@@ -1118,9 +1120,9 @@ En déficit agressif (§8.2), g = 0. Pour un intermédiaire en cycles off-season
 - Écart > 8 % → α = 0,15, et l'application demande une confirmation (erreur de saisie ?). Si la validation précédente allait dans le même sens, ou si l'athlète a répondu « 2 », « 3 ou plus » ou « à la limite » à « de combien ? » (§10.5), l'écart est confirmé : c'est une mesure normale, qui garde l'α du cas (0,4 ; 0,6 en tendance, en calibration ou sur un single de contrôle). La v0.4 ramenait tout écart confirmé à 0,4 : en tendance, « 3 ou plus » pouvait alors faire moins bouger l'e1RM que « 2 » (deadlift 5 @ 8 à 142,5 kg : 182,1 contre 182,2), justement quand c'était beaucoup trop facile (T38).
 - Single à RPE ≥ 9, ou essai validé en compétition → α = 0,8.
 - Single de contrôle @ 8 (§7.6) et mode calibration (§10.5) → α = 0,6.
-- Plus de 14 jours sans donnée → E × 0,98, et semaine de reprise (§14).
+- Semaine perdue → E × 0,97 ; absence de 14 jours ou plus → E × 0,95, et semaine de reprise (§14).
 - Sortie de déficit → α = 0,6 pendant 2 semaines.
-- Chaque e1RM porte un **score de confiance** (volume de données, fraîcheur). Si la confiance est faible, la fourchette de charge affichée s'élargit.
+- Chaque e1RM porte son **incertitude** (v0.6, §11.9) : un écart type qui grandit sans retour et se resserre à chaque validation. L'app affiche l'e1RM ± cet écart type.
 
 ### 11.4 Ratios des variantes
 
@@ -1182,7 +1184,7 @@ Une caméra de smartphone ou un capteur peut mesurer la vitesse moyenne concentr
 
 ### 11.7 Projections
 
-`projection(E, niveau, phase, semaines, m)` donne l'e1RM attendu après N semaines de cycles off-season dans une phase, avec la fourchette d'un athlète qui progresse 0,5 à 1,5 fois la vitesse attendue. L'app l'affiche au bilan de cycle et quand l'athlète envisage un changement de phase, pour montrer ce que coûte une sèche ou ce que rapporte un surplus. Tableaux pour S 170 / B 115 / D 175 : [progression.md](./progression.md#6-projections-pour-toi-s-170--b-115--d-175).
+`projection(E, niveau, phase, semaines, m)` donne l'e1RM attendu après N semaines de cycles off-season dans une phase, avec la fourchette d'un athlète qui progresse 0,5 à 1,5 fois la vitesse attendue. L'app l'affiche au bilan de cycle et quand l'athlète envisage un changement de phase, pour montrer ce que coûte une sèche ou ce que rapporte un surplus. Tableaux pour S 170 / B 115 / D 175 : [progression.md](./progression.md#6-projections-pour-toi-s-170--b-115--d-175). En v0.6, `kalmanProjection` donne aussi une fourchette à 80 %, tirée de l'incertitude de l'e1RM et de la vitesse apprise (§11.9).
 
 ### 11.8 Simulations
 
@@ -1202,6 +1204,9 @@ Une caméra de smartphone ou un capteur peut mesurer la vitesse moyenne concentr
 | Échecs répétés : e1RM −2,5 % après 2 top sets ratés en 14 jours sur un créneau (§14) | −0,01 % | +0,08 % (baisse de forme de −5 %) | Option, désactivée. Les échecs sont rares (0,3 à 3,7 % des top sets), et après deux échecs la tendance (α = 0,6) a déjà fait baisser l'e1RM |
 | Séries droites : partage des top sets, l'e1RM du lift bouge aussi (§11.4), contre le ratio appris seul | −3,75 % | 0,0 % (aucun scénario ne se dégrade) | Option, désactivée. Gain régulier (−4,5 à −5,9 % par scénario avec ressenti, −8,4 % avec des ratios faux, rien chez les validateurs paresseux), mais sous les 10 % : une série droite compte deux fois moins qu'un top set |
 | Courbe reps-% personnelle (§11.5), sur 20 scénarios dont 4 à pente ≠ 1 | −1,44 % | +3,7 % (e1RM de départ surestimé de 6 %) | Option, désactivée. −10,1 % à pente 0,8, −7,5 % à 1,2, −3,1 % avec une pente par lift ; 0 à +3,7 % à pente 1 |
+| e1RM par filtre de Kalman, mode auto (§11.9), sur 20 scénarios dont 4 nouveaux (RPE précis ou peu fiable, validateurs à moitié ou presque paresseux) | −15,3 % | 0,0 % (validateurs paresseux : exactement la v0.5) | **Adoptée**, règle par défaut de la v0.6. −20 à −34 % avec un ressenti honnête ; −4 à −8 % en stagnation, après une rupture et chez le presque paresseux. Fourchette juste : la vraie force y est 68 % du temps à ± 1 écart type |
+| Filtre seul, sans repli sur la v0.5 (§11.9) | −15,1 % | +30,9 % (validateur paresseux, +8 %/an) | Non retenue : sans retour, le filtre ne voit presque que les échecs |
+| Fiabilité du RPE apprise, ρ (§11.9), avec le mode auto | +0,9 % | +5,8 % (saut de force de +5 %) | Option, désactivée. Elle surestime ρ quand le RPE est normal ; −8,3 % seulement avec un RPE très peu fiable |
 
 - **Pics de fatigue et décision hebdomadaire (v0.6, §12.2, §12.6).**
   - **Le modèle** : un pic masque 6 % de la force, sur les trois lifts ou sur un seul. Il en reste 60 % la semaine suivante, 20 % après un deload. Il arrive dans 8 % des semaines de charge, environ 3 fois par an.
@@ -1252,6 +1257,119 @@ Une caméra de smartphone ou un capteur peut mesurer la vitesse moyenne concentr
     | Pente 1,2, tout validé « comme prévu » | 1,62 → 1,62 % | 1 : aucun écart à voir |
 
     Une première version estimait mal son incertitude : elle comptait chaque série comme un degré de liberté, alors que centrer chaque semaine en consomme un. Elle se trompait de pente chez 14 % des athlètes à pente 1 et dégradait leur suivi de 10 %. Corrigée : 2 % des athlètes, et +2 % sur le suivi.
+
+### 11.9 Incertitude de l'e1RM : filtre de Kalman (v0.6)
+
+Jusqu'à la v0.5, l'e1RM est un nombre sans marge d'erreur, que chaque validation corrige d'une part fixe (α, §11.3). La v0.6 suit, pour chaque lift, l'e1RM `E` (kg) et la vitesse `g` (progression par semaine de charge, §11.3), avec leur incertitude : c'est un filtre de Kalman à deux états. L'incertitude grandit d'une semaine à l'autre et se resserre à chaque validation. Le poids d'une validation, le gain, dépend de sa précision et de ce que le moteur sait déjà, au lieu d'un α fixe. Code de référence : `kalmanInit`, `kalmanPredict`, `kalmanObserve`, `kalmanBand` et `kalmanProjection`, branchés sur l'état de l'athlète par `applyTopSetKF` (top set validé) et `weekKF` (semaine suivante).
+
+**Départ.** `E` est l'e1RM déclaré, à ± 3 % (± 8 % en mode calibration, §10.5). `g` est la vitesse du §11.3 × `m_lift`, à ± 0,1 % par semaine de charge.
+
+**Prédiction**, à chaque semaine :
+
+```
+E ← E × (1 + g)        en semaine de charge (ACC, TRANS, INT) ; sinon E ne bouge pas ; g ne bouge pas
+P ← F P Fᵀ + Q         P : covariance de (E, g)
+
+F = | 1 + g   E |      en semaine de charge ; l'identité sinon
+    |   0     1 |
+Q = diag( (0,4 % × E)² ; (0,01 %)² )
+```
+
+- `Q` est le bruit de processus : la fatigue qui monte puis retombe au deload, la forme qui varie d'une semaine à l'autre.
+- En déficit agressif (§8.2), `g` = 0 dans la prédiction, comme en v0.5.
+- **Plafonds** : l'incertitude ne dépasse pas celle du départ, 3 % sur `E` et 0,1 % sur `g`. Sans plafond, des semaines sans retour (validateur paresseux) rendraient le moteur si peu sûr de lui que le premier raté ferait chuter l'e1RM. Au-dessus des plafonds (départ en calibration), l'incertitude ne peut que baisser.
+- **Changement de phase** (§8.5) : `g` change de la différence entre les vitesses du §11.3, et son incertitude remonte à 0,1 % au moins.
+- `g` reste entre −0,3 % et +0,8 % par semaine de charge.
+
+**Observation**, à chaque top set ou single validé. La mesure est l'e1RM du jour (§11.2), divisé par le ratio pour une variante (§11.4). Son écart type, en % de l'e1RM :
+
+```
+σ_obs² = (σ_RPE × pente)² + forme²     forme du jour : 1,5 % ; variante : + (3 %)², le ratio est incertain
+σ_RPE² = plage² + (ρ × 0,5)²            raté : plage seule
+```
+
+- **Plage** : ce que dit le geste (§10.5), exprimé comme l'écart type d'une plage uniforme.
+  - « Comme prévu » : vrai RPE à ± 0,75 du prévu, soit 0,43 RPE.
+  - « De combien ? » 1 : plage de 0,75 RPE, soit 0,22 ; 2 : plage de 1 RPE, soit 0,29 ; « 3 ou plus » et « à la limite » : ouvert, 0,7.
+  - Raté : reps faites connues à ± 0,5 rep, soit 0,5.
+- **Écart de saisie** : 0,5 RPE par défaut, × ρ, la fiabilité de l'athlète (option, plus bas). Des powerlifteurs choisissent la charge d'un RPE visé à 0,33 RPE près en moyenne (Helms et al., 2017). L'estimation est moins bonne loin de l'échec et sur les séries longues (Zourdos et al., 2021). 0,5 RPE est donc un défaut prudent.
+- **Pente** : ce que vaut 1 RPE en % de l'e1RM, d'après la table (§9.1) au nombre de reps de la série : 3,1 % à 5 @ 8, 4,1 % à 1 @ 9.
+- **Exemples** à 5 @ 8 (T91) : « comme prévu », 2,5 % ; « plus facile » de 1, 2,3 % ; « 3 ou plus », 3,6 % ; raté à 4 reps, 2,2 %.
+
+**Mise à jour** :
+
+```
+ν = mesure − E        R = (σ_obs × E)²        S = P_EE + R        K = (P_EE ; P_Eg) / S
+E ← E + K_E × ν       g ← g + K_g × ν          P ← P − K (P_EE ; P_Eg)ᵀ
+```
+
+- `K_E` remplace α : il est grand quand le moteur est incertain ou la mesure précise, petit sinon. Au départ (± 3 %), un « plus facile » à 5 @ 8 a un gain de 0,63, contre α = 0,4 en v0.5. Après 3 semaines de retours (± 1,3 kg), le même a un gain de 0,09 (T93, T95).
+- `K_g` apprend la vitesse à chaque séance, sans attendre le bilan de cycle. Quand le filtre fixe l'e1RM, la prédiction utilise cette vitesse, et le facteur `m` du bilan (§11.3) ne sert plus.
+
+**Garde-fous**, repris de la v0.5 :
+
+- **« Comme prévu »** sans changement de charge : la mesure est `E` lui-même. La validation confirme la prédiction sans la déplacer (§11.3) ; seule l'incertitude baisse. Avec la série témoin (charge changée, §10.2), c'est une vraie mesure.
+- Après **6 « comme prévu » de suite** sur un lift (le rappel du §10.5), les suivants ne comptent plus : un validateur trop régulier ne rend pas le moteur plus sûr de lui.
+- **Technique dégradée** (§10.6) : une série qui ferait monter l'e1RM ne compte pas.
+- **Écart de plus de 8 %** non confirmé, ni par la validation précédente dans le même sens, ni par « 2 », « 3 ou plus » ou « à la limite » : gain de 0,15 au plus, comme α en v0.5. Un raté à 3 reps (−12 %) après un « comme prévu » donne 170 → 166,9 ; après un autre raté, 156,8 (T93).
+
+**Mode auto**, le défaut de la v0.6 (`e1rmMode`) :
+
+- Le filtre fixe l'e1RM quand les retours de l'athlète sont informatifs : au moins 20 top sets jugés (hors ratés), et pas plus de 95 % de « comme prévu » parmi les 30 derniers.
+- Sinon, l'e1RM est celui de la v0.5 (§11.3), et le filtre se recale dessus, son incertitude suivant en proportion : il ne donne que la fourchette.
+  - Les premières semaines (moins de 20 top sets), c'est donc la v0.5 qui recale un e1RM de départ faux.
+  - Un validateur qui dit tout « comme prévu » garde exactement la v0.5.
+- Un e1RM changé hors du filtre (absence ou semaine perdue, §14 ; résultat de compétition ou de test, §13 ; correction à la main) : le filtre reprend la nouvelle valeur. Son incertitude suit en proportion, et remonte à 3 % au moins.
+- Le mode peut être forcé : `kalman` (le filtre seul) ou `v05`.
+
+**Affichage.**
+
+- L'e1RM ± un écart type, où la vraie force se trouve environ 2 fois sur 3 : « squat 170,3 ± 1,9 kg ». Puis la vitesse apprise ± son écart type, ramenée à l'année (`kalmanBand`). Cela remplace le score de confiance de la v0.5.
+- **Projection** : `kalmanProjection` donne l'e1RM après n semaines de charge, avec une fourchette à 80 % (± 1,28 écart type). Elle combine l'incertitude de l'e1RM, celle de la vitesse et le bruit de processus. 170 kg à 0,2 % par semaine donnent 173,4 kg après 10 semaines de charge, de 165,9 à 181,0 (T97). La fourchette du §11.7 (0,5 à 1,5 fois la vitesse attendue) reste celle des projections de phase.
+
+**Fiabilité du RPE**, en option (`rpeReliability`, `reliability: true`) :
+
+- Sur les 30 derniers top sets jugés (hors ratés), la part `p` de « comme prévu » donne l'écart type `σ` du ressenti autour du prévu : `p = 2 Φ(0,75 / σ) − 1`.
+- On retire la forme du jour (0,5 RPE). Ce qui reste est l'écart de saisie de l'athlète, rapporté aux 0,5 RPE supposés : c'est ρ, borné de 0,5 à 2.
+- Il faut 20 top sets. Au-delà de 95 % de « comme prévu », on ne peut pas juger : ρ = 1.
+- 70 % de « comme prévu » donnent ρ = 1,05 ; 50 % donnent ρ = 1,99 (T94).
+- **Pas adoptée** : erreur moyenne de suivi +0,9 %, pire scénario +5,8 % (saut de force de +5 %).
+  - Le calcul attribue à l'écart de saisie tout ce qui fait sortir de « comme prévu », y compris l'erreur de suivi de l'e1RM et l'arrondi des charges. Il surestime donc ρ quand le RPE est normal (1,2 à 1,35 au lieu de 1), et le filtre devient trop prudent.
+  - Il ne gagne que pour un RPE très peu fiable (± 1 RPE : −8,3 %, ρ estimé à 1,87 pour un vrai 2).
+  - `calibrate.js` affiche ρ (§15.1).
+
+**Simulations** (`kalmanStudy`, 200 années par scénario). Les athlètes sont ceux du §11.8, d'abord avec la v0.5 (le filtre ne donne que la fourchette), puis avec le mode auto. S'y ajoutent quatre profils : RPE précis (± 0,25 au lieu de ± 0,5), RPE peu fiable (± 1), validateur à moitié paresseux (50 % des top sets validés « comme prévu » d'office) et presque paresseux (80 %).
+
+| Scénario | Écart de suivi | Top sets ratés | Filtre aux commandes (part des top sets) | Fourchette (± 1 écart type) | Vraie force dans la fourchette, à ± 1 / ± 2 écarts types |
+|---|---|---|---|---|---|
+| Normal (+8 %/an) | 1,04 → 0,76 % (−27 %) | 0,33 → 0,23 % | 93 % | ± 1,10 % | 73 / 98 % |
+| Rapide (+16 %/an) | 1,05 → 0,81 % (−22 %) | 0,25 → 0,12 % | 93 % | ± 1,10 % | 69 / 96 % |
+| Lent (+4 %/an) | 1,04 → 0,83 % (−20 %) | 0,36 → 0,31 % | 93 % | ± 1,10 % | 68 / 96 % |
+| Stagnation | 1,06 → 0,99 % (−7 %) | 0,42 → 0,43 % | 93 % | ± 1,10 % | 59 / 93 % |
+| Tout « comme prévu » : +16, +8 et 0 %/an | 2,79, 1,10 et 2,14 %, inchangés | 0,02, 0,44 et 3,70 %, inchangés | 0 % | ± 2,55, 2,41 et 1,73 % | 49 / 94, 92 / 100 et 41 / 90 % |
+| Ton cas (sèche puis maintien) | 1,03 → 0,74 % (−28 %) | 0,36 → 0,29 % | 91 % | ± 1,11 % | 75 / 98 % |
+| « Trop simple » : +8 %, +12 % au départ, +8 % avec calibration | −23 %, −21 %, −24 % | 0,40 → 0,32 %, 0,34 → 0,23 %, 0,41 → 0,31 % | 91 % | ± 1,11 à 1,19 % | 70 / 95, 69 / 94 et 71 / 97 % |
+| Départ surestimé de 6 %, sans et avec calibration | −23 %, −23 % | 0,39 → 0,31 %, 0,37 → 0,28 % | 93 % | ± 1,10 et 1,18 % | 69 / 96 et 72 / 97 % |
+| Ratios des variantes faux | 1,11 → 0,85 % (−24 %) | 0,44 → 0,36 % | 93 % | ± 1,10 % | 68 / 96 % |
+| Saut de force de +5 % | 1,12 → 1,04 % (−8 %), recalage en 7 semaines au lieu de 2 | 0,40 → 0,29 % | 93 % | ± 1,09 % | 62 / 89 % |
+| Baisse de force de −5 % | 1,17 → 1,10 % (−6 %), recalage en 5 semaines au lieu de 3 | 0,55 → 1,13 % | 93 % | ± 1,10 % | 64 / 89 % |
+| RPE précis (± 0,25) | 0,85 → 0,68 % (−20 %) | 0,21 → 0,19 % | 92 % | ± 1,14 % | 80 / 99 % |
+| RPE peu fiable (± 1) | 1,55 → 1,03 % (−34 %) | 1,20 → 0,57 % | 93 % | ± 1,09 % | 59 / 90 % |
+| À moitié paresseux (50 %) | 1,04 → 0,82 % (−21 %) | 0,36 → 0,29 % | 90 % | ± 1,21 % | 74 / 97 % |
+| Presque paresseux (80 %) | 1,01 → 0,97 % (−4 %) | 0,38 → 0,42 % | 57 % | ± 1,50 % | 75 / 96 % |
+
+- **Adopté.** L'erreur moyenne de suivi baisse de 15,3 % sur les 20 scénarios, et aucun ne se dégrade : les validateurs paresseux restent exactement en v0.5. Avec deux autres e1RM de départ (171,3 / 116,2 / 176,4 et 168,7 / 113,9 / 173,6, pour varier l'arrondi des premières charges), le gain est de 15,4 et 15,5 %.
+- **La fourchette est juste.** Sur tous les scénarios, la vraie force y est 68 % du temps à ± 1 écart type et 95 % à ± 2 : c'est ce qu'on attend d'un écart type exact. Posée sur l'e1RM de la v0.5, la même fourchette ne couvrirait que 58 et 88 %.
+- **Le filtre seul**, sans le mode auto, fait −15,1 % en moyenne. Mais il dégrade de 30,9 % le validateur paresseux qui progresse de 8 %/an, qui ne lui donne presque que des échecs : il n'est pas retenu.
+- **Top sets ratés** : ils baissent dans 14 scénarios sur 20, de moitié avec un RPE peu fiable. Ils montent à peine en stagnation et chez le presque paresseux (+0,01 et +0,04 point), et doublent après une baisse de force soudaine (0,55 → 1,13 %).
+
+**Limites.**
+
+- **Recalage plus lent après une rupture.** Un saut de +5 % est rattrapé en 7 semaines au lieu de 2, une baisse de −5 % en 5 semaines au lieu de 3, avec deux fois plus de top sets ratés. Après des mois de retours cohérents, le filtre est sûr de lui et prend d'abord la rupture pour du bruit.
+  - Un plancher de gain en tendance (deux écarts de suite dans le même sens) accélérait le recalage. Mais il faisait tomber le gain moyen sous les 10 % : 5,5 % avec un plancher de 0,6, 7,8 % avec 0,5. Il n'est pas retenu.
+- **Stagnation** : léger biais vers le haut (+0,78 % au lieu de +0,31 %), le temps que la vitesse apprise baisse. L'écart de suivi baisse quand même (−7 %).
+- **Le modèle de bruit** vient de la littérature et des hypothèses des simulations (ressenti à ± 0,5 RPE, forme du jour 1,5 %). Sur de vraies données, `calibrate.js` mesure l'erreur de prédiction du RPE (§15.1) : c'est elle qui dira s'il faut le changer.
+- Comme au §11.8, la force virtuelle progresse à vitesse fixe : ces chiffres mesurent le suivi, pas un gain de force.
 
 ---
 
@@ -1662,13 +1780,19 @@ interface SetLog {
   rpeSource?: 'implicit' | 'entered';      // implicit : déduit du geste
   velocityMs?: number;                     // option VBT (§11.6)
   stickingPoint?: WeakPoint;               // « où ça a coincé ? » après un top set plus dur ou raté (§10.7)
+  technique?: boolean;                     // technique dégradée (§10.6)
+  e1rmBeforeKg?: number;                   // e1RM du lift dans le moteur au moment de la séance (§15.1)
+  configVersion: string;                   // version des règles qui a prescrit la série (§15.1)
 }
 type WeakPoint = 'hole' | 'torso' | 'depth' | 'chest' | 'lockout' | 'path' | 'floor' | 'knees' | 'back';  // §5.5
 interface ReadinessLog { date: string; sleep: number; energy: number; soreness: number; stress: number; motivation: number; pain?: { zone: string; score: number }[]; }
 interface BodyweightLog { date: string; kg: number; }
 
 interface AthleteState {
-  e1rm: Record<string, { value: number; updatedAt: string; confidence: number }>;  // par exerciseId
+  e1rm: Record<string, { value: number; updatedAt: string }>;  // par exerciseId ; le score de confiance de la v0.5 devient l'incertitude du filtre
+  kalman: Record<Lift, { e1rm: number; speed: number; cov: [number, number, number] }>;  // §11.9 : E, g et covariance [var E ; cov(E, g) ; var g]
+  recentTopSets: SetValidation[];          // gestes des 60 derniers top sets, tous lifts : mode auto, fiabilité du RPE (§11.9)
+  asPlannedStreak: Record<Lift, number>;   // « comme prévu » de suite, par lift (§10.5, §11.9)
   variantRatio: Record<string, number>;    // appris, borné à la plage du §5.3 (§11.4)
   lastCompetitionLiftData: Record<Lift, string>;  // date de la dernière donnée du mouvement de compétition (§11.4)
   fatigueBuffer: Record<string, number>;   // b par exercice (§9.3)
@@ -1701,6 +1825,8 @@ declare function canPushDeload(plan: MacroPlan, weekIndex: number, state: Athlet
   { ok: boolean; reason: string };  // §7.7 ; si ok et accepté, la semaine au plafond du bloc est insérée (tag 'pushed-deload')
 declare function projection(state: AthleteState, profile: AthleteProfile, phase: 'deficit' | 'maintenance' | 'surplus', weeks: number, cfg: Config):
   Record<Lift, { low: number; mid: number; high: number }>;  // §11.7
+declare function e1rmBand(state: AthleteState, lift: Lift, cfg: Config): { e1rm: number; sd: number; speed: number; speedSd: number; mode: 'kalman' | 'v05' };  // §11.9
+declare function projectionBand(state: AthleteState, loadingWeeks: number, cfg: Config): Record<Lift, { low: number; mid: number; high: number }>;  // §11.9, à 80 %
 declare function selectAttempts(state: AthleteState, comp: Competition, cfg: Config): Record<Lift, { opener: number; second: number; third: number; pm: number }>;
 declare function nextAttempt(prev: { loadKg: number; rpe: number; good: boolean; attempt: 1 | 2 }, planned: number, cfg: Config): number;
 declare function validate(target: SessionPrescription | MacroPlan, cfg: Config): { id: string; message: string }[];
@@ -1709,7 +1835,7 @@ declare function validate(target: SessionPrescription | MacroPlan, cfg: Config):
 Extrait de configuration (données, pas du code) :
 
 ```yaml
-version: 0.5.0
+version: 0.6.0                  # CONFIG_VERSION, enregistrée sur chaque série (§15.1)
 caps: { mainLiftMaxWorkSets: 4, mainLiftMinWorkSets: 2, accessoryMaxSets: 3 }   # exigences produit
 templates: { 5: [MON, TUE, WED, THU, SAT], 4: [MON, TUE, THU, SAT], 3: [MON, WED, FRI] }   # §6.5
 priorityLift: { extraSet: 1, roleOrder: [heavy, volume, medium, technique], afterOtherModulators: true }   # §6.4, §7.4
@@ -1727,6 +1853,20 @@ smoothing:                      # §11.3
   confirmedOutlier: keepCaseAlpha   # confirmé par la tendance ou par « de combien ? » ; v0.4 : 0.4
   asPlannedConfirmsPrediction: true
   variants: { transferToLift: 0.5, ratioShare: 0.25, recentCompetitionDataDays: 14, clampToRange: true }   # §11.4
+e1rm:                           # §11.9
+  mode: auto                    # auto | kalman | v05 ; auto : le filtre si les retours sont informatifs, sinon smoothing (v0.5)
+  auto: { window: 30, minJudged: 20, maxAsPlannedShare: 0.95 }
+  kalman:
+    startSd: { e1rm: 0.03, e1rmCalibration: 0.08, speed: 0.001 }
+    processNoise: { e1rm: 0.004, speed: 0.0001 }   # par semaine
+    capSd: { e1rm: 0.03, speed: 0.001 }
+    speedBounds: [-0.003, 0.008]                    # par semaine de charge
+    observation: { dayForm: 0.015, reportRpe: 0.5, variantRatio: 0.03,
+                   rpeBand: { asPlanned: 0.43, gap1: 0.22, gap2: 0.29, open: 0.7, failedReps: 0.5 } }
+    ignoreAsPlannedAfter: 6     # §10.5
+    outlierMaxGain: 0.15        # écart de plus de 8 % non confirmé (§11.3)
+    projectionZ: 1.28           # fourchette à 80 %
+  reliability: { enabled: false, window: 30, minJudged: 20, band: 0.75, dayFormRpe: 0.5, rho: [0.5, 2.0], lazyShare: 0.95 }
 progression:                    # g, par semaine de charge (ACC, TRANS, INT) : seule définition de la progression attendue
   weeklyDrift:
     intermediate: { deficit: 0.001, maintenance: 0.002, surplus: 0.0025 }
@@ -1803,11 +1943,72 @@ percentiles: { source: OpenPowerlifting, federation: FFForce, equipment: raw, ye
 stickingPoint: { windowDays: 84, minAnswers: 3, share: 0.6 }   # §10.7
 ```
 
+### 15.1 Journal d'entraînement, versionnage et calibration (v0.6)
+
+**Versionnage.** `CONFIG_VERSION` (0.6.0) est la version des règles. Elle change avec toute règle ou constante qui modifie une prescription. Chaque série enregistrée porte la version qui l'a prescrite (`configVersion`). L'analyse groupe les séries par version : quand une règle change, ses données ne se mélangent pas avec celles de l'ancienne.
+
+**Format du journal** : un fichier JSON par athlète, qui sert d'échange entre l'app et les outils d'analyse.
+
+```json
+{
+  "format": "journal-moteur", "version": 1,
+  "athlete": { "level": "intermediate", "phase": "deficit", "E0": { "squat": 170, "bench": 115, "deadlift": 175 },
+               "inc": 2.5, "start": "2026-09-07", "tpl": 5, "bodyweight": 82.3, "category": 83 },
+  "weeks": [ { "week": 1, "block": "ACC", "phase": "deficit", "loading": true } ],
+  "sets": [
+    { "date": "2026-09-07", "week": 1, "exId": "squat_hb", "role": "volume", "kind": "top", "reps": 7, "rpe": 7, "load": 115,
+      "status": "as_planned", "ratio": 0.92, "e1rm": 170, "configVersion": "0.6.0" },
+    { "date": "2026-09-07", "week": 1, "exId": "squat_hb", "kind": "backoff", "n": 2, "reps": 7, "rpe": 6, "load": 107.5, "rule": 1,
+      "sets": [ { "status": "as_planned" }, { "status": "as_planned" } ], "configVersion": "0.6.0" }
+  ],
+  "weighIns": [ { "date": "2026-09-07", "kg": 82.5 } ],
+  "checkins": [ { "date": "2026-09-07", "note": 5 } ]
+}
+```
+
+- **`athlete`** : niveau, phase et e1RM de départ, incrément, date de début, template, poids et catégorie.
+- **`weeks`** : le plan suivi, avec le bloc, la phase et le type de semaine (charge ou non). `multiplier`, facultatif, donne le facteur `m` du bilan (§11.3).
+- **`sets`, top sets et singles** (`kind` : `top` ou `single`) :
+  - la prescription : reps, RPE, charge ;
+  - le geste (§10.5) : `status`, `gap`, `repsDone` pour un raté, `technique` (§10.6), `calib` (§10.5) ;
+  - l'e1RM du lift dans le moteur au moment de la séance (`e1rm`), et le ratio de la variante (`ratio`).
+- **`sets`, back-offs** (`kind` : `backoff`) : la ligne prescrite, la règle de calcul de la charge (`rule`, §9.3) et le geste de chaque série.
+- **`weighIns`** : les pesées du matin (§8.3). **`checkins`** : la note de forme de 1 à 5 (§10.1).
+
+**`calibrate.js`** (`node calibrate.js [journal.json] [--json]`) rejoue le journal avec le moteur, en mode auto (§11.9), et rapporte :
+
+- l'erreur de prédiction du RPE (ressenti − RPE prévu par l'e1RM du moteur), par version des règles et par lift ;
+- la pente de la courbe reps-% (§11.5), à partir de 30 séries par lift ;
+- les buffers des back-offs (§9.3) ;
+- l'e1RM et la vitesse ± leur écart type (§11.9), et qui fixe l'e1RM (le filtre ou la v0.5) ;
+- la fiabilité du RPE, ρ (§11.9) ;
+- la tendance du poids (§8.3) et les notes du check-in.
+
+**Journal d'exemple.** `node simulate.js --journal` écrit `exemple-journal.json`. Ce sont 16 semaines de sèche d'un athlète virtuel :
+
+- tes e1RM de départ, +3 %/an en sèche, validations honnêtes ;
+- pesées du matin : −0,5 %/sem., bruit de 0,5 %, rythme de la semaine, 15 % d'oubli ;
+- un check-in à 4 séances sur 5.
+
+`calibrate.js` y retrouve exactement l'e1RM de la simulation, et rapporte :
+
+- 72 top sets, biais de RPE +0,11, moyenne absolue 0,40 ;
+- ρ = 0,76 ;
+- squat 170,3 ± 1,9 kg ;
+- poids moyen 76,2 kg (T99).
+
+**Avec de vraies données.**
+
+- Un biais de RPE durable dit que l'e1RM est mal estimé.
+- Une moyenne absolue nettement au-dessus de celle des simulations dit que le bruit supposé (§11.9) est trop petit.
+- Rien ne change tout seul : on change une règle, on passe à la version suivante, et on compare les versions.
+- Le journal d'un athlète reste chez lui. Seul le journal d'exemple, virtuel, est dans le dépôt.
+
 ---
 
 ## 16. Cas de test de référence
 
-Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T35 et T37 à T90 ; son [audit](./reference/audit.js) vérifie T36.
+Valeurs calculées avec les formules de ce document. Elles serviront de tests unitaires à l'implémentation. Le [moteur de référence](./reference/test.js) vérifie T01 à T35 et T37 à T99 ; son [audit](./reference/audit.js) vérifie T36.
 
 | # | Entrée | Attendu |
 |---|---|---|
@@ -1901,6 +2102,15 @@ Valeurs calculées avec les formules de ce document. Elles serviront de tests un
 | T88 | Test de max puis prépa de 16 semaines (§2, §13.1) | 29 semaines, valides ; sans l'affûtage du test : **INV-10 en semaine 12**, celle du test, et la prépa reste valide |
 | T89 | Réponse à l'affûtage, option (§13.3) | 170 @ 9,5, 115 @ 10 et 177,5 @ 9,5 pour un e1RM de 170 / 115 / 175 : gain observé **2,0 %**, bonus 1 % → **1,15 %** ; bornes 0 et 3 % ; compétition en sèche : rien appris ; bonus de 2 % → PM squat 173,4, ouverture 157,5 |
 | T90 | Résultat de compétition (§13.3) | 3e squat à 175 kg @ 10 au maintien → 175 / 1,01 = 173,3 → e1RM 170 → **172,0** ; en sèche → 173,0 ; bonus de 2 % → 170,9 ; bench raté : inchangé |
+| T91 | Bruit d'une observation, top set 5 @ 8 (§11.9) | « Comme prévu » **2,53 %** ; « plus facile » 1 → 2,29, 2 → 2,30, « 3 ou plus » → 3,60 ; « plus dur » 1 → 2,26, « à la limite » → 3,17 ; raté à 4 reps → 2,21 ; ρ = 2 → 3,67, ρ = 0,5 → 2,14 ; pente de la table : 3,08 %/RPE à 5 @ 8, 4,07 à 1 @ 9 |
+| T92 | Départ et prédiction, squat 170 (§11.9) | **170 ± 5,1 kg** (3 %), vitesse 0,2 % ± 0,1 par semaine de charge ; semaine de charge → **170,34 ± 5,11** (plafond de 3 %) ; semaine sans charge → 170 ; 52 semaines sans retour → toujours ± 3 % ; calibration : ± 8 % (13,6 kg), qui ne peut que baisser ; sèche agressive → 170 |
+| T93 | Top set de squat 137,5 × 5 @ 8, e1RM 170 ± 5,1 (§11.9) | « Comme prévu » → **170 ± 3,28** ; « plus facile » (174,9 observé) → **173,11**, gain 0,63 (α = 0,4 en v0.5) ; « 2 de plus » → 176,58 ; 7e « comme prévu » de suite → ignoré ; technique dégradée vers le haut → ignorée ; raté à 3 reps (−12 %) après un « comme prévu » → gain 0,15, **166,87** ; après un raté → gain 0,63, 156,83 ; squat pausé 115 × 5 « plus facile » (ratio 0,87) → 169,29, gain 0,39 |
+| T94 | Fiabilité du RPE, 30 derniers top sets jugés (§11.9) | 70 % de « comme prévu » → **ρ = 1,05** (écart de saisie 0,52 RPE) ; 50 % → 1,99 ; 20 % → 2 (plafond) ; 97 ou 100 % → trop régulier, ρ = 1 ; 15 top sets → pas assez ; les ratés ne comptent pas |
+| T95 | Mode auto (§11.9) | 1er top set « plus facile » → règle v0.5, **171,97**, filtre recalé ; 3 semaines de 7 top sets (57 % de « comme prévu ») → le filtre prend la main au 21e ; semaine 4 : **170,32 ± 1,3**, « plus facile » → 170,75 (gain 0,09) ; 25 « comme prévu » → trop régulier, v0.5 (171,97) ; mode forcé → filtre |
+| T96 | Semaine suivante (§11.9) | Mode v0.5, m = 1,5 au squat → 170 × 1,003 = **170,51**, bench 115,23, filtre recalé ; mode filtre → sa vitesse (0,2 %) ; passage en sèche → vitesse 0,099 % (0,199 − 0,1) ; semaine sans charge → inchangé ; absence (169,98 × 0,95 = 161,48) → reprise par le filtre, **161,80 ± 4,85** (3 %) la semaine suivante |
+| T97 | Projection à 10 semaines de charge (§11.9) | 170 × 1,002¹⁰ = **173,4 kg**, de **165,9 à 181,0** (80 %) |
+| T98 | Versionnage (§15.1) | `CONFIG_VERSION` = **0.6.0** ; chaque série du journal porte sa version ; journal mêlé (10 séries en 0.5.0, 134 en 0.6.0) → erreurs de RPE groupées par version |
+| T99 | Journal d'exemple et `calibrate.js` (§15.1) | Journal à jour (`simulate.js --journal`) ; rejeu exact de l'e1RM de la simulation ; **72 top sets**, biais de RPE **+0,11**, moyenne absolue **0,40** ; ρ = **0,76** ; filtre aux commandes ; squat **170,3 ± 1,9 kg** ; poids moyen **76,2 kg** |
 
 ---
 
@@ -1938,6 +2148,8 @@ Le moteur combine des pratiques de coaching établies et des résultats de reche
 - **Périodisation** : à volume égal, un programme périodisé fait plus progresser le 1RM qu'un programme non périodisé, et l'ondulation fait mieux que la périodisation linéaire chez les pratiquants entraînés (Moesgaard et al., 2022, *Sports Medicine*). Le moteur combine les deux : des blocs, et une ondulation dans la semaine grâce aux rôles.
 - **Check-in en une note** : une seule note de récupération, donnée avant l'effort, a suivi le sens de la performance de la séance (échelle PRS, Laurent et al., 2011, *JSCR*). D'où le check-in en un geste (§10.1), complété par la série témoin, qui mesure au lieu de demander.
 - **Précision du RIR** : en moyenne, on sous-estime d'environ une répétition le nombre de reps qu'il reste, et l'estimation est plus précise près de l'échec et sur les séries lourdes (Halperin et al., 2022, *Sports Medicine*). D'où le ressenti demandé seulement sur les top sets (§10.5).
+- **Bruit du RPE** : des powerlifteurs choisissent la charge d'un RPE visé à 0,33 RPE près en moyenne, de 0,22 à 0,44 selon le lift et le type de série (Helms et al., 2017, *JSCR*). Pendant une série à 70 % menée à l'échec, l'erreur sur les reps en réserve est d'environ 2 reps à RPE 9, et plus grande loin de l'échec et sur les séries longues (Zourdos et al., 2021, *JSCR*). Le filtre suppose 0,5 RPE (§11.9) : un peu plus que pour les séries lourdes de Helms et al., bien moins que pour les séries longues de Zourdos et al., qui ne ressemblent pas à des top sets.
+- **Filtre de Kalman** : Kalman, 1960 (*Journal of Basic Engineering*). Ici à deux états par lift, l'e1RM et la vitesse de progression (§11.9).
 - **Volume et fréquence** : volume et fréquence ont des relations dose-réponse distinctes avec la force et l'hypertrophie, et la relation volume-force n'est pas celle du volume-hypertrophie (Pelland et al., 2024, prépublication SportRxiv). Durée et intensité sont les facteurs qui pèsent le plus sur les gains (Swinton, Schoenfeld et Murphy, 2024, *Sports Medicine*).
 - **VBT** : prédiction du 1RM par la vitesse (Greig et al., 2023, *Sports Medicine*) ; validité des apps smartphone (Trowell et al., 2024, *PeerJ* ; validation sur des powerlifteurs, *PLOS ONE*, 2024).
 
